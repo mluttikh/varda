@@ -100,6 +100,10 @@ class Dialect:
     #: and only some engines separate them. Where this is empty, the only
     #: way to stop the checking is to stop emitting the constraint.
     unenforced: str = ""
+    #: Whether a `CHECK` constraint can be stated here. Where it cannot,
+    #: an enum column's code list is left to `assertions.sql`, and the DDL
+    #: says so beneath the table.
+    checks: bool = True
 
     def type_of(self, rng: str) -> str | None:
         """Give this dialect's name for a range, or ``None`` if it has none."""
@@ -126,7 +130,10 @@ DIALECTS: dict[str, Dialect] = {
     # "I asked for enforcement and this engine does not enforce", and
     # `--constraints asserted` adds `RELY`, which is the operator saying the
     # loader guarantees it.
-    "snowflake": Dialect("snowflake", unenforced="RELY"),
+    #
+    # It has no `CHECK` constraint at all — not unenforced, absent — so an
+    # enum column's code list goes to `assertions.sql` at every level.
+    "snowflake": Dialect("snowflake", unenforced="RELY", checks=False),
     "sqlserver": Dialect(
         "sqlserver",
         types={
@@ -209,6 +216,10 @@ class Enforcement:
     unique: bool
     #: Emit `FOREIGN KEY`.
     references: bool
+    #: Emit `CHECK` for an enum column's code list, where the dialect can.
+    #: Only under `enforced`: no engine here can mark a `CHECK` as declared
+    #: but not policed, so the weaker levels leave it to the assertions.
+    checks: bool = False
     #: Appended to each constraint to mark it declared but not policed.
     suffix: str = ""
     #: Render the claims this level drops as comments, so the DDL still
@@ -231,7 +242,7 @@ def enforcement(level: str, sql: Dialect) -> Enforcement:
         msg = f"unknown constraint level {level!r}. Known levels: {known}"
         raise GenerationError(msg)
     if level == "enforced":
-        return Enforcement(keys=True, unique=True, references=True)
+        return Enforcement(keys=True, unique=True, references=True, checks=True)
     if level == "none":
         return Enforcement(keys=False, unique=False, references=False)
     if sql.unenforced:
@@ -283,7 +294,8 @@ def sql_type(column: Column, sql: Dialect) -> str:
             f"(tried {tried}). Known ranges: {known}"
         )
         raise GenerationError(msg)
-    if sql.sizes_strings and mapped == "VARCHAR" and column.max_length is None:
+    sized = bool(analysis.type_params(column))
+    if sql.sizes_strings and mapped == "VARCHAR" and not sized:
         msg = (
             f"{column}: a string column needs varda:max_length under "
             f"--dialect {sql.name}, where a VARCHAR with no length is a "
@@ -425,12 +437,39 @@ def _reference_line(fk: Column, schema: str, rule: Enforcement) -> str | None:
     )
 
 
-def _claims(table: Table, schema: str, rule: Enforcement) -> list[str]:
+def codes_list(column: Column, indent: str) -> str:
+    """Render an enum column's codes as an `IN` list, one code a line.
+
+    One a line at any length, for the reason REFERENCES gets a line of its
+    own: a code list grows, and a new code should be a one-line diff rather
+    than a rewrapped paragraph.
+    """
+    codes = column.enum.codes if column.enum is not None else ()
+    return ",\n".join(f"{indent}{literal(c)}" for c in codes)
+
+
+def _check_line(column: Column) -> str:
+    """Render one enum column's code list as a constraint."""
+    return (
+        f"CHECK ({quoted(column.physical)} IN (\n"
+        f"{codes_list(column, '        ')}))"
+    )
+
+
+def _coded(table: Table) -> list[Column]:
+    """List the table's columns ranged on an enum with codes to check."""
+    return [c for c in table.columns if c.enum is not None and c.enum.codes]
+
+
+def _claims(
+    table: Table, schema: str, rule: Enforcement, sql: Dialect
+) -> list[str]:
     """Render every claim beyond the primary key, in model order.
 
-    What the table says is unique first, then what it says it references.
-    The uniqueness is :func:`varda.analysis.unique_claims`, which the
-    assertions render as queries — one claim, computed once.
+    What the table says is unique first, then what it says it references,
+    then which codes a column may hold. The uniqueness is
+    :func:`varda.analysis.unique_claims`, which the assertions render as
+    queries — one claim, computed once.
     """
     out: list[str] = []
     if rule.unique:
@@ -441,10 +480,14 @@ def _claims(table: Table, schema: str, rule: Enforcement) -> list[str]:
             for fk in table.foreign_keys
             if (line := _reference_line(fk, schema, rule)) is not None
         ]
+    if rule.checks and sql.checks:
+        out += [_check_line(c) for c in _coded(table)]
     return out
 
 
-def _dropped(table: Table, schema: str, rule: Enforcement) -> list[str]:
+def _dropped(
+    table: Table, schema: str, rule: Enforcement, sql: Dialect
+) -> list[str]:
     """Say, in the file, which claims the level left to the loader.
 
     Only where the level dropped them and the dialect had no way to mark
@@ -455,7 +498,7 @@ def _dropped(table: Table, schema: str, rule: Enforcement) -> list[str]:
     if not rule.documented:
         return []
     plain = Enforcement(keys=True, unique=True, references=True)
-    claims = _claims(table, schema, plain)
+    claims = _claims(table, schema, plain, sql)
     if not claims:
         return []
     # Each claim in the shape it would have had, one comment line per line
@@ -492,6 +535,29 @@ def _unenforceable(table: Table, rule: Enforcement) -> list[str]:
     return out
 
 
+def _unchecked(table: Table, sql: Dialect, rule: Enforcement) -> list[str]:
+    """Say, in the file, which code lists no `CHECK` here states.
+
+    Silent under `none` with the rest. Otherwise said, because a column
+    ranged on an enum that the DDL types as plain text, without a word,
+    reads as one that takes any text.
+    """
+    if not rule.keys or (rule.checks and sql.checks):
+        return []
+    why = (
+        f"{sql.name} has no CHECK constraint"
+        if not sql.checks
+        else "this level leaves it to the loader"
+    )
+    out: list[str] = []
+    for column in _coded(table):
+        out += _comment(
+            f"{column.physical} holds a code of {column.range}; {why}, so "
+            "assertions.sql checks it."
+        )
+    return out
+
+
 def _table(table: Table, schema: str, sql: Dialect, rule: Enforcement) -> str:
     """Render one CREATE TABLE, with its grain as a comment."""
     lines: list[str] = []
@@ -504,12 +570,13 @@ def _table(table: Table, schema: str, sql: Dialect, rule: Enforcement) -> str:
     lines.append(f"CREATE TABLE {quoted(schema)}.{quoted(table.physical)} (")
 
     body = [_column_line(c, sql, rule) for c in table.columns]
-    body += [f"    {claim}" for claim in _claims(table, schema, rule)]
+    body += [f"    {claim}" for claim in _claims(table, schema, rule, sql)]
 
     lines.append(",\n".join(body))
     lines.append(");")
-    lines += _dropped(table, schema, rule)
+    lines += _dropped(table, schema, rule, sql)
     lines += _unenforceable(table, rule)
+    lines += _unchecked(table, sql, rule)
     return "\n".join(lines)
 
 

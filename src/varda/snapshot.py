@@ -360,10 +360,12 @@ class PermissibleValue:
 class Enumeration:
     """An enum the schema declares or imports.
 
-    Not a column type — V804 still refuses one as a range — but a value set
-    is where a model most often already holds its links to a controlled
-    vocabulary, and a hierarchy level that names a SKOS scheme will want to
-    point at one.
+    A column type as well as a value set. A column ranged on one holds one
+    of its values' texts — the codes — and every generator says so: a
+    `CHECK` in the DDL, a `CheckConstraint`, a query for the values outside
+    the list. It is also where a model most often already holds its links
+    to a controlled vocabulary, each value's ``meaning``, and a hierarchy
+    level that names a SKOS scheme will want to point at one.
     """
 
     name: str
@@ -378,6 +380,11 @@ class Enumeration:
             if found.text == text:
                 return found
         return None
+
+    @property
+    def codes(self) -> tuple[str, ...]:
+        """Every value's text, in the order the schema wrote them."""
+        return tuple(v.text for v in self.values)
 
 
 # ---------------------------------------------------------------------------
@@ -400,8 +407,12 @@ class Column:
     range: str
     #: The range, then every type it is declared in terms of, nearest first:
     #: `uuid` gives ``("uuid", "string")``. A range naming nothing gives
-    #: itself alone, which is V804's to report.
+    #: itself alone, which is V804's to report. An enum gives itself and
+    #: then ``string``: its codes are stored as text.
     type_chain: tuple[str, ...]
+    #: The enum :attr:`range` names, or ``None`` when it names a type. Its
+    #: values' texts are the only values the column may hold.
+    enum: Enumeration | None
     required: bool
     references: Ref[Table] | None
     #: Which key of :attr:`references` this column holds, as declared, or

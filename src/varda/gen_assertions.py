@@ -31,6 +31,11 @@ key is not an orphan. An assertion stricter than the constraint it stands in
 for would report rows the database would have accepted, and a check that
 cries wolf is one people switch off.
 
+An enum column's code list is here too. It is a `CHECK` in the DDL only
+where the engine has one and the level asks for it, so this is where it
+lands everywhere else — and on Snowflake, which has no `CHECK` at all, the
+only place it exists.
+
 Nothing here asserts `NOT NULL` on an ordinary column or the width of a
 type. Those are never dropped at any level, so there is nothing to relocate
 — and asserting them anyway would be this file starting to make claims of
@@ -42,7 +47,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from . import analysis
-from .gen_sql import quoted
+from .gen_sql import codes_list, quoted
 
 if TYPE_CHECKING:
     from .ext import Context
@@ -122,13 +127,38 @@ def _orphans(fk: Column, schema: str, target: Table, key: Column) -> str:
     )
 
 
+def _outside(table: Table, schema: str, column: Column) -> str:
+    """Render one enum column's code list as a query for the other values.
+
+    Each value outside the list once, with how many rows hold it, because
+    the fix is per value — a code the list is missing, or a loader writing
+    `Road` for `ROAD` — and not per row.
+    """
+    name = quoted(column.physical)
+    return "\n".join(
+        [
+            (
+                f"{LABEL}{table.physical}: {column.physical} holds a code "
+                f"of {column.range}"
+            ),
+            f'SELECT {name}, count(*) AS "row_count"',
+            f"FROM {quoted(schema)}.{quoted(table.physical)}",
+            f"WHERE {name} IS NOT NULL",
+            f"  AND {name} NOT IN (",
+            f"{codes_list(column, '      ')})",
+            f"GROUP BY {name};",
+        ]
+    )
+
+
 def _for_table(table: Table, schema: str) -> list[str]:
     """Every assertion one table's own declarations produce, in model order.
 
     The primary key first, because it is the table's identity and the only
     claim `--constraints none` drops without leaving a comment behind. Then
-    what the model says is unique, then what it says it references — the
-    order the DDL states them in, so the two files can be read side by side.
+    what the model says is unique, then what it says it references, then
+    the codes an enum column may hold — the order the DDL states them in,
+    so the two files can be read side by side.
     """
     out: list[str] = []
     for key in table.surrogate_keys:
@@ -143,6 +173,11 @@ def _for_table(table: Table, schema: str) -> list[str]:
         if found is None:
             continue  # V402, V403 or V301 reports why
         out.append(_orphans(fk, schema, found.table, found.key))
+    out += [
+        _outside(table, schema, c)
+        for c in table.columns
+        if c.enum is not None and c.enum.codes
+    ]
     return out
 
 
