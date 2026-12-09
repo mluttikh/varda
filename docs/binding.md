@@ -286,6 +286,52 @@ version = "2.3.0"
 repository = "https://github.com/acme/logistics-mart"
 ```
 
+## Comment the database
+
+`varda generate` also writes `sql/comments.sql`, which sets a comment on
+every table and column from the same meanings. Every SQL tool shows them
+beside the column, and an agent reads them from the catalog before it
+writes a query:
+
+```sql
+COMMENT ON COLUMN "mart"."fct_shipment"."mode" IS 'Codes, each a kind of
+Transport mode (acme:transport-mode): RAIL = Rail transport; ROAD = Road
+transport; SEA = Sea transport.';
+COMMENT ON COLUMN "mart"."fct_shipment"."weight" IS 'Close to: gross weight
+(acmeo:grossWeight). Unit: kg. Do not sum across date_key; take the last
+value.';
+```
+
+A comment says, in this order:
+
+1. the model's description;
+2. the term the table's rows or the column are, with its name and
+   definition;
+3. the terms it's about, by mapping grade;
+4. its codes and the term each one means (up to 30);
+5. its unit, and what it must not be summed across;
+6. for a foreign key, the table and column it joins.
+
+A table or column with nothing to say gets no statement.
+
+Run the file after `mart.sql`, and again on every release: it changes
+when the ontology does, while the tables don't. On PostgreSQL, DuckDB and
+Snowflake it's `COMMENT ON`. On SQL Server it sets the `MS_Description`
+extended property, replacing any already set, and cuts a description at
+3,750 characters.
+
+Definitions are read in the ontology's main language. To read them in
+another, set it:
+
+```toml
+[generator.comments]
+language = "nl"
+```
+
+Because the text comes from the pinned digest, pulling a release that
+rewords a definition changes `comments.sql`, and `varda verify` fails until
+you regenerate it.
+
 ## Keep them current
 
 `codes.yaml` is generated, so don't edit it. To update it, change
