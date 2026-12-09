@@ -44,7 +44,7 @@ FctSale:
 
 ```console
 $ varda check model.yaml
-8 tables checked against 69 rules (varda 0.4.0): 0 errors, 0 warnings
+8 tables checked against 78 rules (varda 0.4.0): 0 errors, 0 warnings
 ```
 
 [Get started](getting-started.md){ .md-button .md-button--primary }
@@ -71,7 +71,7 @@ That is the whole reason for choosing annotations over a new format.
 core vocabulary, and it is deliberately the entire core vocabulary — see the
 [vocabulary reference](reference/vocabulary.md).
 
-**Sixty-nine rules**, in ten bands. A code names its concern:
+**Seventy-eight rules**, in ten bands. A code names its concern:
 
 | | |
 | --- | --- |
@@ -84,7 +84,7 @@ core vocabulary, and it is deliberately the entire core vocabulary — see the
 | `V601`–`V610` | Hierarchies — a level that is not a column, a path of one level, a tree whose parent is not a key into its own table |
 | `V701`–`V710` | Measures — an unclassified measure, a semi-additive one that never says what it cannot cross or what it takes instead, a decimal one that never says what it keeps |
 | `V801`–`V805` | Physical naming and types — two classes emitting one table, a width on a column that has none, a range naming nothing, an enum column narrower than its codes |
-| `V909` | Binding — a table or column bound to nothing that doesn't say why, when `varda.toml` binds the model to an ontology |
+| `V901`–`V910` | Binding, when `varda.toml` pins an ontology's digest — an IRI the ontology lacks, a term where a class belongs, a property of another table's class, a retired term, a code list that disagrees with the ontology, a table or column bound to nothing that doesn't say why |
 
 **Five generators** — `sql`, `docs`, `assertions`, `expectations` and
 `sqlalchemy`. All

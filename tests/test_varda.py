@@ -9855,3 +9855,491 @@ def test_a_bad_require_stops_every_command(
         == 1
     )
     assert "bind: " in capsys.readouterr().err
+
+
+# --- the bindings against the pinned ontology --------------------------------
+
+XSD = "http://www.w3.org/2001/XMLSchema#"
+ONT = f"{ACME}ontology/"
+
+
+def _entity(name: str, kind: str, **extra: Any) -> dict[str, Any]:
+    """Build a class, property or term of the ontology namespace."""
+    return {
+        "iri": f"{ONT}{name}",
+        "kind": kind,
+        "name": {"en": re.sub(r"(?<!^)([A-Z])", r" \1", name).lower()},
+        "page": f"o/{name}.html",
+        "status": "approved",
+        **extra,
+    }
+
+
+def _ontology() -> list[dict[str, Any]]:
+    """Build a small logistics ontology: parties, shipments, properties."""
+    return [
+        *_entities(),
+        _term("shipment", classes=[f"{ONT}Shipment"]),
+        _entity("Party", "class"),
+        _entity("Shipper", "class", superclasses=[f"{ONT}Party"]),
+        _entity("Carrier", "class", superclasses=[f"{ONT}Party"]),
+        _entity("Shipment", "class"),
+        _entity("Day", "class"),
+        _entity(
+            "hasShipper",
+            "object",
+            domain=[f"{ONT}Shipment"],
+            range=[f"{ONT}Shipper"],
+        ),
+        _entity(
+            "hasCarrier",
+            "object",
+            domain=[f"{ONT}Shipment"],
+            range=[f"{ONT}Carrier"],
+            status="draft",
+        ),
+        _entity(
+            "trackingNumber",
+            "datatype",
+            domain=[f"{ONT}Shipment"],
+            range=[f"{XSD}string"],
+        ),
+        _entity("partyName", "datatype", domain=[f"{ONT}Party"]),
+        _entity("grossWeight", "datatype", range=[f"{XSD}decimal"]),
+        _entity("shipDate", "datatype", range=[f"{XSD}date"]),
+        _entity("note", "annotation"),
+        _entity(
+            "consignmentNumber",
+            "datatype",
+            status="deprecated",
+            renamed=True,
+            replacedBy=[f"{ONT}trackingNumber"],
+        ),
+        _entity(
+            "shipperCode",
+            "datatype",
+            status="withdrawn",
+            replacedBy=[f"{ONT}hasShipper"],
+            why="A shipper is a party, not a code.",
+        ),
+    ]
+
+
+def against(
+    tmp_path: pathlib.Path,
+    classes: dict[str, Any],
+    *,
+    bind: str = "",
+    imports: Sequence[str] = (),
+) -> Model:
+    """Load a model under a `varda.toml` pinning :func:`_ontology`."""
+    config = pinned(tmp_path, _ontology())
+    if bind:
+        text = config.read_text(encoding="utf-8")
+        config.write_text(
+            text.replace("[bind]\n", f"[bind]\n{bind}"), encoding="utf-8"
+        )
+    schema = {
+        "id": "https://example.org/t",
+        "name": "t",
+        "prefixes": {
+            "linkml": "https://w3id.org/linkml/",
+            "varda": "https://w3id.org/varda/",
+            "acme": ACME,
+            "acmeo": ONT,
+            "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+            "other": "https://example.org/other/",
+        },
+        "default_prefix": "t",
+        "default_range": "string",
+        "imports": ["linkml:types", *imports],
+        "classes": classes,
+    }
+    path = tmp_path / "t.yaml"
+    path.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    return api.load(path, Registry.of(config=Config.load(config)))
+
+
+def _bound_said(model: Model, *rules: str) -> dict[str, list[str]]:
+    """Map each element to what the named rules said about it."""
+    out: dict[str, list[str]] = {}
+    for issue in findings(model):
+        if issue.code in rules:
+            out.setdefault(str(issue.subject), []).append(issue.message)
+    return out
+
+
+def _attribute(**slot: Any) -> dict[str, Any]:
+    role = slot.pop("role", "ATTRIBUTE")
+    return {**slot, "annotations": {"varda:role": role}}
+
+
+def test_the_binding_rules_are_silent_with_no_digest(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A model binding to nothing pinned meets nothing new."""
+    table = dimension(class_uri="acmeo:Nothing")
+    model = bound_model(tmp_path, {"DimParty": table}, "")
+    assert model.registry.pinned is None
+    assert not {c for c in codes(model) if c.startswith("V90")}
+
+
+def test_an_iri_the_ontology_lacks_is_reported(tmp_path: pathlib.Path) -> None:
+    """An IRI the ontology lacks is reported.
+
+    With a guess from the name; a foreign vocabulary is pointed at
+    `[bind] standard`, and an undeclared prefix named.
+    """
+    table = dimension(class_uri="acmeo:Shipper")
+    table["attributes"].update(
+        {
+            "tracking": _attribute(slot_uri="acmeo:trackingNumbr"),
+            "label": _attribute(slot_uri="rdfs:label"),
+            "other": _attribute(slot_uri="other:thing"),
+            "typo": _attribute(slot_uri="acmx:thing"),
+        }
+    )
+    said = _bound_said(against(tmp_path, {"DimShipper": table}), "V901")
+    assert said == {
+        "DimShipper.tracking": [
+            (
+                "slot_uri acmeo:trackingNumbr is not in the pinned ontology "
+                '(acme 1.4.0); did you mean "tracking number" '
+                "(acmeo:trackingNumber)?"
+            )
+        ],
+        "DimShipper.label": [
+            (
+                "slot_uri rdfs:label is in none of the pinned digests (acme "
+                "1.4.0); if it is a standard vocabulary's, name that "
+                "vocabulary "
+                "under [bind] standard"
+            )
+        ],
+        "DimShipper.other": [
+            (
+                "slot_uri other:thing is in none of the pinned digests (acme "
+                "1.4.0); if it is a standard vocabulary's, name that "
+                "vocabulary "
+                "under [bind] standard"
+            )
+        ],
+        "DimShipper.typo": [
+            "slot_uri acmx:thing: the model declares no prefix acmx"
+        ],
+    }
+    named = against(
+        tmp_path,
+        {"DimShipper": table},
+        bind='standard = ["rdfs", "https://example.org/other/"]\n',
+    )
+    assert set(_bound_said(named, "V901")) == {
+        "DimShipper.tracking",
+        "DimShipper.typo",
+    }
+
+
+def test_a_standard_vocabulary_nobody_knows_is_refused(
+    tmp_path: pathlib.Path,
+) -> None:
+    with pytest.raises(bind_module.BindError, match="standard names 'nope'"):
+        against(tmp_path, {}, bind='standard = ["nope"]\n')
+
+
+def test_a_binding_names_the_right_kind_of_thing(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A term is not a class; the message names the class modeling it."""
+    table = dimension(class_uri="acme:shipment")
+    table["attributes"]["what"] = _attribute(slot_uri="acmeo:Party")
+    said = _bound_said(against(tmp_path, {"DimShipment": table}), "V902")
+    assert said == {
+        "DimShipment": [
+            (
+                "class_uri acme:shipment is a term, not a class; the class "
+                "that "
+                'models it is "shipment" (acmeo:Shipment), or map the table to '
+                "the term with exact_mappings"
+            )
+        ],
+        "DimShipment.what": [
+            (
+                "slot_uri acmeo:Party is a class, not a property; a column "
+                "holds "
+                "a property's values: name the property, or map the column to "
+                "it "
+                "with a mapping"
+            )
+        ],
+    }
+
+
+def test_a_property_applies_to_its_table(tmp_path: pathlib.Path) -> None:
+    """The table's class counts with the classes above it."""
+    shipper = dimension(class_uri="acmeo:Shipper")
+    shipper["attributes"]["name"] = _attribute(slot_uri="acmeo:partyName")
+    shipper["attributes"]["tracking"] = _attribute(
+        slot_uri="acmeo:trackingNumber"
+    )
+    said = _bound_said(against(tmp_path, {"DimShipper": shipper}), "V903")
+    assert said == {
+        "DimShipper.tracking": [
+            (
+                '"tracking number" (acmeo:trackingNumber) applies to '
+                '"shipment" '
+                '(acmeo:Shipment), and the rows of DimShipper are "shipper" '
+                "(acmeo:Shipper)"
+            )
+        ]
+    }
+
+
+def _shipments(**columns: dict[str, Any]) -> dict[str, Any]:
+    """Build a shipment fact with these columns besides its grain."""
+    return {
+        "class_uri": "acmeo:Shipment",
+        "annotations": {
+            "varda:role": "FACT",
+            "varda:fact_type": "TRANSACTION",
+            "varda:grain": ["shipment_number"],
+            "varda:grain_statement": "one row per shipment sent",
+        },
+        "attributes": {
+            "shipment_number": {
+                "required": True,
+                "annotations": {"varda:role": "DEGENERATE_DIMENSION"},
+            },
+            **columns,
+        },
+    }
+
+
+def _key(target: str, **slot: Any) -> dict[str, Any]:
+    return {
+        "range": "integer",
+        "required": True,
+        **slot,
+        "annotations": {
+            "varda:role": "FOREIGN_KEY",
+            "varda:references": target,
+        },
+    }
+
+
+def test_a_foreign_key_links_the_rows_it_joins(tmp_path: pathlib.Path) -> None:
+    """A foreign key links the rows it joins.
+
+    Its range holds the referenced table's rows, or some of them: a
+    role-playing dimension of every party is fine for `has shipper`.
+    """
+    model = against(
+        tmp_path,
+        {
+            "DimParty": dimension(class_uri="acmeo:Party"),
+            "DimCarrier": dimension(class_uri="acmeo:Carrier"),
+            "FctShipment": _shipments(
+                shipper_key=_key("DimParty", slot_uri="acmeo:hasShipper"),
+                wrong_key=_key("DimCarrier", slot_uri="acmeo:hasShipper"),
+                noted_key=_key("DimParty", slot_uri="acmeo:note"),
+            ),
+        },
+    )
+    assert _bound_said(model, "V904") == {
+        "FctShipment.wrong_key": [
+            (
+                '"has shipper" (acmeo:hasShipper) links to "shipper" '
+                '(acmeo:Shipper), and DimCarrier holds "carrier" '
+                "(acmeo:Carrier)"
+            )
+        ],
+        "FctShipment.noted_key": [
+            (
+                '"note" (acmeo:note) is an annotation property; a foreign key '
+                "links rows, so it is bound to an object property"
+            )
+        ],
+    }
+
+
+def test_a_date_key_reaches_its_date_through_the_calendar(
+    tmp_path: pathlib.Path,
+) -> None:
+    calendar = dimension(class_uri="acmeo:Day")
+    calendar["attributes"]["d_id"]["range"] = "date"
+    labels = dimension(class_uri="acmeo:Day")
+    model = against(
+        tmp_path,
+        {
+            "DimDate": calendar,
+            "DimLabel": labels,
+            "FctShipment": _shipments(
+                ship_date_key=_key("DimDate", slot_uri="acmeo:shipDate"),
+                label_key=_key("DimLabel", slot_uri="acmeo:shipDate"),
+            ),
+        },
+    )
+    assert _bound_said(model, "V905") == {
+        "FctShipment.label_key": [
+            (
+                '"ship date" (acmeo:shipDate) holds a value, and label_key is '
+                "a "
+                "foreign key: that holds only through one natural key of "
+                "DimLabel holding that value, and DimLabel's natural key d_id "
+                "is "
+                "string"
+            )
+        ]
+    }
+
+
+def test_a_value_column_is_bound_to_a_property_of_values(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A value column is bound to a property of its kind of value.
+
+    A link is not a value, unless the column holds codes naming things; and
+    a datatype property's range says what kind of value.
+    """
+    config = pinned(tmp_path, _ontology())
+    assert _bind(config) == 0
+    model = against(
+        tmp_path,
+        {
+            "FctShipment": _shipments(
+                carrier_name=_attribute(
+                    slot_uri="acmeo:hasCarrier", role="DEGENERATE_DIMENSION"
+                ),
+                mode=_attribute(
+                    range="TransportModeCode",
+                    slot_uri="acmeo:hasCarrier",
+                    role="DEGENERATE_DIMENSION",
+                ),
+                weight=_attribute(
+                    range="decimal", slot_uri="acmeo:grossWeight"
+                ),
+                weight_text=_attribute(slot_uri="acmeo:grossWeight"),
+            ),
+        },
+        imports=["codes"],
+    )
+    assert _bound_said(model, "V906") == {
+        "FctShipment.carrier_name": [
+            (
+                '"has carrier" (acmeo:hasCarrier) links to things, and '
+                "carrier_name holds values: make it a foreign key to the "
+                "dimension of those things, a code list of them, or bind it to "
+                "a "
+                "datatype property"
+            )
+        ],
+        "FctShipment.weight_text": [
+            (
+                '"gross weight" (acmeo:grossWeight) holds decimal, and '
+                "weight_text is string"
+            )
+        ],
+    }
+    assert _bound_said(model, "V910")["FctShipment.carrier_name"] == [
+        "slot_uri acmeo:hasCarrier is still a draft in the ontology"
+    ]
+
+
+def test_a_retired_binding_names_what_replaced_it(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A renamed one is the same thing under a new IRI, and says so."""
+    table = dimension(class_uri="acmeo:Shipper")
+    table["attributes"]["old"] = _attribute(slot_uri="acmeo:consignmentNumber")
+    table["attributes"]["code"] = _attribute(slot_uri="acmeo:shipperCode")
+    table["attributes"]["pipe"] = _attribute(
+        related_mappings=["acme:pipeline-transport"]
+    )
+    said = _bound_said(against(tmp_path, {"DimShipper": table}), "V907")
+    assert said == {
+        "DimShipper.old": [
+            (
+                "slot_uri acmeo:consignmentNumber was renamed: write "
+                "acmeo:trackingNumber, which means the same"
+            )
+        ],
+        "DimShipper.code": [
+            (
+                "slot_uri acmeo:shipperCode is withdrawn; use "
+                "acmeo:hasShipper. "
+                "A shipper is a party, not a code."
+            )
+        ],
+        "DimShipper.pipe": [
+            (
+                "related_mappings acme:pipeline-transport is deprecated; use "
+                "acme:road-transport"
+            )
+        ],
+    }
+
+
+def test_a_code_list_agrees_with_the_ontology(tmp_path: pathlib.Path) -> None:
+    """A generated list agrees; a hand-written one is held to the same."""
+    config = pinned(tmp_path, _ontology())
+    assert _bind(config) == 0
+    fact = {
+        "FctShipment": _shipments(
+            mode=_attribute(
+                range="TransportModeCode", role="DEGENERATE_DIMENSION"
+            )
+        )
+    }
+    model = against(tmp_path, fact, imports=["codes"])
+    assert not _bound_said(model, "V901", "V902", "V907", "V908")
+    assert _bound_said(model, "V910") == {
+        "FctShipment.mode": [
+            (
+                "TransportModeCode: acme:rail-transport (the meaning of RAIL) "
+                "is "
+                "still a draft in the ontology"
+            )
+        ]
+    }
+
+    codes_file = tmp_path / "codes.yaml"
+    schema = yaml.safe_load(codes_file.read_text(encoding="utf-8"))
+    values = schema["enums"]["TransportModeCode"]["permissible_values"]
+    values["RD"] = values.pop("ROAD")
+    values["SEA"]["meaning"] = "acme:shipment"
+    values["XX"] = {}
+    del values["SSS"]
+    codes_file.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    model = against(tmp_path, fact, imports=["codes"])
+    assert sorted(_bound_said(model, "V908")["FctShipment.mode"]) == [
+        (
+            'TransportModeCode: RD means "Road transport" '
+            "(acme:road-transport), whose code is ROAD"
+        ),
+        (
+            'TransportModeCode: SEA means "Shipment" (acme:shipment), which is '
+            'not below "Transport mode" (acme:transport-mode)'
+        ),
+        (
+            "TransportModeCode: XX means no term; give it the meaning of the "
+            "term below acme:transport-mode it stands for"
+        ),
+        (
+            'TransportModeCode: no value for "Sea transport" '
+            "(acme:sea-transport), whose code is SEA"
+        ),
+        (
+            'TransportModeCode: no value for "Short sea" (acme:short-sea), '
+            "whose code is SSS"
+        ),
+    ]
+
+
+def test_a_pinned_digest_that_is_missing_stops_every_command(
+    tmp_path: pathlib.Path,
+) -> None:
+    config = tmp_path / "varda.toml"
+    config.write_text(
+        '[bind]\nontologies = { acme = "gone.json" }\n', encoding="utf-8"
+    )
+    with pytest.raises(bind_module.BindError, match="no such digest"):
+        Registry.of(config=Config.load(config))
