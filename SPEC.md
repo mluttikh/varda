@@ -45,7 +45,7 @@ reason the core can stay small enough to be correct.
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions and malformed generator settings are refused. |
 | `api.py` | ~410 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~2445 | The 69 core rules. |
+| `rules.py` | ~3050 | The 78 core rules. |
 | `gen_sql.py` | ~620 | SQL DDL, the dialects it is spelled in, and how much of it the database is asked to police. |
 | `gen_docs.py` | ~255 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~485 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime. |
@@ -53,11 +53,11 @@ reason the core can stay small enough to be correct.
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_expectations.py` | ~380 | Renders every active extension's claims, Varda's included, as queries over the data. |
 | `generators.py` | ~60 | Varda's generators, registered through the public interface. |
-| `bind.py` | ~750 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files, and the code lists `varda bind enums` writes from them. |
+| `bind.py` | ~975 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
 | `cli.py` | ~640 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**10,289 lines of source**: 5,918 of code, 2,134 of docstrings, 692 of
-comment, 1,545 blank. The prose share is deliberate and is house style —
+**11,119 lines of source**: 6,515 of code, 2,252 of docstrings, 718 of
+comment, 1,634 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -65,7 +65,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 582 tests in 9,857 lines.
+importable is kept to what is meant to be imported. And 593 tests in 10,345 lines.
 
 ### The five seams
 
@@ -528,6 +528,28 @@ every command rather than silently asking nothing. `Table.unbound` and
 `Column.unbound` carry the reason; `bind.table_bound` and
 `bind.column_bound` say what counts. The profile goes to 0.3.0.
 *`test_columns_are_asked_when_bind_says_so`*
+
+**Unreleased — the bindings are held to the ontology.** A model could bind a
+column to a property the stewards had renamed, a table to a term where a
+class belongs, or a foreign key to a property of some other class, and every
+check passed. With a digest pinned, nine rules read every binding — a
+table's `class_uri`, a column's `slot_uri`, the mappings of both, and each
+code list a column holds — as written, against it: V901 an IRI no digest
+has, guessing from the name; V902 the wrong kind of thing, naming the class
+that models a term; V903 a property whose domain does not include the
+table's class or a class above it; V904 a foreign key not bound to an
+object property whose range holds the referenced rows, a narrower range —
+a role-playing dimension — being fine; V905 a foreign key bound to a
+datatype property its target's natural key does not hold; V906 a column of
+values bound to a link, or to another kind of value; V907 a retired term,
+with its replacement and why, and a rename said to change nothing; V908 a
+code list that disagrees with the notations below its term; and V910, at
+`info`, a draft. The draft is a code of its own because a rule has one
+severity. `[bind] standard` names the vocabularies bound without a digest,
+by a prefix Varda knows or a digest declares, or by namespace IRI. The
+digests are read when the registry is built, as `Registry.pinned`, so a
+missing one stops every command. Silent with no digest pinned.
+*`test_a_code_list_agrees_with_the_ontology`*
 
 ### Next, in the order it is worth doing
 

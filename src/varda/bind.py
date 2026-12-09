@@ -32,11 +32,13 @@ table never meets it.
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import tomllib
 import unicodedata
 from dataclasses import dataclass
+from functools import cached_property
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
@@ -64,7 +66,65 @@ RETIRED = frozenset({"deprecated", "withdrawn"})
 #: Every key ``[bind]`` may carry. Refused rather than ignored, for the
 #: reason ``CONFIG_KEYS`` gives: a misspelt key is a setting that silently
 #: does nothing.
-BIND_KEYS = frozenset({"ontologies", "codes", "enums", "require"})
+BIND_KEYS = frozenset({"ontologies", "codes", "enums", "require", "standard"})
+
+#: Vocabularies ``[bind] standard`` may name by prefix alone. Anything else
+#: is named by a prefix a pinned digest declares, or by its namespace IRI.
+WELL_KNOWN = MappingProxyType(
+    {
+        "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+        "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+        "owl": "http://www.w3.org/2002/07/owl#",
+        "xsd": "http://www.w3.org/2001/XMLSchema#",
+        "skos": "http://www.w3.org/2004/02/skos/core#",
+        "dcterms": "http://purl.org/dc/terms/",
+        "dc": "http://purl.org/dc/elements/1.1/",
+        "schema": "https://schema.org/",
+        "foaf": "http://xmlns.com/foaf/0.1/",
+        "prov": "http://www.w3.org/ns/prov#",
+        "dcat": "http://www.w3.org/ns/dcat#",
+        "time": "http://www.w3.org/2006/time#",
+        "geo": "http://www.opengis.net/ont/geosparql#",
+        "qudt": "http://qudt.org/schema/qudt/",
+        "unit": "http://qudt.org/vocab/unit/",
+        "quantitykind": "http://qudt.org/vocab/quantitykind/",
+    }
+)
+
+#: The kinds of digest entity a ``slot_uri`` may name.
+PROPERTY_KINDS = frozenset({"object", "datatype", "annotation", "property"})
+
+XSD = "http://www.w3.org/2001/XMLSchema#"
+RDFS_LITERAL = "http://www.w3.org/2000/01/rdf-schema#Literal"
+
+#: The XML Schema datatypes a property's range may name for each LinkML
+#: type a column can be. A property whose range is none of them holds
+#: another kind of value than the column does.
+FITS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "integer": frozenset(
+            XSD + t
+            for t in (
+                "integer",
+                "int",
+                "long",
+                "short",
+                "decimal",
+                "nonNegativeInteger",
+                "positiveInteger",
+            )
+        ),
+        "decimal": frozenset(XSD + t for t in ("decimal", "double", "float")),
+        "float": frozenset(XSD + t for t in ("decimal", "double", "float")),
+        "double": frozenset(XSD + t for t in ("decimal", "double", "float")),
+        "string": frozenset({XSD + "string", XSD + "token", RDFS_LITERAL}),
+        "date": frozenset({XSD + "date"}),
+        "datetime": frozenset({XSD + "dateTime", XSD + "dateTimeStamp"}),
+        "boolean": frozenset({XSD + "boolean"}),
+        "uri": frozenset({XSD + "anyURI"}),
+        "uriorcurie": frozenset({XSD + "anyURI"}),
+    }
+)
 
 #: How much of a model V909 asks to be bound, from least to most: nothing,
 #: every table, or every table and column. ``tables`` unless ``[bind]``
@@ -143,6 +203,9 @@ class Settings:
     enums: tuple[CodeList, ...]
     #: One of :data:`REQUIRE_LEVELS`: what V909 asks to be bound.
     require: str = DEFAULT_REQUIRE
+    #: Vocabularies bound to without a digest, as written: a prefix or a
+    #: namespace IRI. Resolved by :meth:`Pinned.load`.
+    standard: tuple[str, ...] = ()
 
     @classmethod
     def read(cls, config: Config) -> Settings | None:
@@ -187,6 +250,15 @@ class Settings:
                 f"{', '.join(REQUIRE_LEVELS)}, not {require!r}"
             )
             raise BindError(msg)
+        standard = raw.get("standard", [])
+        if not isinstance(standard, list) or not all(
+            isinstance(s, str) for s in standard
+        ):
+            msg = (
+                f"{where}: [bind] standard lists vocabularies, as in "
+                'standard = ["rdfs", "dcterms", "qudt"]'
+            )
+            raise BindError(msg)
         return cls(
             where=where,
             path=config.path,
@@ -196,6 +268,7 @@ class Settings:
             codes=root / codes,
             enums=_code_lists(where, raw.get("enums", {})),
             require=str(require),
+            standard=tuple(standard),
         )
 
 
@@ -383,6 +456,155 @@ def digests(settings: Settings) -> tuple[Digest, ...]:
         )
         raise BindError(msg)
     return tuple(Digest.load(n, p) for n, p in settings.ontologies.items())
+
+
+@dataclass(frozen=True)
+class Pinned:
+    """Every digest ``[bind]`` pins, read as one ontology, for the rules.
+
+    Several digests are one ontology to a rule: an IRI is found in
+    whichever holds it. ``standard`` vocabularies are bound to without a
+    digest — ``rdfs:label`` means what it means — so an IRI in one is
+    accepted and nothing more is said about it.
+    """
+
+    digests: tuple[Digest, ...]
+    #: The namespaces of the ``standard`` vocabularies.
+    standard: tuple[str, ...]
+
+    @classmethod
+    def load(cls, settings: Settings) -> Pinned | None:
+        """Read the pinned digests, or ``None`` when ``[bind]`` pins none."""
+        if not settings.ontologies:
+            return None
+        found = digests(settings)
+        namespaces = []
+        for written in settings.standard:
+            namespace = _namespace(found, written)
+            if namespace is None:
+                msg = (
+                    f"{settings.where}: [bind] standard names {written!r}, "
+                    "which is neither a prefix a pinned digest declares, "
+                    "nor one Varda knows, nor a namespace IRI; write the "
+                    "vocabulary's namespace IRI"
+                )
+                raise BindError(msg)
+            namespaces.append(namespace)
+        return cls(digests=found, standard=tuple(namespaces))
+
+    def find(self, iri: str) -> tuple[Digest, Mapping[str, Any]] | None:
+        """Find an entity, and the digest it is in."""
+        for digest in self.digests:
+            entity = digest.entities.get(iri)
+            if entity is not None:
+                return digest, entity
+        return None
+
+    def kind(self, iri: str) -> str | None:
+        """Read an entity's kind, or ``None`` for one no digest holds."""
+        found = self.find(iri)
+        return None if found is None else str(found[1].get("kind"))
+
+    @cached_property
+    def namespaces(self) -> frozenset[str]:
+        """Every namespace the pinned entities' IRIs are in."""
+        return frozenset(
+            _namespace_of(iri) for d in self.digests for iri in d.entities
+        )
+
+    def is_own(self, iri: str) -> bool:
+        """Say whether an IRI is in a namespace the ontology itself uses.
+
+        Such an IRI missing from the digest is a typo or a term not yet
+        made; any other is in a vocabulary nobody pinned.
+        """
+        return _namespace_of(iri) in self.namespaces
+
+    def is_standard(self, iri: str) -> bool:
+        """Say whether an IRI is in a vocabulary bound without a digest."""
+        return any(iri.startswith(ns) for ns in self.standard)
+
+    def label(self, iri: str) -> str:
+        """Name an entity for a message: ``"Shipment" (acmeo:Shipment)``."""
+        found = self.find(iri)
+        if found is None:
+            return self.curie(iri)
+        digest, entity = found
+        name = digest.text(entity.get("name"))
+        short = digest.curie(iri)
+        return f'"{name}" ({short})' if name else short
+
+    def curie(self, iri: str) -> str:
+        """Shorten an IRI by the first digest with a namespace for it."""
+        for digest in self.digests:
+            short = digest.curie(iri)
+            if short != iri:
+                return short
+        return iri
+
+    def above(self, iri: str) -> frozenset[str]:
+        """Collect a class and every class above it, at any distance."""
+        seen = {iri}
+        todo = [iri]
+        while todo:
+            found = self.find(todo.pop())
+            for parent in found[1].get("superclasses", []) if found else ():
+                if parent not in seen:
+                    seen.add(parent)
+                    todo.append(parent)
+        return frozenset(seen)
+
+    def below(self, term: str) -> list[str]:
+        """List every term below one, at any depth."""
+        found = self.find(term)
+        return found[0].below(term) if found else []
+
+    def like(self, iri: str) -> list[str]:
+        """Guess what an IRI no digest holds was meant to be.
+
+        Its local name, letters and digits only and case ignored, against
+        every live entity's local name and name. A rename usually keeps
+        most of a name, and a typo all but one letter of it.
+        """
+        local = _plain(re.split(r"[/#:]", iri)[-1])
+        if not local:
+            return []
+        candidates: dict[str, str] = {}
+        for digest in self.digests:
+            for other, entity in digest.entities.items():
+                if entity.get("status") in RETIRED:
+                    continue
+                candidates.setdefault(
+                    _plain(re.split(r"[/#]", other)[-1]), other
+                )
+                name = _plain(digest.text(entity.get("name")))
+                if name:
+                    candidates.setdefault(name, other)
+        close = difflib.get_close_matches(
+            local, list(candidates), n=2, cutoff=0.75
+        )
+        return sorted({candidates[c] for c in close})
+
+
+def _namespace_of(iri: str) -> str:
+    """Cut an IRI after its last ``/`` or ``#``: its namespace."""
+    cut = max(iri.rfind("/"), iri.rfind("#"))
+    return iri[: cut + 1]
+
+
+def _plain(text: str) -> str:
+    """Fold a name to lower-case letters and digits, for comparing."""
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _namespace(found: Sequence[Digest], written: str) -> str | None:
+    """Resolve one ``[bind] standard`` entry to a namespace IRI."""
+    if "://" in written or written.startswith("urn:"):
+        return written
+    for digest in found:
+        if written in digest.prefixes:
+            return digest.prefixes[written]
+    return WELL_KNOWN.get(written)
 
 
 # ---------------------------------------------------------------------------

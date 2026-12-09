@@ -48,9 +48,19 @@ from .snapshot import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
-    from .snapshot import Column, Element, Hierarchy, Level, Model, Ref, Table
+    from .snapshot import (
+        Column,
+        Element,
+        Enumeration,
+        Hierarchy,
+        Level,
+        Mappings,
+        Model,
+        Ref,
+        Table,
+    )
     from .vocabulary import Declared, Target, Vocabulary
 
 RULES = RuleSet(tag="V")
@@ -2426,6 +2436,601 @@ def _unbound(
             "or say why not with varda:unbound (TECHNICAL, PENDING, "
             "EXTERNAL or OUT_OF_SCOPE)",
         )
+
+
+# --- against the pinned ontology ------------------------------------------
+#
+# V901 to V908 and V910 read the digests `[bind] ontologies` pins, and are
+# silent when it pins none. Each looks at what the model binds — a table's
+# `class_uri`, a column's `slot_uri`, the mappings of both, and the code
+# lists columns hold: an enum's `enum_uri` and each value's `meaning` —
+# read as written, never as LinkML would mint them.
+
+
+@dataclass(frozen=True)
+class _Bound:
+    """One IRI the model binds something to, and where it wrote it."""
+
+    #: Where a finding goes: the table or column, or for a code list the
+    #: first column holding it.
+    element: Table | Column
+    #: ``class_uri``, ``slot_uri``, ``mapping``, ``enum_uri`` or ``meaning``.
+    kind: str
+    #: How a message names the slot: ``exact_mappings``, ``the meaning of
+    #: ROAD``.
+    slot: str
+    written: str
+    #: The IRI in full, or ``None`` when its prefix is not declared.
+    iri: str | None
+    #: ``TransportModeCode: `` for a code list's, so the message names it.
+    lead: str = ""
+
+    @property
+    def said(self) -> str:
+        """Name the binding as the model wrote it.
+
+        ``slot_uri acmeo:x``; a code's meaning the other way round,
+        ``acme:rail-transport (the meaning of RAIL)``, so every message
+        reads on from the IRI.
+        """
+        if self.kind == "meaning":
+            return f"{self.lead}{self.written} ({self.slot})"
+        return f"{self.lead}{self.slot} {self.written}"
+
+
+def _mapped(
+    model: Model, element: Table | Column, mappings: Mappings
+) -> Iterator[_Bound]:
+    for kind, written in mappings.items():
+        slot = "mappings" if kind == "unqualified" else f"{kind}_mappings"
+        yield _Bound(element, "mapping", slot, written, model.expand(written))
+
+
+def _code_lists(model: Model) -> list[tuple[Enumeration, Column]]:
+    """Each enum a column holds, with the first column holding it."""
+    first: dict[str, tuple[Enumeration, Column]] = {}
+    for table in model.tables:
+        for column in table.columns:
+            if column.enum is not None:
+                first.setdefault(column.enum.name, (column.enum, column))
+    return list(first.values())
+
+
+def _bindings(model: Model) -> Iterator[_Bound]:
+    """Walk every IRI the model binds a table, column or code to."""
+    for table in model.tables:
+        if table.uri is not None:
+            yield _Bound(
+                table,
+                "class_uri",
+                "class_uri",
+                table.uri,
+                model.expand(table.uri),
+            )
+        yield from _mapped(model, table, table.mappings)
+        for column in table.columns:
+            if column.uri is not None:
+                yield _Bound(
+                    column,
+                    "slot_uri",
+                    "slot_uri",
+                    column.uri,
+                    model.expand(column.uri),
+                )
+            yield from _mapped(model, column, column.mappings)
+    for enum, column in _code_lists(model):
+        lead = f"{enum.name}: "
+        if enum.uri is not None:
+            yield _Bound(
+                column,
+                "enum_uri",
+                "enum_uri",
+                enum.uri,
+                model.expand(enum.uri),
+                lead,
+            )
+        for value in enum.values:
+            if value.meaning is not None:
+                yield _Bound(
+                    column,
+                    "meaning",
+                    f"the meaning of {value.text}",
+                    value.meaning,
+                    model.expand(value.meaning),
+                    lead,
+                )
+
+
+def _found(pinned: bind.Pinned, bound: _Bound) -> Mapping[str, Any] | None:
+    """Find the digest entity a binding names, or ``None``."""
+    if bound.iri is None:
+        return None
+    found = pinned.find(bound.iri)
+    return None if found is None else found[1]
+
+
+@RULES.rule("V901", "error", "A bound IRI is in the pinned ontology")
+def v901(model: Model) -> Iterator[Finding]:
+    """Flag an IRI that neither a pinned digest nor a standard vocabulary has.
+
+    The ontology is somebody else's, and it moves: a steward renames a
+    property, and a column bound to the old IRI now means nothing. Pinned
+    digests keep a renamed or retired entity with its replacement, so an
+    IRI missing from them is usually a typo, or a term not yet made. The
+    message guesses from the name, the way a reviewer would.
+
+    `[bind] standard` names the vocabularies bound to without a digest —
+    `rdfs:label` means what it means — and their IRIs are accepted as they
+    are. A prefix the model never declared is reported here too: the IRI
+    resolves to nothing at all.
+    """
+    pinned = model.registry.pinned
+    if pinned is None:
+        return
+    labels = ", ".join(d.label for d in pinned.digests)
+    for bound in _bindings(model):
+        if bound.iri is None:
+            prefix = bound.written.partition(":")[0]
+            yield Finding(
+                bound.element,
+                f"{bound.said}: the model declares no prefix {prefix}",
+            )
+            continue
+        if pinned.is_standard(bound.iri) or pinned.find(bound.iri):
+            continue
+        if not pinned.is_own(bound.iri):
+            yield Finding(
+                bound.element,
+                f"{bound.said} is in none of the pinned digests ({labels}); "
+                "if it is a standard vocabulary's, name that vocabulary "
+                "under [bind] standard",
+            )
+            continue
+        guess = pinned.like(bound.iri)
+        hint = (
+            f"; did you mean {' or '.join(pinned.label(g) for g in guess)}?"
+            if guess
+            else ""
+        )
+        yield Finding(
+            bound.element,
+            f"{bound.said} is not in the pinned ontology ({labels}){hint}",
+        )
+
+
+#: What each slot names, and how a message says so.
+_EXPECTED: Mapping[str, tuple[frozenset[str], str]] = {
+    "class_uri": (frozenset({"class"}), "a class"),
+    "slot_uri": (bind.PROPERTY_KINDS, "a property"),
+    "enum_uri": (frozenset({"term"}), "a term"),
+    "meaning": (frozenset({"term", "individual"}), "a term"),
+}
+
+_KIND_NAMES: Mapping[str, str] = {
+    "term": "a term",
+    "class": "a class",
+    "object": "an object property",
+    "datatype": "a datatype property",
+    "annotation": "an annotation property",
+    "property": "a property",
+    "individual": "an individual",
+}
+
+
+@RULES.rule("V902", "error", "A binding names the right kind of thing")
+def v902(model: Model) -> Iterator[Finding]:
+    """Flag a class where a property is needed, or a term where a class is.
+
+    A `class_uri` says what each row is, so it names a class. A `slot_uri`
+    says what a column holds, so it names a property. A code list's
+    `enum_uri` names the term whose kinds the codes are, and each code's
+    `meaning` names one of them. A term is not a class — `acme:shipment`
+    is the word, `acmeo:Shipment` the class that models it — and the
+    message names that class where the ontology has one. A mapping may name
+    anything.
+    """
+    pinned = model.registry.pinned
+    if pinned is None:
+        return
+    for bound in _bindings(model):
+        expected = _EXPECTED.get(bound.kind)
+        entity = _found(pinned, bound)
+        if expected is None or entity is None:
+            continue
+        kinds, wanted = expected
+        kind = str(entity.get("kind"))
+        if kind in kinds:
+            continue
+        yield Finding(
+            bound.element,
+            f"{bound.said} is {_KIND_NAMES.get(kind, kind)}, not {wanted}"
+            + _kind_hint(pinned, bound, entity),
+        )
+
+
+def _kind_hint(
+    pinned: bind.Pinned, bound: _Bound, entity: Mapping[str, Any]
+) -> str:
+    """Say what to write instead of a binding of the wrong kind."""
+    models = [pinned.label(c) for c in entity.get("classes", [])]
+    if bound.kind == "class_uri" and models:
+        return (
+            f"; the class that models it is {' or '.join(models)}, or map "
+            "the table to the term with exact_mappings"
+        )
+    if bound.kind == "class_uri":
+        return "; map the table to it with exact_mappings instead"
+    if bound.kind == "slot_uri":
+        return (
+            "; a column holds a property's values: name the property, or "
+            "map the column to it with a mapping"
+        )
+    return ""
+
+
+def _property(
+    model: Model, pinned: bind.Pinned, column: Column
+) -> tuple[str, Mapping[str, Any]] | None:
+    """Find the property a column's `slot_uri` names, if a digest has it."""
+    iri = model.expand(column.uri) if column.uri else None
+    found = pinned.find(iri) if iri else None
+    if iri is None or found is None:
+        return None
+    if found[1].get("kind") not in bind.PROPERTY_KINDS:
+        return None  # V902's
+    return iri, found[1]
+
+
+def _class(model: Model, pinned: bind.Pinned, table: Table) -> str | None:
+    """Find the class a table's `class_uri` names, if a digest has it."""
+    iri = model.expand(table.uri) if table.uri else None
+    return iri if iri and pinned.kind(iri) == "class" else None
+
+
+@RULES.rule("V903", "warning", "A column's property applies to its table")
+def v903(model: Model) -> Iterator[Finding]:
+    """Flag a property whose domain does not include the table's class.
+
+    `has shipper` applies to shipments. A column bound to it in a table of
+    carriers says carriers have shippers, which the ontology does not say;
+    usually the column is in the wrong table, or bound to the wrong
+    property. The table's class counts with every class above it, so a
+    property of parties applies to a table of shippers.
+    """
+    pinned = model.registry.pinned
+    if pinned is None:
+        return
+    for table in model.tables:
+        cls = _class(model, pinned, table)
+        if cls is None:
+            continue
+        above = pinned.above(cls)
+        for column in table.columns:
+            found = _property(model, pinned, column)
+            if found is None:
+                continue
+            prop, entity = found
+            domain = entity.get("domain", [])
+            if domain and not above & set(domain):
+                yield Finding(
+                    column,
+                    f"{pinned.label(prop)} applies to "
+                    f"{', '.join(pinned.label(d) for d in domain)}, and the "
+                    f"rows of {table.name} are {pinned.label(cls)}",
+                )
+
+
+@RULES.rule(
+    "V904", "warning", "A foreign key is bound to a property that links rows"
+)
+def v904(model: Model) -> Iterator[Finding]:
+    """Flag a foreign key bound to anything but a link to the rows it joins.
+
+    A foreign key links a row to a row of another table, which is what an
+    object property says: `has shipper` from a shipment to a party. Its
+    range should hold the referenced table's rows — the table's class or a
+    class above it.
+
+    A range narrower than the referenced table is fine and said nothing
+    about: a role-playing dimension holds every party, and `has shipper`
+    reaches only the shippers among them. A foreign key bound to a datatype
+    property is V905's.
+    """
+    pinned = model.registry.pinned
+    if pinned is None:
+        return
+    for table in model.tables:
+        for column in table.foreign_keys:
+            found = _property(model, pinned, column)
+            if found is None:
+                continue
+            prop, entity = found
+            kind = entity.get("kind")
+            if kind == "datatype":
+                continue
+            if kind != "object":
+                yield Finding(
+                    column,
+                    f"{pinned.label(prop)} is "
+                    f"{_KIND_NAMES.get(str(kind), str(kind))}; a foreign key "
+                    "links rows, so it is bound to an object property",
+                )
+                continue
+            ref = column.references
+            target = ref.target if ref is not None else None
+            cls = _class(model, pinned, target) if target else None
+            rng = entity.get("range", [])
+            if not rng or cls is None or target is None:
+                continue
+            fits = pinned.above(cls) & set(rng) or any(
+                cls in pinned.above(r) for r in rng
+            )
+            if not fits:
+                yield Finding(
+                    column,
+                    f"{pinned.label(prop)} links to "
+                    f"{', '.join(pinned.label(r) for r in rng)}, and "
+                    f"{target.name} holds {pinned.label(cls)}",
+                )
+
+
+def _fits(column: Column, rng: Iterable[str]) -> bool:
+    """Say whether a property's range admits what a column holds.
+
+    True for a range naming anything but XML Schema's datatypes — a code
+    system's datatype, a class — which this cannot judge.
+    """
+    ranges = set(rng)
+    if any(
+        not (r.startswith(bind.XSD) or r == bind.RDFS_LITERAL) for r in ranges
+    ):
+        return True
+    return any(
+        bind.FITS.get(t, frozenset()) & ranges for t in column.type_chain
+    )
+
+
+@RULES.rule(
+    "V905",
+    "error",
+    "A key bound to a value reaches it through the target's natural key",
+)
+def v905(model: Model) -> Iterator[Finding]:
+    """Flag a foreign key bound to a datatype property it cannot reach.
+
+    `ship_date_key` is a foreign key into the calendar, and what it means
+    is a date: `acmeo:shipDate`, a datatype property. That holds when the
+    date is reached through the key — the calendar's natural key holds the
+    date itself. A target with no natural key, or one holding another kind
+    of value, leaves the property's value nowhere in the data.
+    """
+    pinned = model.registry.pinned
+    if pinned is None:
+        return
+    for table in model.tables:
+        for column in table.foreign_keys:
+            found = _property(model, pinned, column)
+            if found is None or found[1].get("kind") != "datatype":
+                continue
+            prop, entity = found
+            ref = column.references
+            target = ref.target if ref is not None else None
+            if target is None:
+                continue  # V402's
+            keys = target.natural_keys
+            rng = entity.get("range", [])
+            if len(keys) == 1 and (not rng or _fits(keys[0], rng)):
+                continue
+            if len(keys) != 1:
+                why = f"{target.name} has {len(keys) or 'no'} natural keys"
+            else:
+                why = (
+                    f"{target.name}'s natural key {keys[0].name} is "
+                    f"{keys[0].range}"
+                )
+            yield Finding(
+                column,
+                f"{pinned.label(prop)} holds a value, and {column.name} is a "
+                f"foreign key: that holds only through one natural key of "
+                f"{target.name} holding that value, and {why}",
+            )
+
+
+@RULES.rule(
+    "V906", "error", "A value column is bound to a property of its values"
+)
+def v906(model: Model) -> Iterator[Finding]:
+    """Flag a column of values bound to a link, or to another kind of value.
+
+    An object property links things; a column that is not a foreign key
+    holds values. `shipper_name` bound to `has shipper` says the name is
+    the shipper. A column of codes is the exception — its codes name
+    things — and so is never reported here.
+
+    A datatype property's range says what kind of value it holds: a
+    string column bound to a date property holds something else than the
+    ontology says.
+    """
+    pinned = model.registry.pinned
+    if pinned is None:
+        return
+    for table in model.tables:
+        for column in table.columns:
+            if column.role == ColumnRole.FOREIGN_KEY:
+                continue
+            found = _property(model, pinned, column)
+            if found is None:
+                continue
+            prop, entity = found
+            kind = entity.get("kind")
+            rng = entity.get("range", [])
+            if kind == "object" and column.enum is None:
+                yield Finding(
+                    column,
+                    f"{pinned.label(prop)} links to things, and "
+                    f"{column.name} holds values: make it a foreign key to "
+                    "the dimension of those things, a code list of them, or "
+                    "bind it to a datatype property",
+                )
+            elif kind == "datatype" and rng and not _fits(column, rng):
+                held = ", ".join(r.removeprefix(bind.XSD) for r in rng)
+                yield Finding(
+                    column,
+                    f"{pinned.label(prop)} holds {held}, and {column.name} "
+                    f"is {column.range}",
+                )
+
+
+@RULES.rule("V907", "error", "Nothing is bound to a retired term")
+def v907(model: Model) -> Iterator[Finding]:
+    """Flag a binding to a deprecated or withdrawn term, class or property.
+
+    The steward's decision, arriving with the pinned digest: the term is no
+    longer to be used, and the digest says what replaced it and why. A
+    renamed one is the same thing under a new IRI, so switching changes
+    nothing the data means; the message says which.
+    """
+    pinned = model.registry.pinned
+    if pinned is None:
+        return
+    for bound in _bindings(model):
+        entity = _found(pinned, bound)
+        status = entity.get("status") if entity else None
+        if entity is None or status not in bind.RETIRED:
+            continue
+        instead = [pinned.curie(i) for i in entity.get("replacedBy", [])]
+        if entity.get("renamed") and instead:
+            message = (
+                f"{bound.said} was renamed: write {instead[0]}, which means "
+                "the same"
+            )
+        else:
+            message = f"{bound.said} is {status}" + (
+                f"; use {' or '.join(instead)}" if instead else ""
+            )
+            why = entity.get("why")
+            if why:
+                message += f". {why}"
+        yield Finding(bound.element, message)
+
+
+@RULES.rule("V908", "warning", "A code list agrees with the ontology")
+def v908(model: Model) -> Iterator[Finding]:
+    """Flag codes the ontology does not give, and codes the list lacks.
+
+    A code list's `enum_uri` names a term, and its codes are the codes of
+    the terms below it: each value's `meaning` is one of them, and its text
+    that term's code. A list `varda bind enums` wrote agrees by
+    construction until the digest moves on; a hand-written one is held to
+    the same. Where `[bind.enums]` names the list's code system, codes in
+    other systems do not count.
+
+    Terms below with no code in the ontology are not asked for: the
+    ontology's own checks say whether they should have one.
+    """
+    pinned = model.registry.pinned
+    settings = model.registry.bind
+    if pinned is None or settings is None:
+        return
+    systems = {c.name: c.system for c in settings.enums}
+    for enum, column in _code_lists(model):
+        term = model.expand(enum.uri) if enum.uri else None
+        found = pinned.find(term) if term else None
+        if term is None or found is None:
+            continue
+        digest, entity = found
+        if entity.get("kind") != "term" or entity.get("status") in bind.RETIRED:
+            continue  # V902's or V907's
+        written = systems.get(enum.name)
+        system = digest.expand(written) if written else None
+        yield from _codes_against(
+            model,
+            pinned=pinned,
+            enum=enum,
+            column=column,
+            term=term,
+            system=system,
+        )
+
+
+def _codes_of(entity: Mapping[str, Any], system: str | None) -> list[str]:
+    return [
+        str(n["code"])
+        for n in entity.get("notations", [])
+        if system is None or n.get("system") == system
+    ]
+
+
+def _codes_against(  # noqa: PLR0913 — the one call site names them all
+    model: Model,
+    *,
+    pinned: bind.Pinned,
+    enum: Enumeration,
+    column: Column,
+    term: str,
+    system: str | None,
+) -> Iterator[Finding]:
+    """Compare one code list with the codes of the terms below its term."""
+    below = set(pinned.below(term))
+    meant: set[str] = set()
+    lead = f"{enum.name}: "
+    for value in enum.values:
+        if value.meaning is None:
+            yield Finding(
+                column,
+                f"{lead}{value.text} means no term; give it the meaning of "
+                f"the term below {pinned.curie(term)} it stands for",
+            )
+            continue
+        meaning = model.expand(value.meaning)
+        found = pinned.find(meaning) if meaning else None
+        if meaning is None or found is None:
+            continue  # V901's
+        meant.add(meaning)
+        if meaning not in below:
+            yield Finding(
+                column,
+                f"{lead}{value.text} means {pinned.label(meaning)}, which is "
+                f"not below {pinned.label(term)}",
+            )
+            continue
+        codes = _codes_of(found[1], system)
+        if codes and value.text not in codes:
+            yield Finding(
+                column,
+                f"{lead}{value.text} means {pinned.label(meaning)}, whose "
+                f"code is {' or '.join(codes)}",
+            )
+    for missing in sorted(below - meant):
+        found = pinned.find(missing)
+        if found is None or found[1].get("status") in bind.RETIRED:
+            continue
+        codes = _codes_of(found[1], system)
+        if codes:
+            yield Finding(
+                column,
+                f"{lead}no value for {pinned.label(missing)}, whose code is "
+                f"{' or '.join(codes)}",
+            )
+
+
+@RULES.rule("V910", "info", "A binding to a draft term is said")
+def v910(model: Model) -> Iterator[Finding]:
+    """Note a binding to a term, class or property still in draft.
+
+    Not wrong — a draft is how a term is proposed, and binding data to it
+    is often why — but it may still change, and whoever reads the model
+    should know the meaning is not settled.
+    """
+    pinned = model.registry.pinned
+    if pinned is None:
+        return
+    for bound in _bindings(model):
+        entity = _found(pinned, bound)
+        if entity is not None and entity.get("status") == "draft":
+            yield Finding(
+                bound.element, f"{bound.said} is still a draft in the ontology"
+            )
 
 
 def _range_is(rng: str, classes: frozenset[str], enums: frozenset[str]) -> str:

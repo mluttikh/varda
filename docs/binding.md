@@ -157,6 +157,39 @@ A model without a `[bind]` table isn't asked at all. A table or column that is
 bound *and* marked `varda:unbound` is reported at either level, because one of
 the two is out of date.
 
+## Check the bindings
+
+With a digest pinned, `varda check` holds every binding to it. It checks a
+table's `class_uri`, a column's `slot_uri`, the mappings of both, and the code
+lists columns hold. The IRIs are read as the model wrote them:
+
+| Rule | | Reports |
+| --- | --- | --- |
+| V901 | error | An IRI that no pinned digest has, with a guess from its name: `acmeo:trackingNumbr` gets "did you mean "tracking number" (acmeo:trackingNumber)?" Also a prefix the model never declared. |
+| V902 | error | The wrong kind of thing: a term as a `class_uri` (the message names the class that models it), a class as a `slot_uri`, a code meaning something that isn't a term. |
+| V903 | warning | A property whose domain doesn't include the table's class, counting the classes above it. |
+| V904 | warning | A foreign key bound to something other than an object property, or to one whose range doesn't hold the referenced table's rows. A range narrower than the table is fine: a dimension of every party can play the shipper. |
+| V905 | error | A foreign key bound to a datatype property (a date key bound to `acmeo:shipDate`) when the referenced table's one natural key doesn't hold that kind of value. |
+| V906 | error | A column of values bound to an object property (unless it holds codes, which name things), or to a datatype property of another kind of value. |
+| V907 | error | A binding to a deprecated or withdrawn term, naming what replaced it and why. A renamed one says that the new IRI means the same. |
+| V908 | warning | A code list that disagrees with the ontology: a code whose meaning isn't below the list's term, a code that isn't its term's code, a code meaning nothing, a coded term with no value. |
+| V909 | warning | A table or column bound to nothing that doesn't say why (see above). |
+| V910 | info | A binding to a term still in draft. |
+
+The binding rules (V909 aside) only run when `[bind]` pins a digest. Some
+vocabularies are bound to without a digest: `rdfs:label` means what it means.
+Name them under `standard`, by prefix or namespace IRI, and their IRIs are
+accepted as they are:
+
+```toml
+[bind]
+standard = ["rdfs", "dcterms", "qudt"]
+```
+
+Varda knows the common prefixes (rdf, rdfs, owl, xsd, skos, dcterms, dc,
+schema, foaf, prov, dcat, time, geo, qudt, unit, quantitykind). Any other is
+read from a pinned digest's prefixes, or written as its namespace IRI.
+
 ## Keep them current
 
 `codes.yaml` is generated, so don't edit it. To update it, change

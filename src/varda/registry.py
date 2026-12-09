@@ -199,6 +199,9 @@ class Registry:
         #: stops every command rather than the one that happens to read it;
         #: ``None`` when the file has no such table.
         self.bind = bind.Settings.read(self.config)
+        #: The digests ``[bind]`` pins, read now for the same reason, or
+        #: ``None`` when it pins none. The binding rules read them.
+        self.pinned = bind.Pinned.load(self.bind) if self.bind else None
 
     @classmethod
     def discover(
