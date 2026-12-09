@@ -48,7 +48,9 @@ classifiers = [
 # It is a dev dependency, though — see `dev` below. Not a contradiction: what
 # is expensive is shipping it to every consumer, and what is necessary is
 # running it here.
-dependencies = ["linkml-runtime>=1.9"]
+# PyYAML arrives with linkml-runtime; named because `varda bind` uses it
+# directly.
+dependencies = ["linkml-runtime>=1.9", "pyyaml>=6"]
 
 [project.optional-dependencies]
 dev = [

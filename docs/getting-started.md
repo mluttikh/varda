@@ -220,6 +220,7 @@ failed, `2` the invocation was wrong.
 
 - [Concepts](concepts.md) — what Varda means by grain, role, additivity and SCD
 - [Vocabulary](reference/vocabulary.md) — all eighteen annotations
+- [Binding to an ontology](binding.md) — code lists from the ontology's terms
 - [Extending](extending.md) — adding your organization's own metadata
 
 Two worked models ship with the source. `examples/retail.yaml` is a flat star

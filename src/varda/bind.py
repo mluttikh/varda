@@ -1,0 +1,682 @@
+"""Binding a model to an ontology: the pinned digest, and code lists from it.
+
+The ontology is somebody else's: stewards write it, in another repository,
+with their own release cycle. What reaches a data package is its *digest*,
+one JSON file per release (``ontology-digest/1``, written by termloom), that
+lists every term, class and property with its kind, names, status and
+replacement, and every term's codes. A data package copies the release's
+digest into its repository and names it in ``varda.toml``::
+
+    [bind]
+    ontologies = { acme = "meaning/acme-1.4.0.digest.json" }
+
+    [bind.enums]
+    TransportModeCode = "acme:transport-mode"
+
+Pinned rather than fetched, so a check gives the same answer offline and on
+every machine, and an update to the ontology arrives as a diff somebody
+reviews rather than as a build that turned red overnight.
+
+This module reads both, and writes the code lists. Business codes live in
+the ontology, as a ``skos:notation`` on each term, so the list of codes a
+column may hold is the codes of the terms below one term. ``varda bind
+enums`` writes each list ``[bind.enums]`` names as a LinkML enum, into one
+generated file the model imports; from there an enum is an ordinary column
+type (see :class:`~varda.snapshot.Enumeration`). A generated file rather than
+a lookup at check time, so the model stays a LinkML schema every other tool
+can read, and the codes a table accepts are visible in review.
+
+Nothing else in Varda reads this module, and a model with no ``[bind]``
+table never meets it.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+import unicodedata
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
+
+import yaml
+
+if TYPE_CHECKING:
+    import pathlib
+    from collections.abc import Iterable, Mapping, Sequence
+
+    from .registry import Config
+
+#: The digest format this module reads. A consumer refuses another major
+#: version — its fields may mean something else — and ignores fields it
+#: does not know, which is how a minor version adds one.
+DIGEST_FORMAT = "ontology-digest"
+DIGEST_MAJOR = 1
+
+#: Where a term is in its life once nobody should use it. Its codes stay in
+#: the digest, so a reader can say what replaced it; they leave the code list.
+RETIRED = frozenset({"deprecated", "withdrawn"})
+
+#: Every key ``[bind]`` may carry. Refused rather than ignored, for the
+#: reason ``CONFIG_KEYS`` gives: a misspelt key is a setting that silently
+#: does nothing.
+BIND_KEYS = frozenset({"ontologies", "codes", "enums"})
+
+#: Where the code lists are written when ``[bind]`` names no file, relative
+#: to ``varda.toml``.
+DEFAULT_CODES = "codes.yaml"
+
+#: The generated schema's identity. A URN rather than an address, because
+#: the file belongs to the data package and the package has no namespace
+#: Varda could know; nothing dereferences it.
+CODES_ID = "urn:varda:codes"
+
+#: A LinkML enum name, as `[bind.enums]` may write it. Narrower than LinkML
+#: allows, so the name is also a Python and SQL identifier in every
+#: generator that might one day spell it.
+ENUM_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+HEADER = """\
+# Written by `varda bind enums` from the ontology digests varda.toml pins.
+# Don't edit it: change [bind.enums] or the ontology, then run
+# `varda bind enums` again. `varda verify` fails while it is out of date.
+"""
+
+
+class BindError(Exception):
+    """The binding settings or a pinned digest cannot be used as they are.
+
+    Raised with a message meant for the person who wrote them, naming the
+    file and what to change; the command line prints it and exits ``1``.
+    """
+
+
+# ---------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CodeList:
+    """One entry of ``[bind.enums]``: an enum, and the term it lists."""
+
+    name: str
+    #: The term whose narrower terms' codes are the list, as written: a
+    #: CURIE against a digest's prefixes, or an IRI.
+    term: str
+    #: The code system to take codes from, as written, or ``None`` to take
+    #: the only one the terms below use.
+    system: str | None = None
+
+
+@dataclass(frozen=True)
+class Settings:
+    """The ``[bind]`` table of a ``varda.toml``, read and checked."""
+
+    #: The config file, for an error message.
+    where: str
+    #: The file itself; ``varda bind enums TERM`` adds a line to it.
+    path: pathlib.Path
+    #: Each pinned digest, by the name ``[bind] ontologies`` gives it.
+    ontologies: Mapping[str, pathlib.Path]
+    #: The file the code lists are written to.
+    codes: pathlib.Path
+    enums: tuple[CodeList, ...]
+
+    @classmethod
+    def read(cls, config: Config) -> Settings | None:
+        """Read ``[bind]``, or ``None`` when the file has none.
+
+        Paths are relative to the config file, so the answer depends on
+        where the file is and not on where the command was run.
+        """
+        raw = config.data.get("bind")
+        if raw is None or config.path is None:
+            return None
+        where = config.where
+        if not isinstance(raw, dict):
+            msg = f"{where}: bind must be a table"
+            raise BindError(msg)
+        unknown = sorted(set(raw) - BIND_KEYS)
+        if unknown:
+            msg = (
+                f"{where}: [bind] has unknown key(s) "
+                f"{', '.join(repr(k) for k in unknown)}; expected one of "
+                f"{', '.join(sorted(BIND_KEYS))}"
+            )
+            raise BindError(msg)
+        root = config.path.parent
+        ontologies = raw.get("ontologies", {})
+        if not isinstance(ontologies, dict) or not all(
+            isinstance(v, str) for v in ontologies.values()
+        ):
+            msg = (
+                f"{where}: [bind] ontologies maps a name to a digest file, "
+                'as in ontologies = { acme = "meaning/acme-1.4.0.digest.json" }'
+            )
+            raise BindError(msg)
+        codes = raw.get("codes", DEFAULT_CODES)
+        if not isinstance(codes, str) or not codes.strip():
+            msg = f"{where}: [bind] codes names a file, as a string"
+            raise BindError(msg)
+        return cls(
+            where=where,
+            path=config.path,
+            ontologies=MappingProxyType(
+                {str(k): root / v for k, v in ontologies.items()}
+            ),
+            codes=root / codes,
+            enums=_code_lists(where, raw.get("enums", {})),
+        )
+
+
+def _code_lists(where: str, raw: object) -> tuple[CodeList, ...]:
+    """Read ``[bind.enums]``: a name to a term, or to a term and a system."""
+    if not isinstance(raw, dict):
+        msg = f"{where}: [bind.enums] must be a table"
+        raise BindError(msg)
+    out: list[CodeList] = []
+    for name, value in raw.items():
+        if not ENUM_NAME.fullmatch(name):
+            msg = (
+                f"{where}: [bind.enums] {name!r} is not an enum name; use "
+                "letters, digits and underscores, starting with a letter"
+            )
+            raise BindError(msg)
+        if isinstance(value, str):
+            out.append(CodeList(name, value))
+            continue
+        if (
+            isinstance(value, dict)
+            and isinstance(value.get("term"), str)
+            and isinstance(value.get("system", ""), str)
+            and set(value) <= {"term", "system"}
+        ):
+            out.append(CodeList(name, value["term"], value.get("system")))
+            continue
+        msg = (
+            f"{where}: [bind.enums] {name} names a term, as in "
+            f'{name} = "acme:transport-mode", or a term and a code system, '
+            f'as in {name} = {{ term = "…", system = "…" }}'
+        )
+        raise BindError(msg)
+    return tuple(out)
+
+
+# ---------------------------------------------------------------------------
+# The digest
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Digest:
+    """One pinned ontology digest, read and indexed."""
+
+    #: The name ``[bind] ontologies`` gives it.
+    name: str
+    path: pathlib.Path
+    title: str
+    version: str | None
+    #: The ontology's main language, the one names are read in.
+    language: str
+    prefixes: Mapping[str, str]
+    #: Every entity, by IRI, as the file holds it.
+    entities: Mapping[str, Mapping[str, Any]]
+    #: Each term's narrower terms: the terms naming it in ``broader``.
+    narrower: Mapping[str, tuple[str, ...]]
+
+    @classmethod
+    def load(cls, name: str, path: pathlib.Path) -> Digest:
+        """Read a digest, refusing a format this module does not know."""
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            msg = f"no such digest: {path} (named {name} in [bind] ontologies)"
+            raise BindError(msg) from None
+        except json.JSONDecodeError as exc:
+            msg = f"{path} is not JSON: {exc}"
+            raise BindError(msg) from None
+        found = str(raw.get("format", "")) if isinstance(raw, dict) else ""
+        if found != f"{DIGEST_FORMAT}/{DIGEST_MAJOR}":
+            msg = f"{path} is not an {DIGEST_FORMAT}/{DIGEST_MAJOR} file" + (
+                f" (it says {found})" if found else ""
+            )
+            raise BindError(msg)
+        ontology = raw.get("ontology", {})
+        entities = {str(e["iri"]): e for e in raw.get("entities", [])}
+        below: dict[str, list[str]] = {}
+        for iri, entity in entities.items():
+            for broader in entity.get("broader", []):
+                below.setdefault(str(broader), []).append(iri)
+        languages = ontology.get("languages") or ["en"]
+        return cls(
+            name=name,
+            path=path,
+            title=str(ontology.get("title", name)),
+            version=ontology.get("version"),
+            language=str(ontology.get("defaultLanguage") or languages[0]),
+            prefixes=MappingProxyType(dict(ontology.get("prefixes", {}))),
+            entities=MappingProxyType(entities),
+            narrower=MappingProxyType(
+                {k: tuple(sorted(v)) for k, v in below.items()}
+            ),
+        )
+
+    @property
+    def label(self) -> str:
+        """Name the digest and its version, for a message."""
+        return f"{self.name} {self.version}" if self.version else self.name
+
+    def text(self, texts: Mapping[str, str] | None) -> str:
+        """Read a name or definition in the main language, or any."""
+        if not texts:
+            return ""
+        return str(texts.get(self.language) or next(iter(texts.values())))
+
+    def expand(self, written: str) -> str | None:
+        """Read a CURIE against this digest's prefixes; an IRI as itself."""
+        if "://" in written or written.startswith("urn:"):
+            return written
+        prefix, sep, local = written.partition(":")
+        if not sep or prefix not in self.prefixes:
+            return None
+        return self.prefixes[prefix] + local
+
+    def curie(self, iri: str) -> str:
+        """Shorten an IRI by the longest namespace that fits, if any does."""
+        best = ""
+        for prefix, namespace in self.prefixes.items():
+            if iri.startswith(namespace) and len(namespace) > len(
+                self.prefixes.get(best, "")
+            ):
+                best = prefix
+        return f"{best}:{iri[len(self.prefixes[best]) :]}" if best else iri
+
+    def below(self, iri: str) -> list[str]:
+        """Every term below one, at any depth, each once, sorted."""
+        seen: set[str] = set()
+        todo = list(self.narrower.get(iri, ()))
+        while todo:
+            found = todo.pop()
+            if found not in seen:
+                seen.add(found)
+                todo.extend(self.narrower.get(found, ()))
+        return sorted(seen)
+
+
+def digests(settings: Settings) -> tuple[Digest, ...]:
+    """Read every digest ``[bind]`` pins, in the order it names them."""
+    if not settings.ontologies:
+        msg = (
+            f"{settings.where}: [bind] pins no ontology digest; add one, as in "
+            'ontologies = { acme = "meaning/acme-1.4.0.digest.json" }'
+        )
+        raise BindError(msg)
+    return tuple(Digest.load(n, p) for n, p in settings.ontologies.items())
+
+
+# ---------------------------------------------------------------------------
+# Code lists
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Code:
+    """One code of a list, and the term it stands for."""
+
+    code: str
+    term: str
+    name: str
+    definition: str
+    status: str | None
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """A code list, with the codes the pinned digest gives it."""
+
+    wanted: CodeList
+    digest: Digest
+    term: str
+    system: str | None
+    codes: tuple[Code, ...]
+    #: Codes of retired terms below the term: left out of the list, and
+    #: reported, so nobody wonders where a code went.
+    retired: tuple[Code, ...]
+
+    @property
+    def title(self) -> str:
+        """The term's name, the enum's title."""
+        return self.digest.text(self.digest.entities[self.term].get("name"))
+
+
+def _find(found: Sequence[Digest], written: str) -> tuple[Digest, str]:
+    """Find the digest holding an entity, from a CURIE or an IRI."""
+    expanded = [(d, d.expand(written)) for d in found]
+    for digest, iri in expanded:
+        if iri is not None and iri in digest.entities:
+            return digest, iri
+    if not any(iri for _, iri in expanded):
+        names = ", ".join(sorted({p for d in found for p in d.prefixes}))
+        msg = (
+            f"{written}: none of the pinned digests declares its prefix; "
+            f"they declare {names}"
+        )
+        raise BindError(msg)
+    labels = ", ".join(d.label for d in found)
+    msg = f"{written} is not in the pinned digest ({labels})"
+    raise BindError(msg)
+
+
+def resolve(found: Sequence[Digest], wanted: CodeList) -> Resolved:
+    """Collect the codes of the terms below a term, in one code system.
+
+    Every term below it at any depth, not only the next level: a code list
+    of warehouse kinds holds the kinds of a kind too. A term with no code is
+    skipped — the ontology's own checks say whether it should have one — and
+    a retired one is left out and reported.
+    """
+    digest, term = _find(found, wanted.term)
+    entity = digest.entities[term]
+    kind = entity.get("kind")
+    if kind != "term":
+        msg = (
+            f"{wanted.name}: {wanted.term} is a {kind}, not a term; a code "
+            "list is the codes of the terms below a term"
+        )
+        raise BindError(msg)
+    if entity.get("status") in RETIRED:
+        instead = [digest.curie(i) for i in entity.get("replacedBy", [])]
+        msg = f"{wanted.name}: {wanted.term} is {entity['status']}" + (
+            f"; use {' or '.join(instead)}" if instead else ""
+        )
+        raise BindError(msg)
+
+    by_system = _by_system(digest, term)
+    system = _system(digest, wanted, by_system)
+    codes = sorted(by_system.get(system, []), key=lambda c: c.code)
+    live = tuple(c for c in codes if c.status not in RETIRED)
+    if not live:
+        within = f" in {digest.curie(system)}" if system else ""
+        msg = f"{wanted.name}: no term below {wanted.term} has a code{within}"
+        raise BindError(msg)
+    seen: dict[str, Code] = {}
+    for code in live:
+        if code.code in seen:
+            msg = (
+                f"{wanted.name}: {code.code} is the code of both "
+                f"{digest.curie(seen[code.code].term)} and "
+                f"{digest.curie(code.term)}"
+            )
+            raise BindError(msg)
+        seen[code.code] = code
+    return Resolved(
+        wanted=wanted,
+        digest=digest,
+        term=term,
+        system=system,
+        codes=live,
+        retired=tuple(c for c in codes if c.status in RETIRED),
+    )
+
+
+def _by_system(digest: Digest, term: str) -> dict[str | None, list[Code]]:
+    """Group the codes of every term below one by their code system."""
+    out: dict[str | None, list[Code]] = {}
+    for iri in digest.below(term):
+        below = digest.entities.get(iri, {})
+        for notation in below.get("notations", []):
+            out.setdefault(notation.get("system"), []).append(
+                Code(
+                    code=str(notation["code"]),
+                    term=iri,
+                    name=digest.text(below.get("name")),
+                    definition=digest.text(below.get("definition")),
+                    status=below.get("status"),
+                )
+            )
+    return out
+
+
+def _system(
+    digest: Digest,
+    wanted: CodeList,
+    by_system: Mapping[str | None, Sequence[Code]],
+) -> str | None:
+    """Settle the code system: the one asked for, or the only one used."""
+    if wanted.system is not None:
+        system = digest.expand(wanted.system)
+        if system is None:
+            msg = f"{wanted.name}: {wanted.system} has an unknown prefix"
+            raise BindError(msg)
+        return system
+    if len(by_system) > 1:
+        names = ", ".join(
+            digest.curie(s) if s else "(no system)"
+            for s in sorted(by_system, key=str)
+        )
+        msg = (
+            f"{wanted.name}: the terms below {wanted.term} have codes in "
+            f"{len(by_system)} systems ({names}); say which, as in "
+            f'{wanted.name} = {{ term = "{wanted.term}", system = "…" }}'
+        )
+        raise BindError(msg)
+    return next(iter(by_system), None)
+
+
+def resolve_all(settings: Settings) -> tuple[Resolved, ...]:
+    """Resolve every code list ``[bind.enums]`` names, sorted by name."""
+    found = digests(settings)
+    return tuple(
+        resolve(found, wanted)
+        for wanted in sorted(settings.enums, key=lambda w: w.name)
+    )
+
+
+# ---------------------------------------------------------------------------
+# The generated schema
+# ---------------------------------------------------------------------------
+
+
+def _scalar(text: str) -> str:
+    """Write a YAML scalar plainly when that reads back as the same text.
+
+    A code such as ``01``, ``NO`` or ``N/A: none`` would read back as a
+    number, a boolean or a mapping, so anything that does not survive the
+    round trip as itself is quoted.
+    """
+    if text and not text.startswith((" ", "-", "?", "!", "&", "*", "'", '"')):
+        try:
+            if yaml.safe_load(text) == text and "\n" not in text:
+                return text
+        except yaml.YAMLError:
+            pass
+    return json.dumps(text, ensure_ascii=False)
+
+
+def render(resolved: Sequence[Resolved]) -> str:
+    """Write the code lists as one LinkML schema, deterministically.
+
+    By hand rather than through a YAML dumper, so the layout — and so the
+    diff when the ontology changes — is this function's to decide: one
+    block per enum, one per code, the codes in order. Only the prefixes the
+    file uses are declared.
+    """
+    used: dict[str, str] = {}
+
+    def curie(digest: Digest, iri: str) -> str:
+        short = digest.curie(iri)
+        if short != iri:
+            prefix = short.partition(":")[0]
+            used[prefix] = digest.prefixes[prefix]
+        return short
+
+    body: list[str] = []
+    for found in resolved:
+        digest = found.digest
+        definition = digest.text(digest.entities[found.term].get("definition"))
+        body += [
+            f"  {found.wanted.name}:",
+            f"    title: {_scalar(found.title)}",
+        ]
+        if definition:
+            body.append(f"    description: {_scalar(definition)}")
+        body += [
+            f"    enum_uri: {_scalar(curie(digest, found.term))}",
+            f"    # From {digest.label}"
+            + (
+                f", in code system {digest.curie(found.system)}"
+                if found.system
+                else ""
+            )
+            + ".",
+            "    permissible_values:",
+        ]
+        for code in found.codes:
+            body.append(f"      {_scalar(code.code)}:")
+            if code.name:
+                body.append(f"        title: {_scalar(code.name)}")
+            if code.definition:
+                body.append(f"        description: {_scalar(code.definition)}")
+            body.append(f"        meaning: {_scalar(curie(digest, code.term))}")
+
+    head = [
+        HEADER.rstrip("\n"),
+        f"id: {CODES_ID}",
+        "name: codes",
+        "title: Code lists from the ontology",
+    ]
+    if used:
+        head.append("prefixes:")
+        head += [f"  {p}: {_scalar(ns)}" for p, ns in sorted(used.items())]
+    return "\n".join([*head, "enums:", *body]) + "\n"
+
+
+def written(settings: Settings) -> str:
+    """Render the code lists file as ``varda bind enums`` would write it."""
+    return render(resolve_all(settings))
+
+
+def stale(settings: Settings) -> bool:
+    """Whether the code lists file differs from what the digests give.
+
+    Missing counts as differing. The question ``varda verify`` asks, so a
+    digest updated without the file being written again fails the build.
+    """
+    if not settings.enums:
+        return False
+    try:
+        on_disk = settings.codes.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return True
+    return on_disk != written(settings)
+
+
+# ---------------------------------------------------------------------------
+# Adding a code list
+# ---------------------------------------------------------------------------
+
+
+def enum_name(title: str) -> str | None:
+    """Make an enum name from a term's name.
+
+    ``Transport mode`` gives ``TransportModeCode``. ``None`` when the name
+    holds nothing an identifier can start with, and the person must choose.
+    """
+    ascii_only = (
+        unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    )
+    words = re.findall(r"[A-Za-z0-9]+", ascii_only)
+    name = "".join(w[:1].upper() + w[1:] for w in words)
+    if not name or not name[0].isalpha():
+        return None
+    return name if name.endswith("Code") else f"{name}Code"
+
+
+def add(
+    settings: Settings,
+    term: str,
+    *,
+    name: str | None = None,
+    system: str | None = None,
+) -> CodeList:
+    """Add a code list to ``[bind.enums]``, checked, and return it.
+
+    Resolved against the digests before anything is written, so a term that
+    gives no list never reaches the file. The config file is edited as text
+    — one line added — so its comments and layout survive; the result is
+    read back, and nothing is written if it does not parse.
+    """
+    found = digests(settings)
+    digest, iri = _find(found, term)
+    if name is None:
+        name = enum_name(digest.text(digest.entities[iri].get("name")))
+        if name is None:
+            msg = f"{term}: its name makes no enum name; give one with --name"
+            raise BindError(msg)
+    if not ENUM_NAME.fullmatch(name):
+        msg = (
+            f"{name!r} is not an enum name; use letters, digits and "
+            "underscores, starting with a letter"
+        )
+        raise BindError(msg)
+    for listed in settings.enums:
+        same = (d.expand(listed.term) for d in found)
+        if listed.name == name or iri in same:
+            msg = (
+                f"[bind.enums] already lists {listed.term} as {listed.name}; "
+                "change or remove that line first"
+            )
+            raise BindError(msg)
+    wanted = CodeList(name, term, system)
+    resolve(found, wanted)
+
+    value = json.dumps(term)
+    if system is not None:
+        value = f"{{ term = {value}, system = {json.dumps(system)} }}"
+    text = settings.path.read_text(encoding="utf-8")
+    edited = _with_line(text, f"{name} = {value}")
+    try:
+        tomllib.loads(edited)
+    except tomllib.TOMLDecodeError as exc:
+        msg = (
+            f"{settings.where}: could not add {name} to [bind.enums] ({exc}); "
+            f"add `{name} = {value}` to it by hand"
+        )
+        raise BindError(msg) from None
+    settings.path.write_text(edited, encoding="utf-8")
+    return wanted
+
+
+def _with_line(text: str, line: str) -> str:
+    """Add a line at the end of ``[bind.enums]``, or add the table."""
+    lines = text.splitlines()
+    header = re.compile(r"\s*\[bind\.enums\]\s*(#.*)?")
+    start = next((i for i, x in enumerate(lines) if header.fullmatch(x)), None)
+    if start is None:
+        tail = "" if not text or text.endswith("\n") else "\n"
+        return f"{text}{tail}\n[bind.enums]\n{line}\n"
+    end = start + 1
+    for i in range(start + 1, len(lines)):
+        if lines[i].lstrip().startswith("["):
+            break
+        if lines[i].strip() and not lines[i].lstrip().startswith("#"):
+            end = i + 1
+    lines.insert(end, line)
+    return "\n".join(lines) + "\n"
+
+
+def describe(found: Resolved) -> Iterable[str]:
+    """Say what one code list holds, and what it left out."""
+    codes = ", ".join(c.code for c in found.codes)
+    n = len(found.codes)
+    yield (
+        f"{found.wanted.name}: {n} code{'s' if n != 1 else ''} below "
+        f"{found.digest.curie(found.term)} ({codes})"
+    )
+    for code in found.retired:
+        yield (
+            f"  left out {code.code}: {found.digest.curie(code.term)} "
+            f"is {code.status}"
+        )

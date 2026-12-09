@@ -83,7 +83,7 @@ ENTRY_POINT_GROUP = "varda.extensions"
 #: than ignored: `exempts = [...]` written for `exempt` is a rule suppressed
 #: nowhere while reading exactly like a rule suppressed here.
 CONFIG_KEYS = frozenset(
-    {"extensions", "extension", "severity", "exempt", "generator"}
+    {"extensions", "extension", "severity", "exempt", "generator", "bind"}
 )
 
 

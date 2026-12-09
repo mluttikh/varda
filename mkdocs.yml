@@ -99,6 +99,7 @@ nav:
   - Home: index.md
   - Getting started: getting-started.md
   - Concepts: concepts.md
+  - Binding to an ontology: binding.md
   - Reference:
       - Vocabulary: reference/vocabulary.md
       - Rules: reference/rules.md

@@ -363,8 +363,18 @@ def cli_page() -> str:
         ),
         "",
     ]
-    for cmd in ("", "check", "generate", "verify", "rules", "ext", "importmap"):
-        tail = [cmd] if cmd else []
+    for cmd in (
+        "",
+        "check",
+        "generate",
+        "verify",
+        "bind",
+        "bind enums",
+        "rules",
+        "ext",
+        "importmap",
+    ):
+        tail = cmd.split()
         argv = [sys.executable, "-m", "varda", *tail, "--help"]
         result = subprocess.run(  # noqa: S603
             argv, capture_output=True, encoding="utf-8", check=False
