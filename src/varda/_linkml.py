@@ -43,6 +43,7 @@ from .snapshot import (
     SlowlyChangingType,
     Table,
     TableRole,
+    UnboundReason,
     UniqueKey,
     Unit,
     expand_iri,
@@ -343,6 +344,7 @@ def _table(
         aliases=_strings(cls.aliases),
         uri=_optional(cls.class_uri),
         mappings=_mappings(cls),
+        unbound=_member(UnboundReason, text(cls, "varda:unbound")),
         origin=origin,
         instantiates=tuple(str(x) for x in (cls.instantiates or [])),
         annotations=Annotations(annotations_of(cls)),
@@ -408,6 +410,7 @@ def _column(view: SchemaView, name: str, slot: Any, table: Table) -> Column:
         aliases=_strings(slot.aliases),
         uri=_optional(slot.slot_uri),
         mappings=_mappings(slot),
+        unbound=_member(UnboundReason, text(slot, "varda:unbound")),
         instantiates=tuple(str(x) for x in (slot.instantiates or [])),
         annotations=Annotations(annotations_of(slot)),
     )

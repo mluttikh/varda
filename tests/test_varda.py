@@ -37,7 +37,7 @@ never a section in its own right.
     Imports — when a model is more than one file
     Directories — output whose file names come from the model
     Settings — what a generator reads from varda.toml
-    Binding — code lists from the ontology's pinned digest
+    Binding — the ontology a model is bound to
 """
 
 from __future__ import annotations
@@ -8648,6 +8648,7 @@ def test_the_library_generates_what_the_command_line_does(
         (varda_snapshot.SemiAdditiveAggregate, "SemiAdditiveAggregate"),
         (varda_snapshot.ReferencedKey, "ReferencedKey"),
         (varda_snapshot.FactType, "FactType"),
+        (varda_snapshot.UnboundReason, "UnboundReason"),
     ],
 )
 def test_the_closed_vocabularies_are_the_profiles(
@@ -9220,7 +9221,7 @@ def test_the_sqlalchemy_module_checks_the_codes(tmp_path: pathlib.Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Binding — code lists from the ontology's pinned digest
+# Binding — the ontology a model is bound to
 # ---------------------------------------------------------------------------
 
 ACME = "https://example.org/acme/def/"
@@ -9629,3 +9630,228 @@ def test_an_enum_is_named_after_its_term(
     name: str, expected: str | None
 ) -> None:
     assert bind_module.enum_name(name) == expected
+
+
+# --- what is not bound says why ----------------------------------------------
+
+
+def bound_model(
+    tmp_path: pathlib.Path,
+    classes: dict[str, Any],
+    bind: str | None = "",
+) -> Model:
+    """Load a model under a `varda.toml` with this `[bind]` table.
+
+    ``None`` writes no `[bind]` table at all.
+    """
+    config = tmp_path / "varda.toml"
+    config.write_text(
+        "" if bind is None else f"[bind]\n{bind}", encoding="utf-8"
+    )
+    registry = Registry.of(config=Config.load(config))
+    return build(tmp_path, classes, registry=registry)
+
+
+def _v909(model: Model) -> dict[str, str]:
+    return {
+        str(i.subject): i.message for i in findings(model) if i.code == "V909"
+    }
+
+
+def _shipment(**extra: Any) -> dict[str, Any]:
+    """Build a dimension with a code, a key and history, to bind."""
+    table = dimension(**extra)
+    table["annotations"]["varda:scd"] = "TYPE_2"
+    table["attributes"].update(
+        {
+            "durable_key": {
+                "range": "integer",
+                "required": True,
+                "annotations": {"varda:role": "DURABLE_KEY"},
+            },
+            "valid_from": {
+                "range": "datetime",
+                "required": True,
+                "annotations": {"varda:role": "VERSION_START"},
+            },
+            "valid_to": {
+                "range": "datetime",
+                "annotations": {"varda:role": "VERSION_END"},
+            },
+            "status": {"annotations": {"varda:role": "ATTRIBUTE"}},
+        }
+    )
+    return table
+
+
+def test_nothing_is_asked_of_a_model_with_no_bind_table(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A model that binds nothing meets nothing new."""
+    assert not _v909(bound_model(tmp_path, {"DimShipment": _shipment()}, None))
+
+
+def test_by_default_every_table_is_asked(tmp_path: pathlib.Path) -> None:
+    """By default every table is asked, and no column.
+
+    Binding starts table by table, and a first `[bind]` table is not met
+    with a finding on every column.
+    """
+    found = _v909(
+        bound_model(
+            tmp_path,
+            {
+                "DimShipment": _shipment(),
+                "DimCarrier": dimension(class_uri="acmeo:Carrier"),
+                "DimParty": dimension(exact_mappings=["acmeo:Party"]),
+                "DimCalendar": dimension(
+                    annotations={
+                        "varda:role": "DIMENSION",
+                        "varda:scd": "TYPE_1",
+                        "varda:unbound": "TECHNICAL",
+                    }
+                ),
+            },
+        )
+    )
+    assert found == {
+        "DimShipment": (
+            "bound to nothing: give it a class_uri or a mapping to what each "
+            "row is, or say why not with varda:unbound (TECHNICAL, PENDING, "
+            "EXTERNAL or OUT_OF_SCOPE)"
+        )
+    }
+
+
+def test_columns_are_asked_when_bind_says_so(tmp_path: pathlib.Path) -> None:
+    """Under `columns`, every column but a star's machinery is asked.
+
+    The keys the warehouse assigns and the columns that tell one version
+    from the next never mean a term. A natural key does, and is asked.
+    """
+    table = _shipment(class_uri="acmeo:Shipment")
+    attributes = table["attributes"]
+    attributes["tracking"] = {
+        "slot_uri": "acmeo:trackingNumber",
+        "annotations": {"varda:role": "ATTRIBUTE"},
+    }
+    attributes["weight"] = {
+        "range": "decimal",
+        "close_mappings": ["acmeo:grossWeight"],
+        "annotations": {"varda:role": "ATTRIBUTE"},
+    }
+    attributes["batch"] = {
+        "annotations": {"varda:role": "ATTRIBUTE", "varda:unbound": "PENDING"},
+    }
+    found = _v909(
+        bound_model(tmp_path, {"DimShipment": table}, 'require = "columns"\n')
+    )
+    assert set(found) == {"DimShipment.d_id", "DimShipment.status"}
+    assert found["DimShipment.status"].startswith(
+        "bound to nothing: give it a slot_uri or a mapping to what it holds"
+    )
+
+
+def test_a_column_of_codes_is_bound_through_them(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A column of codes from the ontology is bound through them.
+
+    What `varda bind enums` writes binds the column: the enum names its
+    term, and each code means one.
+    """
+    config = pinned(tmp_path)
+    assert _bind(config) == 0
+    text = config.read_text(encoding="utf-8")
+    config.write_text(
+        text.replace("[bind]\n", '[bind]\nrequire = "columns"\n'),
+        encoding="utf-8",
+    )
+    table = dimension(
+        class_uri="acmeo:Shipment",
+        annotations={
+            "varda:role": "DIMENSION",
+            "varda:scd": "TYPE_1",
+        },
+    )
+    table["attributes"]["d_id"]["slot_uri"] = "acmeo:shipmentNumber"
+    table["attributes"]["mode"] = {
+        "range": "TransportModeCode",
+        "annotations": {"varda:role": "ATTRIBUTE"},
+    }
+    registry = Registry.of(config=Config.load(config))
+    model = build(
+        tmp_path, {"DimShipment": table}, ["codes"], registry=registry
+    )
+    assert model.registry.bind is not None
+    assert model.registry.bind.require == "columns"
+    assert not _v909(model)
+
+
+def test_a_table_s_reason_covers_its_columns(tmp_path: pathlib.Path) -> None:
+    calendar = dimension(
+        annotations={
+            "varda:role": "DIMENSION",
+            "varda:scd": "TYPE_1",
+            "varda:unbound": "TECHNICAL",
+        }
+    )
+    model = bound_model(
+        tmp_path, {"DimCalendar": calendar}, 'require = "columns"\n'
+    )
+    assert model.tables[0].unbound == varda_snapshot.UnboundReason.TECHNICAL
+    assert not _v909(model)
+
+
+def test_bound_and_unbound_at_once_is_reported(tmp_path: pathlib.Path) -> None:
+    """Bound and marked unbound at once is reported.
+
+    At the tables level too: one of the two is out of date, and nobody
+    reading the model can tell which.
+    """
+    table = dimension(class_uri="acmeo:Shipment")
+    table["attributes"]["status"] = {
+        "slot_uri": "acmeo:status",
+        "annotations": {"varda:role": "ATTRIBUTE", "varda:unbound": "EXTERNAL"},
+    }
+    found = _v909(bound_model(tmp_path, {"DimShipment": table}))
+    assert found == {
+        "DimShipment.status": (
+            "bound to acmeo:status and marked varda:unbound EXTERNAL; "
+            "remove whichever is out of date"
+        )
+    }
+
+
+def test_require_off_asks_nothing(tmp_path: pathlib.Path) -> None:
+    model = bound_model(
+        tmp_path, {"DimShipment": _shipment()}, 'require = "off"\n'
+    )
+    assert not _v909(model)
+
+
+def test_an_unknown_reason_is_an_unknown_value(tmp_path: pathlib.Path) -> None:
+    """The reasons are the profile's enum, checked as every enum is."""
+    table = dimension()
+    table["attributes"]["d_id"]["annotations"]["varda:unbound"] = "LATER"
+    assert "V002" in codes(bound_model(tmp_path, {"DimShipment": table}))
+
+
+def test_a_bad_require_stops_every_command(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A `require` level that does not exist stops every command.
+
+    Checked when the registry is built, not when a rule happens to read it:
+    a misspelt level would otherwise be a rule silently doing nothing.
+    """
+    config = tmp_path / "varda.toml"
+    config.write_text('[bind]\nrequire = "all"\n', encoding="utf-8")
+    with pytest.raises(bind_module.BindError, match="require is one of"):
+        Registry.of(config=Config.load(config))
+    build(tmp_path, {"DimShipment": dimension()})
+    assert (
+        cli.main(["--config", str(config), "check", str(tmp_path / "t.yaml")])
+        == 1
+    )
+    assert "bind: " in capsys.readouterr().err

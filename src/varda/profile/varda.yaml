@@ -19,7 +19,7 @@ name: varda
 # written for, so bumping this when only Varda's own code changed would force
 # every extension to re-pin against a vocabulary that never moved. It changes
 # when an annotation, an enum or a permissible value does.
-version: 0.2.0
+version: 0.3.0
 title: The Varda profile — dimensional modeling vocabulary for LinkML
 description: >-
   Varda is a *profile* of LinkML, not a replacement for it. LinkML already
@@ -47,7 +47,7 @@ description: >-
   here would otherwise appear in every generator's output as though it were
   part of the model.
 
-  **Scope.** This is the deliberately small core: eighteen annotations that
+  **Scope.** This is the deliberately small core: twenty annotations that
   describe a standard star schema and nothing else. Anything specific to one
   organization — cost centers, retention, data classification, ownership —
   belongs in an extension under that organization's own prefix. See
@@ -337,6 +337,28 @@ enums:
           Add a row. History is preserved by versioning: a new row per change,
           bounded by a validity window and marked with a current flag.
 
+  UnboundReason:
+    description: >-
+      Why a table or column means nothing in the ontology the model is bound
+      to. Said once, so that "not bound" is a decision somebody made rather
+      than a gap nobody noticed, and the binding rule stops asking.
+    permissible_values:
+      TECHNICAL:
+        description: >-
+          It exists for the machinery, not for the business: load metadata,
+          a sequence number, a calendar. There is nothing for it to mean.
+      PENDING:
+        description: >-
+          It should mean something the ontology does not have yet. Its
+          description says what, which is the request to the stewards.
+      EXTERNAL:
+        description: >-
+          It means something defined outside the ontologies the model is
+          bound to: a source system's own field, another party's code.
+      OUT_OF_SCOPE:
+        description: >-
+          The ontology deliberately does not cover it, and is not going to.
+
   FactType:
     description: >-
       The temporal shape of a fact table, which determines how it is loaded
@@ -491,6 +513,16 @@ classes:
           it, generators derive a physical name from the class name.
         range: string
 
+      unbound:
+        description: >-
+          Why this table means nothing in the ontology the model is bound to,
+          when it has no `class_uri` and no mapping. Covers its columns too:
+          a calendar marked `TECHNICAL` needs no reason on each of its days.
+
+          Read only where `varda.toml` has a `[bind]` table; V909 asks for a
+          binding or this, at the level `[bind] require` sets.
+        range: UnboundReason
+
   ColumnAnnotations:
     description: >-
       Annotations permitted on a slot of a class that participates in the
@@ -572,6 +604,18 @@ classes:
         description: >-
           The column name to emit, when it differs from the slot name.
         range: string
+
+      unbound:
+        description: >-
+          Why this column means nothing in the ontology the model is bound
+          to, when it has no `slot_uri`, no mapping and no code list from the
+          ontology. Not needed on a surrogate key, a durable key or a
+          versioning column, which are the machinery of a star and never
+          mean a term, nor on a column of a table that has a reason itself.
+
+          Read only where `varda.toml` has a `[bind]` table; V909 asks for a
+          binding or this when `[bind] require` is `columns`.
+        range: UnboundReason
 
       max_length:
         description: >-

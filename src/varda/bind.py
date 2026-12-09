@@ -42,11 +42,14 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from .snapshot import VERSIONING_ROLES, ColumnRole
+
 if TYPE_CHECKING:
     import pathlib
     from collections.abc import Iterable, Mapping, Sequence
 
     from .registry import Config
+    from .snapshot import Column, Table
 
 #: The digest format this module reads. A consumer refuses another major
 #: version — its fields may mean something else — and ignores fields it
@@ -61,7 +64,22 @@ RETIRED = frozenset({"deprecated", "withdrawn"})
 #: Every key ``[bind]`` may carry. Refused rather than ignored, for the
 #: reason ``CONFIG_KEYS`` gives: a misspelt key is a setting that silently
 #: does nothing.
-BIND_KEYS = frozenset({"ontologies", "codes", "enums"})
+BIND_KEYS = frozenset({"ontologies", "codes", "enums", "require"})
+
+#: How much of a model V909 asks to be bound, from least to most: nothing,
+#: every table, or every table and column. ``tables`` unless ``[bind]``
+#: says otherwise — a model binding its first tables is not met with a
+#: finding on every column.
+REQUIRE_LEVELS = ("off", "tables", "columns")
+DEFAULT_REQUIRE = "tables"
+
+#: The columns that are a star's machinery rather than its meaning, and are
+#: never asked for a binding: a warehouse-assigned key and the columns that
+#: tell one version of a row from the next. A natural key is not among
+#: them; the business's identifier for a thing usually is a term.
+MACHINERY = frozenset(
+    {ColumnRole.SURROGATE_KEY, ColumnRole.DURABLE_KEY, *VERSIONING_ROLES}
+)
 
 #: Where the code lists are written when ``[bind]`` names no file, relative
 #: to ``varda.toml``.
@@ -123,6 +141,8 @@ class Settings:
     #: The file the code lists are written to.
     codes: pathlib.Path
     enums: tuple[CodeList, ...]
+    #: One of :data:`REQUIRE_LEVELS`: what V909 asks to be bound.
+    require: str = DEFAULT_REQUIRE
 
     @classmethod
     def read(cls, config: Config) -> Settings | None:
@@ -160,6 +180,13 @@ class Settings:
         if not isinstance(codes, str) or not codes.strip():
             msg = f"{where}: [bind] codes names a file, as a string"
             raise BindError(msg)
+        require = raw.get("require", DEFAULT_REQUIRE)
+        if require not in REQUIRE_LEVELS:
+            msg = (
+                f"{where}: [bind] require is one of "
+                f"{', '.join(REQUIRE_LEVELS)}, not {require!r}"
+            )
+            raise BindError(msg)
         return cls(
             where=where,
             path=config.path,
@@ -168,6 +195,7 @@ class Settings:
             ),
             codes=root / codes,
             enums=_code_lists(where, raw.get("enums", {})),
+            require=str(require),
         )
 
 
@@ -202,6 +230,47 @@ def _code_lists(where: str, raw: object) -> tuple[CodeList, ...]:
         )
         raise BindError(msg)
     return tuple(out)
+
+
+# ---------------------------------------------------------------------------
+# What a model says it means
+# ---------------------------------------------------------------------------
+
+
+def table_bound(table: Table) -> bool:
+    """Say whether a table names what each of its rows is.
+
+    A ``class_uri``, or any mapping: an exact match, or a close or related
+    one where the table is about a term without being one of them. Read as
+    written — the IRI LinkML would mint from the class name is not a
+    binding, and the snapshot never holds it.
+    """
+    return table.uri is not None or bool(table.mappings)
+
+
+def column_bound(column: Column) -> bool:
+    """Say whether a column names what it holds.
+
+    A ``slot_uri`` or any mapping, as for a table, or a code list whose
+    codes mean terms: the enum's ``enum_uri`` or a ``meaning`` on any value.
+    A column of codes is bound through them, which is what ``varda bind
+    enums`` writes.
+    """
+    if column.uri is not None or column.mappings:
+        return True
+    enum = column.enum
+    return enum is not None and (
+        enum.uri is not None or any(v.meaning for v in enum.values)
+    )
+
+
+def column_asked(column: Column) -> bool:
+    """Say whether V909 asks this column for a binding or a reason.
+
+    Not the machinery of a star, and not in a table that gave a reason of
+    its own, which covers its columns.
+    """
+    return column.role not in MACHINERY and column.table.unbound is None
 
 
 # ---------------------------------------------------------------------------
