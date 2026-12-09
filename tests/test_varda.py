@@ -80,6 +80,7 @@ from varda import (
 from varda import bind as bind_module
 from varda import claims as varda_claims
 from varda import ext as ext_module
+from varda import pin as pin_module
 from varda import snapshot as varda_snapshot
 from varda.analysis import physical_name
 from varda.ext import (
@@ -9925,20 +9926,12 @@ def _ontology() -> list[dict[str, Any]]:
     ]
 
 
-def against(
+def _bound_schema(
     tmp_path: pathlib.Path,
     classes: dict[str, Any],
-    *,
-    bind: str = "",
     imports: Sequence[str] = (),
-) -> Model:
-    """Load a model under a `varda.toml` pinning :func:`_ontology`."""
-    config = pinned(tmp_path, _ontology())
-    if bind:
-        text = config.read_text(encoding="utf-8")
-        config.write_text(
-            text.replace("[bind]\n", f"[bind]\n{bind}"), encoding="utf-8"
-        )
+) -> pathlib.Path:
+    """Write a model declaring the ontology's prefixes; return its path."""
     schema = {
         "id": "https://example.org/t",
         "name": "t",
@@ -9957,6 +9950,24 @@ def against(
     }
     path = tmp_path / "t.yaml"
     path.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    return path
+
+
+def against(
+    tmp_path: pathlib.Path,
+    classes: dict[str, Any],
+    *,
+    bind: str = "",
+    imports: Sequence[str] = (),
+) -> Model:
+    """Load a model under a `varda.toml` pinning :func:`_ontology`."""
+    config = pinned(tmp_path, _ontology())
+    if bind:
+        text = config.read_text(encoding="utf-8")
+        config.write_text(
+            text.replace("[bind]\n", f"[bind]\n{bind}"), encoding="utf-8"
+        )
+    path = _bound_schema(tmp_path, classes, imports)
     return api.load(path, Registry.of(config=Config.load(config)))
 
 
@@ -10343,3 +10354,265 @@ def test_a_pinned_digest_that_is_missing_stops_every_command(
     )
     with pytest.raises(bind_module.BindError, match="no such digest"):
         Registry.of(config=Config.load(config))
+
+
+# --- pulling a release of the digest -----------------------------------------
+
+
+def _release(
+    tmp_path: pathlib.Path, version: str, entities: Sequence[dict[str, Any]]
+) -> pathlib.Path:
+    """Publish a digest as a release would, outside the package."""
+    folder = tmp_path / "releases"
+    folder.mkdir(exist_ok=True)
+    path = folder / f"acme-{version}-digest.json"
+    digest = {
+        "format": "ontology-digest/1",
+        "ontology": {
+            "title": "Acme",
+            "version": version,
+            "languages": ["en"],
+            "defaultLanguage": "en",
+            "prefixes": {"acme": ACME, "acmeo": ONT},
+            "modules": [],
+        },
+        "entities": list(entities),
+    }
+    path.write_text(json.dumps(digest, indent=1), encoding="utf-8")
+    return path
+
+
+def _next_release() -> list[dict[str, Any]]:
+    """Retire a coded term, rename a property, reword one, add a code."""
+    out = []
+    for original in _ontology():
+        entity = dict(original)
+        if entity["iri"] == f"{ACME}sea-transport":
+            entity.update(
+                status="deprecated", replacedBy=[f"{ACME}road-transport"]
+            )
+        if entity["iri"] == f"{ONT}trackingNumber":
+            entity.update(
+                status="deprecated",
+                renamed=True,
+                replacedBy=[f"{ONT}trackingCode"],
+            )
+        if entity["iri"] == f"{ONT}grossWeight":
+            entity["definition"] = {"en": "The weight with its packaging."}
+        if entity["iri"] != f"{ONT}partyName":
+            out.append(entity)
+    return [
+        *out,
+        _entity("trackingCode", "datatype", domain=[f"{ONT}Shipment"]),
+        _term("air", "transport-mode", notations=_coded("AIR")),
+    ]
+
+
+def _pull(config: pathlib.Path, *args: str) -> int:
+    return cli.main(["--config", str(config), "bind", "pull", *args])
+
+
+def test_a_first_pull_pins_the_digest(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A first pull pins the digest.
+
+    From a file: copied into `meaning/`, named for its version, and pinned
+    under `[bind]` with the file's comments kept.
+    """
+    config = tmp_path / "varda.toml"
+    config.write_text("# The package.\n[bind]\n", encoding="utf-8")
+    release = _release(tmp_path, "1.4.0", _ontology())
+    assert _pull(config, "acme", str(release)) == 0
+    out = capsys.readouterr().out
+    assert "pinned acme 1.4.0 as " in out
+    pinned_file = tmp_path / "meaning" / "acme-1.4.0.digest.json"
+    assert pinned_file.read_text(encoding="utf-8") == release.read_text(
+        encoding="utf-8"
+    )
+    assert config.read_text(encoding="utf-8") == (
+        "# The package.\n[bind]\n"
+        'ontologies = { acme = "meaning/acme-1.4.0.digest.json" }\n'
+    )
+    capsys.readouterr()
+    assert _pull(config, "acme", str(release)) == 0
+    assert "acme 1.4.0 is pinned already, unchanged" in capsys.readouterr().out
+
+
+def test_a_pull_by_version_moves_the_package_on(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A pull by version moves the package on to the release.
+
+    The digest, `varda.toml` and the code lists change together, and the
+    pull says what the release changes for the model; the model itself is
+    left for `varda check` to hold to the new release.
+    """
+    config = pinned(tmp_path, _ontology())
+    assert _bind(config) == 0
+    _release(tmp_path, "1.5.0", _next_release())
+    text = config.read_text(encoding="utf-8")
+    releases = (tmp_path / "releases").as_uri()
+    config.write_text(
+        text.replace(
+            "[bind]\n",
+            "[bind]\nreleases = { acme = "
+            f'"{releases}/acme-{{version}}-digest.json" }}\n',
+        ),
+        encoding="utf-8",
+    )
+    table = dimension(class_uri="acmeo:Shipment")
+    table["attributes"].update(
+        {
+            "tracking": _attribute(slot_uri="acmeo:trackingNumber"),
+            "weight": _attribute(range="decimal", slot_uri="acmeo:grossWeight"),
+            "name": _attribute(slot_uri="acmeo:partyName"),
+            "mode": _attribute(range="TransportModeCode"),
+        }
+    )
+    model = _bound_schema(tmp_path, {"DimShipment": table}, ["codes"])
+    capsys.readouterr()
+    assert _pull(config, "acme", "1.5.0", "--model", str(model)) == 0
+    out = capsys.readouterr().out
+    assert "(was 1.4.0)" in out
+    assert "removed " in out
+    assert "  2 added, 1 changed, 2 retired (1 renamed), 1 removed\n" in out
+    assert "  TransportModeCode: + AIR; - SEA\n" in out
+    assert (
+        "  DimShipment.tracking: slot_uri acmeo:trackingNumber was renamed "
+        "to acmeo:trackingCode\n"
+    ) in out
+    assert (
+        "  DimShipment.weight: slot_uri acmeo:grossWeight has a new "
+        "definition\n"
+    ) in out
+    assert (
+        "  DimShipment.name: slot_uri acmeo:partyName is no longer in the "
+        "ontology\n"
+    ) in out
+    assert sorted(p.name for p in (tmp_path / "meaning").iterdir()) == [
+        "acme-1.5.0.digest.json"
+    ]
+    assert 'acme = "meaning/acme-1.5.0.digest.json"' in config.read_text(
+        encoding="utf-8"
+    )
+    view = SchemaView(str(tmp_path / "codes.yaml"))
+    assert "SEA" not in view.get_enum("TransportModeCode").permissible_values
+    reloaded = api.load(model, Registry.of(config=Config.load(config)))
+    said = _bound_said(reloaded, "V907")
+    assert said["DimShipment.tracking"] == [
+        (
+            "slot_uri acmeo:trackingNumber was renamed: write "
+            "acmeo:trackingCode, which means the same"
+        )
+    ]
+
+
+def test_github_names_a_termloom_projects_releases() -> None:
+    settings = bind_module.Settings(
+        where="varda.toml",
+        path=pathlib.Path("varda.toml"),
+        ontologies={},
+        codes=pathlib.Path("codes.yaml"),
+        enums=(),
+        releases={"acme": "github:acme/ontology"},
+    )
+    assert pin_module.where_from(settings, "acme", "1.5.0") == (
+        "https://github.com/acme/ontology/releases/download/v1.5.0/"
+        "acme-1.5.0-digest.json"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("1.5.0", "gives no address for acme's releases"),
+        ("ftp://example.org/x.json", "only http, https and file addresses"),
+        ("file:///nowhere/x.json", "could not fetch file:///nowhere/x.json"),
+    ],
+)
+def test_a_pull_that_cannot_fetch_changes_nothing(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    source: str,
+    expected: str,
+) -> None:
+    config = pinned(tmp_path)
+    before = config.read_text(encoding="utf-8")
+    assert _pull(config, "acme", source) == 1
+    assert expected in capsys.readouterr().err
+    assert config.read_text(encoding="utf-8") == before
+
+
+def test_a_pull_of_another_format_changes_nothing(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = pinned(tmp_path)
+    before = config.read_text(encoding="utf-8")
+    other = tmp_path / "other.json"
+    other.write_text('{"format": "ontology-digest/2"}', encoding="utf-8")
+    assert _pull(config, "acme", str(other)) == 1
+    assert "(it says ontology-digest/2)" in capsys.readouterr().err
+    assert config.read_text(encoding="utf-8") == before
+    assert sorted(p.name for p in (tmp_path / "meaning").iterdir()) == [
+        "acme-1.4.0.digest.json"
+    ]
+
+
+def test_a_code_list_whose_term_retired_stops_the_pull_short(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A code list whose term retired stops the pull short.
+
+    The digest is pinned, and the code lists are left as they were for
+    somebody to decide about: the pull cannot choose a new term.
+    """
+    config = pinned(tmp_path)
+    assert _bind(config) == 0
+    codes_before = (tmp_path / "codes.yaml").read_text(encoding="utf-8")
+    entities = [
+        {**e, "status": "deprecated"}
+        if e["iri"] == f"{ACME}transport-mode"
+        else e
+        for e in _entities()
+    ]
+    assert (
+        _pull(config, "acme", str(_release(tmp_path, "2.0.0", entities))) == 1
+    )
+    assert "TransportModeCode: acme:transport-mode is deprecated" in (
+        capsys.readouterr().err
+    )
+    assert "acme-2.0.0" in config.read_text(encoding="utf-8")
+    assert (tmp_path / "codes.yaml").read_text(encoding="utf-8") == codes_before
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            '[bind]\nontologies = { other = "o.json" }\n',
+            '[bind]\nontologies = { acme = "m/a.json", other = "o.json" }\n',
+        ),
+        (
+            "[bind]\nontologies = {}\n",
+            '[bind]\nontologies = { acme = "m/a.json" }\n',
+        ),
+        (
+            "exempt = []\n",
+            'exempt = []\n\n[bind]\nontologies = { acme = "m/a.json" }\n',
+        ),
+    ],
+)
+def test_a_new_pin_is_one_edit_to_the_file(text: str, expected: str) -> None:
+    assert pin_module._pinned_text(text, "acme", None, "m/a.json") == expected
+
+
+def test_pulling_needs_a_config_file(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("VARDA_CONFIG", raising=False)
+    assert cli.main(["bind", "pull", "acme", "1.0"]) == 2
+    assert "no varda.toml" in capsys.readouterr().err

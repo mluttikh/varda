@@ -17,7 +17,7 @@ import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from . import api, bind, gen_sql
+from . import api, bind, gen_sql, pin
 from .ext import ExtensionError, Options, RuleError
 from .registry import Config, Registry, find_config
 from .vocabulary import TARGETS
@@ -351,6 +351,119 @@ def cmd_bind_enums(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _shown(path: pathlib.Path) -> str:
+    """Name a path relative to the working directory where it is under it."""
+    try:
+        return path.resolve().relative_to(pathlib.Path.cwd()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _code_lists_before(
+    settings: bind.Settings | None,
+) -> tuple[bind.Resolved, ...]:
+    """Resolve the code lists against the digests pinned now, if they can be."""
+    if settings is None or not settings.enums:
+        return ()
+    try:
+        return bind.resolve_all(settings)
+    except bind.BindError:
+        return ()
+
+
+def cmd_bind_pull(args: argparse.Namespace) -> int:
+    """Pin a digest, write the code lists again, and say what changed.
+
+    The digest, ``varda.toml`` and the code lists change together, so the
+    pull is one diff; the model does not change. Given ``--model``, it says
+    which of that model's bindings the release touches, and the binding
+    rules say what to do about them on the next ``varda check``.
+    """
+    config = Config.load(args.config or find_config())
+    if config.path is None:
+        print(
+            "no varda.toml; make one beside the model, then pull again",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    before = _code_lists_before(bind.Settings.read(config))
+    pulled = pin.pull(config, args.name, args.source)
+    _say_pulled(pulled)
+    status = _rewrite_codes(config.path, before)
+    if args.model:
+        _say_for_model(args, config.path, pulled)
+    return status
+
+
+def _say_pulled(pulled: pin.Pulled) -> None:
+    """Say what was pinned, what it replaced, and how the two differ."""
+    version = pulled.new.version or "unreleased"
+    if pulled.unchanged:
+        print(f"{pulled.name} {version} is pinned already, unchanged")
+        return
+    was = ""
+    if pulled.old is not None:
+        was = f" (was {pulled.old.version or 'unreleased'})"
+    print(f"pinned {pulled.name} {version} as {_shown(pulled.path)}{was}")
+    if pulled.removed is not None:
+        print(f"removed {_shown(pulled.removed)}")
+    if pulled.old is not None:
+        print(f"  {pin.summary(pulled.old, pulled.new)}")
+
+
+def _rewrite_codes(
+    config: pathlib.Path, before: Sequence[bind.Resolved]
+) -> int:
+    """Write the code lists from the new digest, saying what moved.
+
+    ``1`` when a list no longer resolves — its term retired, say — which
+    the pull cannot fix: the digest stays pinned, and the person decides.
+    """
+    settings = bind.Settings.read(Config.load(config))
+    if settings is None or not settings.enums:
+        return EXIT_OK
+    try:
+        after = bind.resolve_all(settings)
+    except bind.BindError as exc:
+        print(
+            f"\ncode lists: {exc}\n{_shown(settings.codes)} was not "
+            "written; fix [bind.enums], then run `varda bind enums`",
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
+    changes = list(pin.code_changes(before, after))
+    if changes:
+        print("\ncode lists:")
+        for line in changes:
+            print(f"  {line}")
+    text = bind.render(after)
+    if not settings.codes.exists() or (
+        settings.codes.read_text(encoding="utf-8") != text
+    ):
+        settings.codes.write_text(text, encoding="utf-8")
+        print(f"wrote {_shown(settings.codes)}")
+    return EXIT_OK
+
+
+def _say_for_model(
+    args: argparse.Namespace, config: pathlib.Path, pulled: pin.Pulled
+) -> None:
+    """Say which of a model's bindings the release changed."""
+    path = pathlib.Path(args.model)
+    registry = args.registry or Registry.discover(path.parent, config=config)
+    model = api.load(path, registry)
+    lines = list(pin.for_model(model, pulled))
+    if lines:
+        print(f"\nwhat changed for {args.model}:")
+        for element, line in lines:
+            print(f"  {element}: {line}")
+    elif pulled.old is not None:
+        print(f"\nnothing {args.model} binds changed")
+    print(
+        f"\nrun `varda check {args.model}` to see what the model has to change"
+    )
+
+
 # ---------------------------------------------------------------------------
 # The rules, ext and importmap commands
 # ---------------------------------------------------------------------------
@@ -580,6 +693,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="take codes from this code system, when there is more than one",
     )
     p_enums.set_defaults(fn=cmd_bind_enums)
+    p_pull = bind_sub.add_parser(
+        "pull",
+        help="pin a release of an ontology's digest, and say what changed",
+        description=(
+            "Fetch an ontology's digest from a file, a URL, or by version "
+            "through [bind] releases; write it beside the one it replaces "
+            "and pin it in varda.toml; write the code lists again; and say "
+            "what the release changes. The model is not changed."
+        ),
+    )
+    p_pull.add_argument(
+        "name", help="the name [bind] ontologies gives it (acme)"
+    )
+    p_pull.add_argument(
+        "source", help="a version (1.5.0), a digest file, or a URL"
+    )
+    p_pull.add_argument(
+        "--model",
+        metavar="PATH",
+        help="say which of this model's bindings the release changes",
+    )
+    p_pull.set_defaults(fn=cmd_bind_pull)
 
     p_rules = sub.add_parser("rules", help="list conformance rules")
     p_rules.add_argument("-v", "--verbose", action="store_true")

@@ -23,12 +23,31 @@ one JSON file per release, in the
 [`ontology-digest/1`](https://mluttikh.github.io/termloom/reference/ontology-digest/)
 format, that lists every term with its kind, names, status, replacement and
 codes. [termloom](https://mluttikh.github.io/termloom/) attaches one to every
-release. Copy it into the data package and name it in `varda.toml`:
+release. Say where the releases are, and pull one:
+
+```toml
+[bind]
+releases = { acme = "github:acme/ontology" }
+```
+
+```console
+$ varda bind pull acme 1.4.0
+pinned acme 1.4.0 as meaning/acme-1.4.0.digest.json
+```
+
+That copies the digest into `meaning/` and names it in `varda.toml`:
 
 ```toml
 [bind]
 ontologies = { acme = "meaning/acme-1.4.0.digest.json" }
+releases = { acme = "github:acme/ontology" }
 ```
+
+`github:OWNER/REPO` stands for termloom's release files on GitHub
+(`https://github.com/OWNER/REPO/releases/download/v{version}/acme-{version}-digest.json`,
+where `acme` is the name you pull). For releases published anywhere else,
+write the address with `{version}` in it. `pull` also takes a file or a URL
+instead of a version.
 
 The file is pinned rather than fetched, so a check gives the same answer
 offline and on every machine. A new release of the ontology then arrives as
@@ -189,6 +208,34 @@ standard = ["rdfs", "dcterms", "qudt"]
 Varda knows the common prefixes (rdf, rdfs, owl, xsd, skos, dcterms, dc,
 schema, foaf, prov, dcat, time, geo, qudt, unit, quantitykind). Any other is
 read from a pinned digest's prefixes, or written as its namespace IRI.
+
+## Move to a new release
+
+```console
+$ varda bind pull acme 1.5.0 --model model.yaml
+pinned acme 1.5.0 as meaning/acme-1.5.0.digest.json (was 1.4.0)
+removed meaning/acme-1.4.0.digest.json
+  2 added, 1 changed, 2 retired (1 renamed), 0 removed
+
+code lists:
+  TransportModeCode: + PIPE; - SEA
+wrote codes.yaml
+
+what changed for model.yaml:
+  FctShipment.shipment_number: slot_uri acmeo:trackingNumber was renamed to acmeo:trackingCode
+  FctShipment.weight: slot_uri acmeo:grossWeight has a new definition
+
+run `varda check model.yaml` to see what the model has to change
+```
+
+The pull changes the digest, `varda.toml` and the code lists together, so the
+upgrade is one diff to review. It doesn't change the model. `varda check`
+then holds the model to the new release: the renamed property is now V907,
+which says what to write instead.
+
+If a code list's own term was retired, the pull still pins the digest but
+leaves `codes.yaml` as it was, and exits `1`: choosing the list's new term is
+yours to do.
 
 ## Keep them current
 

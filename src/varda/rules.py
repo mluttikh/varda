@@ -56,7 +56,6 @@ if TYPE_CHECKING:
         Enumeration,
         Hierarchy,
         Level,
-        Mappings,
         Model,
         Ref,
         Table,
@@ -2447,101 +2446,7 @@ def _unbound(
 # read as written, never as LinkML would mint them.
 
 
-@dataclass(frozen=True)
-class _Bound:
-    """One IRI the model binds something to, and where it wrote it."""
-
-    #: Where a finding goes: the table or column, or for a code list the
-    #: first column holding it.
-    element: Table | Column
-    #: ``class_uri``, ``slot_uri``, ``mapping``, ``enum_uri`` or ``meaning``.
-    kind: str
-    #: How a message names the slot: ``exact_mappings``, ``the meaning of
-    #: ROAD``.
-    slot: str
-    written: str
-    #: The IRI in full, or ``None`` when its prefix is not declared.
-    iri: str | None
-    #: ``TransportModeCode: `` for a code list's, so the message names it.
-    lead: str = ""
-
-    @property
-    def said(self) -> str:
-        """Name the binding as the model wrote it.
-
-        ``slot_uri acmeo:x``; a code's meaning the other way round,
-        ``acme:rail-transport (the meaning of RAIL)``, so every message
-        reads on from the IRI.
-        """
-        if self.kind == "meaning":
-            return f"{self.lead}{self.written} ({self.slot})"
-        return f"{self.lead}{self.slot} {self.written}"
-
-
-def _mapped(
-    model: Model, element: Table | Column, mappings: Mappings
-) -> Iterator[_Bound]:
-    for kind, written in mappings.items():
-        slot = "mappings" if kind == "unqualified" else f"{kind}_mappings"
-        yield _Bound(element, "mapping", slot, written, model.expand(written))
-
-
-def _code_lists(model: Model) -> list[tuple[Enumeration, Column]]:
-    """Each enum a column holds, with the first column holding it."""
-    first: dict[str, tuple[Enumeration, Column]] = {}
-    for table in model.tables:
-        for column in table.columns:
-            if column.enum is not None:
-                first.setdefault(column.enum.name, (column.enum, column))
-    return list(first.values())
-
-
-def _bindings(model: Model) -> Iterator[_Bound]:
-    """Walk every IRI the model binds a table, column or code to."""
-    for table in model.tables:
-        if table.uri is not None:
-            yield _Bound(
-                table,
-                "class_uri",
-                "class_uri",
-                table.uri,
-                model.expand(table.uri),
-            )
-        yield from _mapped(model, table, table.mappings)
-        for column in table.columns:
-            if column.uri is not None:
-                yield _Bound(
-                    column,
-                    "slot_uri",
-                    "slot_uri",
-                    column.uri,
-                    model.expand(column.uri),
-                )
-            yield from _mapped(model, column, column.mappings)
-    for enum, column in _code_lists(model):
-        lead = f"{enum.name}: "
-        if enum.uri is not None:
-            yield _Bound(
-                column,
-                "enum_uri",
-                "enum_uri",
-                enum.uri,
-                model.expand(enum.uri),
-                lead,
-            )
-        for value in enum.values:
-            if value.meaning is not None:
-                yield _Bound(
-                    column,
-                    "meaning",
-                    f"the meaning of {value.text}",
-                    value.meaning,
-                    model.expand(value.meaning),
-                    lead,
-                )
-
-
-def _found(pinned: bind.Pinned, bound: _Bound) -> Mapping[str, Any] | None:
+def _found(pinned: bind.Pinned, bound: bind.Bound) -> Mapping[str, Any] | None:
     """Find the digest entity a binding names, or ``None``."""
     if bound.iri is None:
         return None
@@ -2568,7 +2473,7 @@ def v901(model: Model) -> Iterator[Finding]:
     if pinned is None:
         return
     labels = ", ".join(d.label for d in pinned.digests)
-    for bound in _bindings(model):
+    for bound in bind.bindings(model):
         if bound.iri is None:
             prefix = bound.written.partition(":")[0]
             yield Finding(
@@ -2632,7 +2537,7 @@ def v902(model: Model) -> Iterator[Finding]:
     pinned = model.registry.pinned
     if pinned is None:
         return
-    for bound in _bindings(model):
+    for bound in bind.bindings(model):
         expected = _EXPECTED.get(bound.kind)
         entity = _found(pinned, bound)
         if expected is None or entity is None:
@@ -2649,7 +2554,7 @@ def v902(model: Model) -> Iterator[Finding]:
 
 
 def _kind_hint(
-    pinned: bind.Pinned, bound: _Bound, entity: Mapping[str, Any]
+    pinned: bind.Pinned, bound: bind.Bound, entity: Mapping[str, Any]
 ) -> str:
     """Say what to write instead of a binding of the wrong kind."""
     models = [pinned.label(c) for c in entity.get("classes", [])]
@@ -2893,7 +2798,7 @@ def v907(model: Model) -> Iterator[Finding]:
     pinned = model.registry.pinned
     if pinned is None:
         return
-    for bound in _bindings(model):
+    for bound in bind.bindings(model):
         entity = _found(pinned, bound)
         status = entity.get("status") if entity else None
         if entity is None or status not in bind.RETIRED:
@@ -2933,7 +2838,7 @@ def v908(model: Model) -> Iterator[Finding]:
     if pinned is None or settings is None:
         return
     systems = {c.name: c.system for c in settings.enums}
-    for enum, column in _code_lists(model):
+    for enum, column in bind.code_lists(model):
         term = model.expand(enum.uri) if enum.uri else None
         found = pinned.find(term) if term else None
         if term is None or found is None:
@@ -3025,7 +2930,7 @@ def v910(model: Model) -> Iterator[Finding]:
     pinned = model.registry.pinned
     if pinned is None:
         return
-    for bound in _bindings(model):
+    for bound in bind.bindings(model):
         entity = _found(pinned, bound)
         if entity is not None and entity.get("status") == "draft":
             yield Finding(

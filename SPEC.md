@@ -45,7 +45,7 @@ reason the core can stay small enough to be correct.
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions and malformed generator settings are refused. |
 | `api.py` | ~410 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~3050 | The 78 core rules. |
+| `rules.py` | ~2955 | The 78 core rules. |
 | `gen_sql.py` | ~620 | SQL DDL, the dialects it is spelled in, and how much of it the database is asked to police. |
 | `gen_docs.py` | ~255 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~485 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime. |
@@ -53,11 +53,12 @@ reason the core can stay small enough to be correct.
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_expectations.py` | ~380 | Renders every active extension's claims, Varda's included, as queries over the data. |
 | `generators.py` | ~60 | Varda's generators, registered through the public interface. |
-| `bind.py` | ~975 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
-| `cli.py` | ~640 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
+| `bind.py` | ~1095 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
+| `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
+| `cli.py` | ~775 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**11,119 lines of source**: 6,515 of code, 2,252 of docstrings, 718 of
-comment, 1,634 blank. The prose share is deliberate and is house style —
+**11,645 lines of source**: 6,889 of code, 2,314 of docstrings, 744 of
+comment, 1,698 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -65,7 +66,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 593 tests in 10,345 lines.
+importable is kept to what is meant to be imported. And 605 tests in 10,618 lines.
 
 ### The five seams
 
@@ -550,6 +551,26 @@ by a prefix Varda knows or a digest declares, or by namespace IRI. The
 digests are read when the registry is built, as `Registry.pinned`, so a
 missing one stops every command. Silent with no digest pinned.
 *`test_a_code_list_agrees_with_the_ontology`*
+
+**Unreleased — moving to the next release of the ontology.** Upgrading a
+pinned digest was four edits that belong together — the new file in, the
+old one out, `[bind] ontologies` changed, the code lists written again —
+and a forgotten one showed up a day later in `verify`. `varda bind pull
+acme 1.5.0` does all four. It finds the digest on disk, at an `http`,
+`https` or `file` URL, or by version through `[bind] releases`: an address
+with `{version}` in it, or `github:OWNER/REPO` for termloom's release files.
+It writes it beside the one it replaces as `<name>-<version>.digest.json`,
+edits the one line of `varda.toml` and reads the file back, removes the old
+digest, and rewrites the code lists. Then it says what the release changes:
+counts of what was added, changed, retired, renamed and removed; each code
+list's codes gained and lost; and with `--model`, each binding of that model
+the release touched — renamed, retired, redefined, given another domain or
+range, or gone. The model is not changed; `check` holds it to the new
+release. Nothing is written until the digest has been fetched and read. A
+code list whose own term retired leaves `codes.yaml` as it was and exits
+`1`. The walk over a model's bindings moved from the rules to
+`bind.bindings`, so the rules and the pull read one list. A new module,
+`pin.py`. *`test_a_pull_by_version_moves_the_package_on`*
 
 ### Next, in the order it is worth doing
 
