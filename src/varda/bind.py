@@ -48,10 +48,10 @@ from .snapshot import VERSIONING_ROLES, ColumnRole
 
 if TYPE_CHECKING:
     import pathlib
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
 
     from .registry import Config
-    from .snapshot import Column, Table
+    from .snapshot import Column, Enumeration, Mappings, Model, Table
 
 #: The digest format this module reads. A consumer refuses another major
 #: version — its fields may mean something else — and ignores fields it
@@ -66,7 +66,9 @@ RETIRED = frozenset({"deprecated", "withdrawn"})
 #: Every key ``[bind]`` may carry. Refused rather than ignored, for the
 #: reason ``CONFIG_KEYS`` gives: a misspelt key is a setting that silently
 #: does nothing.
-BIND_KEYS = frozenset({"ontologies", "codes", "enums", "require", "standard"})
+BIND_KEYS = frozenset(
+    {"ontologies", "codes", "enums", "require", "standard", "releases"}
+)
 
 #: Vocabularies ``[bind] standard`` may name by prefix alone. Anything else
 #: is named by a prefix a pinned digest declares, or by its namespace IRI.
@@ -206,6 +208,13 @@ class Settings:
     #: Vocabularies bound to without a digest, as written: a prefix or a
     #: namespace IRI. Resolved by :meth:`Pinned.load`.
     standard: tuple[str, ...] = ()
+    #: Where each ontology's releases are, by name: a URL with
+    #: ``{version}`` in it, or ``github:OWNER/REPO``. ``varda bind pull``
+    #: reads it to fetch a version.
+    releases: Mapping[str, str] = MappingProxyType({})
+    #: Each digest's path as ``varda.toml`` writes it, so ``varda bind
+    #: pull`` can find the text it replaces.
+    written: Mapping[str, str] = MappingProxyType({})
 
     @classmethod
     def read(cls, config: Config) -> Settings | None:
@@ -250,6 +259,15 @@ class Settings:
                 f"{', '.join(REQUIRE_LEVELS)}, not {require!r}"
             )
             raise BindError(msg)
+        releases = raw.get("releases", {})
+        if not isinstance(releases, dict) or not all(
+            isinstance(v, str) for v in releases.values()
+        ):
+            msg = (
+                f"{where}: [bind] releases maps a name to where its releases "
+                'are, as in releases = { acme = "github:acme/ontology" }'
+            )
+            raise BindError(msg)
         standard = raw.get("standard", [])
         if not isinstance(standard, list) or not all(
             isinstance(s, str) for s in standard
@@ -269,6 +287,8 @@ class Settings:
             enums=_code_lists(where, raw.get("enums", {})),
             require=str(require),
             standard=tuple(standard),
+            releases=MappingProxyType(dict(releases)),
+            written=MappingProxyType(dict(ontologies)),
         )
 
 
@@ -346,6 +366,100 @@ def column_asked(column: Column) -> bool:
     return column.role not in MACHINERY and column.table.unbound is None
 
 
+@dataclass(frozen=True)
+class Bound:
+    """One IRI the model binds something to, and where it wrote it."""
+
+    #: Where a finding goes: the table or column, or for a code list the
+    #: first column holding it.
+    element: Table | Column
+    #: ``class_uri``, ``slot_uri``, ``mapping``, ``enum_uri`` or ``meaning``.
+    kind: str
+    #: How a message names the slot: ``exact_mappings``, ``the meaning of
+    #: ROAD``.
+    slot: str
+    written: str
+    #: The IRI in full, or ``None`` when its prefix is not declared.
+    iri: str | None
+    #: ``TransportModeCode: `` for a code list's, so the message names it.
+    lead: str = ""
+
+    @property
+    def said(self) -> str:
+        """Name the binding as the model wrote it.
+
+        ``slot_uri acmeo:x``; a code's meaning the other way round,
+        ``acme:rail-transport (the meaning of RAIL)``, so every message
+        reads on from the IRI.
+        """
+        if self.kind == "meaning":
+            return f"{self.lead}{self.written} ({self.slot})"
+        return f"{self.lead}{self.slot} {self.written}"
+
+
+def _mapped(
+    model: Model, element: Table | Column, mappings: Mappings
+) -> Iterator[Bound]:
+    for kind, written in mappings.items():
+        slot = "mappings" if kind == "unqualified" else f"{kind}_mappings"
+        yield Bound(element, "mapping", slot, written, model.expand(written))
+
+
+def code_lists(model: Model) -> list[tuple[Enumeration, Column]]:
+    """Each enum a column holds, with the first column holding it."""
+    first: dict[str, tuple[Enumeration, Column]] = {}
+    for table in model.tables:
+        for column in table.columns:
+            if column.enum is not None:
+                first.setdefault(column.enum.name, (column.enum, column))
+    return list(first.values())
+
+
+def bindings(model: Model) -> Iterator[Bound]:
+    """Walk every IRI the model binds a table, column or code to."""
+    for table in model.tables:
+        if table.uri is not None:
+            yield Bound(
+                table,
+                "class_uri",
+                "class_uri",
+                table.uri,
+                model.expand(table.uri),
+            )
+        yield from _mapped(model, table, table.mappings)
+        for column in table.columns:
+            if column.uri is not None:
+                yield Bound(
+                    column,
+                    "slot_uri",
+                    "slot_uri",
+                    column.uri,
+                    model.expand(column.uri),
+                )
+            yield from _mapped(model, column, column.mappings)
+    for enum, column in code_lists(model):
+        lead = f"{enum.name}: "
+        if enum.uri is not None:
+            yield Bound(
+                column,
+                "enum_uri",
+                "enum_uri",
+                enum.uri,
+                model.expand(enum.uri),
+                lead,
+            )
+        for value in enum.values:
+            if value.meaning is not None:
+                yield Bound(
+                    column,
+                    "meaning",
+                    f"the meaning of {value.text}",
+                    value.meaning,
+                    model.expand(value.meaning),
+                    lead,
+                )
+
+
 # ---------------------------------------------------------------------------
 # The digest
 # ---------------------------------------------------------------------------
@@ -372,10 +486,17 @@ class Digest:
     def load(cls, name: str, path: pathlib.Path) -> Digest:
         """Read a digest, refusing a format this module does not know."""
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
         except FileNotFoundError:
             msg = f"no such digest: {path} (named {name} in [bind] ontologies)"
             raise BindError(msg) from None
+        return cls.parse(name, path, text)
+
+    @classmethod
+    def parse(cls, name: str, path: pathlib.Path, text: str) -> Digest:
+        """Read a digest from its text; ``path`` is where it is, or goes."""
+        try:
+            raw = json.loads(text)
         except json.JSONDecodeError as exc:
             msg = f"{path} is not JSON: {exc}"
             raise BindError(msg) from None

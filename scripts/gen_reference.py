@@ -370,6 +370,7 @@ def cli_page() -> str:
         "verify",
         "bind",
         "bind enums",
+        "bind pull",
         "rules",
         "ext",
         "importmap",
