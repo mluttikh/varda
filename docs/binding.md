@@ -195,14 +195,22 @@ lists columns hold. The IRIs are read as the model wrote them:
 | V909 | warning | A table or column bound to nothing that doesn't say why (see above). |
 | V910 | info | A binding to a term still in draft. |
 
-The binding rules (V909 aside) only run when `[bind]` pins a digest. Some
-vocabularies are bound to without a digest: `rdfs:label` means what it means.
-Name them under `standard`, by prefix or namespace IRI, and their IRIs are
-accepted as they are:
+The binding rules (V909 aside) only run when `[bind]` pins a digest.
+
+A termloom digest also carries the standard properties data binds to most:
+`rdfs:label` and `rdfs:comment`, the SKOS labels, `skos:definition` and
+`skos:notation`, and `dcterms:identifier`, `title`, `description`, `created`
+and `modified`. It marks them `external`. A column bound to one of them is
+checked and described like any other binding, and `comments.sql` gives its
+name and definition.
+
+For a vocabulary the digest doesn't carry, such as QUDT's units, name it
+under `standard`, by prefix or namespace IRI, and its IRIs are accepted as
+they are:
 
 ```toml
 [bind]
-standard = ["rdfs", "dcterms", "qudt"]
+standard = ["qudt", "unit"]
 ```
 
 Varda knows the common prefixes (rdf, rdfs, owl, xsd, skos, dcterms, dc,
