@@ -45,18 +45,18 @@ reason the core can stay small enough to be correct.
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions and malformed generator settings are refused. |
 | `api.py` | ~410 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~2340 | The 67 core rules. |
-| `gen_sql.py` | ~555 | SQL DDL, the dialects it is spelled in, and how much of it the database is asked to police. |
+| `rules.py` | ~2370 | The 68 core rules. |
+| `gen_sql.py` | ~620 | SQL DDL, the dialects it is spelled in, and how much of it the database is asked to police. |
 | `gen_docs.py` | ~255 | Markdown reference. |
-| `gen_sqlalchemy.py` | ~460 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime. |
-| `gen_assertions.py` | ~180 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
+| `gen_sqlalchemy.py` | ~485 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime. |
+| `gen_assertions.py` | ~215 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_expectations.py` | ~380 | Renders every active extension's claims, Varda's included, as queries over the data. |
 | `generators.py` | ~60 | Varda's generators, registered through the public interface. |
 | `cli.py` | ~520 | Six commands, each a call into `api` and the printing around it. |
 
-**9,136 lines of source**: 5,180 of code, 1,956 of docstrings, 601 of
-comment, 1,399 blank. The prose share is deliberate and is house style —
+**9,322 lines of source**: 5,284 of code, 2,005 of docstrings, 619 of
+comment, 1,414 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -64,7 +64,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 18 annotations,
 8 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 535 tests in 9,059 lines.
+importable is kept to what is meant to be imported. And 542 tests in 9,217 lines.
 
 ### The five seams
 
@@ -474,6 +474,21 @@ snapshot's `Hierarchy` gains `kind`, `parent`, `bridge`, `ancestor`,
 the SQLAlchemy `info` mapping carries `kind` and the fields that kind uses.
 The snowflake example's salespeople report up a line held both ways.
 *`test_a_tree_and_its_closure_are_checked_against_the_data`*
+
+**Unreleased — an enum is a column type.** V804 refused a range naming an
+enum, so a code list — a transport mode, a shipment direction — was either
+free text or a workaround outside the model, and nothing could check the
+codes. A column ranged on an enum now holds one of its values' texts: it
+is stored as text as wide as its longest code (a declared
+`varda:max_length` may be wider, and V805 refuses one narrower), the DDL
+gets `CHECK (col IN (…))` under `enforced` on the engines that have one,
+the SQLAlchemy module a `CheckConstraint`, and `assertions.sql` a query
+listing each value outside the list with its row count — the only form the
+list takes on Snowflake, which has no `CHECK`, and under the weaker levels,
+which say so beneath the table. An enum with no permissible values is
+still refused. `Column` gains `enum`, and `Enumeration` gains `codes`.
+This is the base for code lists taken from an ontology's notations.
+*`test_an_enum_range_is_a_column_of_its_codes`*
 
 ### Next, in the order it is worth doing
 

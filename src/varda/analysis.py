@@ -107,9 +107,16 @@ def type_params(column: Column) -> tuple[int, ...]:
     with no precision beside it, since there is no `NUMERIC(, 2)`, and one
     larger than its precision, which no database accepts. V803 reports both;
     this is what ``--force`` writes in the meantime.
+
+    An enum column is the one width that is not invented: its codes are
+    written in the model, so with no width declared it is as wide as the
+    longest of them. A longer code later is a different column, and the
+    generated DDL changing with it is how that shows.
     """
     if column.max_length is not None:
         return (column.max_length,)
+    if column.enum is not None and column.enum.codes:
+        return (max(len(c) for c in column.enum.codes),)
     precision = column.precision
     if precision is None:
         return ()

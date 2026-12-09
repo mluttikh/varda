@@ -2304,6 +2304,10 @@ def v804(model: Model) -> Iterator[Finding]:
     limit, reported by that generator, and an extension emitting something
     other than DDL may well handle it. A range naming nothing is wrong for
     everybody.
+
+    An enum is a range too, stored as its codes, so long as it has codes. An
+    enum with no permissible values — one LinkML fills from a query, say —
+    gives a column nothing to hold and nothing to check it against.
     """
     types = model.declared_types
     classes = model.declared_classes
@@ -2311,12 +2315,39 @@ def v804(model: Model) -> Iterator[Finding]:
     for table in model.tables:
         for column in table.columns:
             rng = column.range
-            if rng in types:
+            if rng in types or (column.enum and column.enum.values):
                 continue
             yield Finding(
                 column,
                 f"range {rng!r} {_range_is(rng, classes, enums)}",
             )
+
+
+@RULES.rule("V805", "error", "An enum column is wide enough for its codes")
+def v805(model: Model) -> Iterator[Finding]:
+    """Flag a declared width that a code of the column's enum overruns.
+
+    An enum column is as wide as its longest code unless the model says
+    otherwise, and saying otherwise is allowed: a column may be sized for
+    the codes a list will grow into. Sized below one it holds already, it
+    is a column the `CHECK` beside it permits a value the type refuses —
+    the load fails on a row the model calls valid, or, on an engine that
+    truncates, stores a code that means nothing.
+    """
+    for table in model.tables:
+        for column in table.columns:
+            width = column.max_length
+            if column.enum is None or width is None:
+                continue
+            long = [c for c in column.enum.codes if len(c) > width]
+            if long:
+                yield Finding(
+                    column,
+                    f"varda:max_length is {width}, and {column.range} has "
+                    f"codes longer than that: {', '.join(map(repr, long))}. "
+                    f"Make it at least {max(map(len, long))}, or leave it "
+                    f"out to size the column by its longest code",
+                )
 
 
 def _range_is(rng: str, classes: frozenset[str], enums: frozenset[str]) -> str:
@@ -2328,8 +2359,8 @@ def _range_is(rng: str, classes: frozenset[str], enums: frozenset[str]) -> str:
         )
     if rng in enums:
         return (
-            "names an enum; Varda maps types to columns and has no column "
-            "type for a permissible-value set"
+            "names an enum with no permissible values; a column ranged on "
+            "an enum holds one of its codes, and this one lists none"
         )
     return (
         "names no type in this schema. `uuid` is Varda's and needs "

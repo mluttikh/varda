@@ -266,26 +266,28 @@ def type_root(view: SchemaView, name: str) -> str | None:
     return root if origin.startswith("https://w3id.org/linkml/") else None
 
 
+def _enumeration(name: str, enum: Any) -> Enumeration:
+    """Read one enum, its values in the order the schema wrote them."""
+    return Enumeration(
+        name=name,
+        description=(enum.description or "").strip(),
+        uri=_optional(enum.enum_uri),
+        values=tuple(
+            PermissibleValue(
+                text=str(text),
+                description=(value.description or "").strip(),
+                title=_optional(value.title),
+                meaning=_optional(value.meaning),
+                mappings=_mappings(value),
+            )
+            for text, value in (enum.permissible_values or {}).items()
+        ),
+    )
+
+
 def _enums(view: SchemaView) -> tuple[Enumeration, ...]:
     """Read every enum the schema can see, sorted by name."""
-    out = [
-        Enumeration(
-            name=str(name),
-            description=(enum.description or "").strip(),
-            uri=_optional(enum.enum_uri),
-            values=tuple(
-                PermissibleValue(
-                    text=str(text),
-                    description=(value.description or "").strip(),
-                    title=_optional(value.title),
-                    meaning=_optional(value.meaning),
-                    mappings=_mappings(value),
-                )
-                for text, value in (enum.permissible_values or {}).items()
-            ),
-        )
-        for name, enum in view.all_enums().items()
-    ]
+    out = [_enumeration(str(n), e) for n, e in view.all_enums().items()]
     return tuple(sorted(out, key=lambda e: e.name))
 
 
@@ -365,10 +367,19 @@ def _table(
 def _column(view: SchemaView, name: str, slot: Any, table: Table) -> Column:
     """Read one induced slot as a column."""
     rng = str(slot.range or "string")
-    try:
-        chain = tuple(str(t) for t in view.type_ancestors(rng)) or (rng,)
-    except ValueError:
-        chain = (rng,)  # V804 reports a range naming nothing
+    enums = view.all_enums()
+    enum = _enumeration(rng, enums[rng]) if rng in enums else None
+    if enum is not None:
+        # An enum is stored as its codes, which are text: the chain ends in
+        # `string` so every generator types the column the way it types
+        # text, and the enum's name stays first so nothing mistakes the
+        # column for free text.
+        chain: tuple[str, ...] = (rng, "string")
+    else:
+        try:
+            chain = tuple(str(t) for t in view.type_ancestors(rng)) or (rng,)
+        except ValueError:
+            chain = (rng,)  # V804 reports a range naming nothing
     physical = text(slot, "varda:physical_name")
     column = Column(
         name=name,
@@ -377,6 +388,7 @@ def _column(view: SchemaView, name: str, slot: Any, table: Table) -> Column:
         role=_member(ColumnRole, text(slot, "varda:role")),
         range=rng,
         type_chain=chain,
+        enum=enum,
         required=bool(slot.required),
         references=None,
         lands_on=_member(ReferencedKey, text(slot, "varda:lands_on")),

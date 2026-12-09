@@ -380,19 +380,42 @@ def _table(table: Table, variable: str, rule: Enforcement) -> str:
         for claim in claims:
             cols = ", ".join(_quote(c.physical) for c in claim)
             lines.append(f"    sa.UniqueConstraint({cols}),")
+    # An enum column's code list, as an expression rather than SQL text, so
+    # each engine quotes it its own way; one code a line, as in the DDL.
+    coded = [c for c in table.columns if c.enum is not None and c.enum.codes]
+    if rule.checks:
+        for column in coded:
+            codes = (
+                "".join(
+                    f"            {_quote(code)},\n"
+                    for code in column.enum.codes
+                )
+                if column.enum is not None
+                else ""
+            )
+            lines.append(
+                f"    sa.CheckConstraint(\n"
+                f"        sa.column({_quote(column.physical)}).in_([\n"
+                f"{codes}"
+                f"        ])\n"
+                f"    ),"
+            )
     if table.description:
         lines.append(f"    comment={_text(table.description, 4)},")
     # What the level dropped, said in the one place this module can say it.
     # The DDL writes the same claims into a comment block; here they are
     # data, so a consumer can still read what the loader is trusted to hold.
     dropped: list[list[str]] = []
+    unchecked: list[str] = []
     if rule.documented:
         dropped = [[c.physical for c in claim] for claim in claims]
+        unchecked = [c.physical for c in coded]
     info = _mapping(
         [
             ("role", table.role),
             ("grain", [ref.name for ref in table.grain]),
             ("unique_unenforced", dropped),
+            ("codes_unenforced", unchecked),
             ("grain_statement", table.grain_statement),
             ("scd", table.scd),
             ("fact_type", table.fact_type),

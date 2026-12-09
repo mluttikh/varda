@@ -81,6 +81,7 @@ from varda import ext as ext_module
 from varda import snapshot as varda_snapshot
 from varda.analysis import physical_name
 from varda.ext import (
+    Column,
     Context,
     Extension,
     ExtensionError,
@@ -8464,8 +8465,8 @@ def test_an_enum_carries_what_its_values_mean(
 ) -> None:
     """A value set is where a model already holds its links to a vocabulary.
 
-    Still not a column type — V804 refuses one as a range — but readable,
-    so a rule about controlled vocabularies has something to read.
+    Readable as well as a column type, so a rule about controlled
+    vocabularies has something to read.
     """
     model = linked(tmp_path)
     assert [e.name for e in model.enums] == ["Channel"]
@@ -9057,3 +9058,160 @@ def test_generate_and_verify_read_the_same_settings(
     capsys.readouterr()
     assert cli.main(["verify", *base], registry=after) == 1
     assert "settings.txt differs" in capsys.readouterr().out
+
+
+# --- an enum range is a column of codes ---------------------------------------
+
+
+def coded(
+    tmp_path: pathlib.Path,
+    values: Sequence[str] = ("ROAD", "RAIL", "SEA", "AIR"),
+    **column: Any,
+) -> Model:
+    """Load a dimension whose `mode` column holds a code of `TransportMode`."""
+    table = dimension()
+    # Sized, so SQL Server, which refuses an unsized string, can be asked.
+    table["attributes"]["d_id"]["annotations"]["varda:max_length"] = 20
+    table["attributes"]["mode"] = {
+        "range": "TransportMode",
+        "annotations": {
+            "varda:role": "ATTRIBUTE",
+            **{f"varda:{k}": v for k, v in column.items()},
+        },
+    }
+    schema = {
+        "id": "https://example.org/t",
+        "name": "t",
+        "prefixes": {
+            "linkml": "https://w3id.org/linkml/",
+            "varda": "https://w3id.org/varda/",
+        },
+        "default_prefix": "t",
+        "default_range": "string",
+        "imports": ["linkml:types"],
+        "enums": {
+            "TransportMode": {
+                "permissible_values": {v: {} for v in values},
+            }
+        },
+        "classes": {"DimShipment": table},
+    }
+    path = tmp_path / "t.yaml"
+    path.write_text(yaml.safe_dump(schema, sort_keys=False), encoding="utf-8")
+    return load(path)
+
+
+def _mode(model: Model) -> Column:
+    column = model.tables[0].column("mode")
+    assert column is not None
+    return column
+
+
+def test_an_enum_range_is_a_column_of_its_codes(tmp_path: pathlib.Path) -> None:
+    """V804 used to refuse it, which left a code list nothing could check.
+
+    Stored as text as wide as its longest code, with a `CHECK` that the
+    database enforces: a value outside the list is refused on the write.
+    """
+    model = coded(tmp_path)
+    column = _mode(model)
+    assert column.type_chain == ("TransportMode", "string")
+    assert column.enum is not None
+    assert column.enum.codes == ("ROAD", "RAIL", "SEA", "AIR")
+    assert not codes(model)
+    ddl = generate_sql(model, dialect_name="duckdb")
+    assert '"mode" VARCHAR(4)' in ddl
+    assert (
+        "CHECK (\"mode\" IN (\n        'ROAD',\n        'RAIL',\n"
+        "        'SEA',\n        'AIR'))"
+    ) in ddl
+    con = duckdb.connect()
+    con.execute(ddl)
+    con.execute("INSERT INTO mart.dim_shipment VALUES (1, 'a', 'ROAD')")
+    con.execute("INSERT INTO mart.dim_shipment VALUES (2, 'b', NULL)")
+    with pytest.raises(duckdb.ConstraintException):
+        con.execute("INSERT INTO mart.dim_shipment VALUES (3, 'c', 'BIKE')")
+
+
+def test_a_code_list_left_to_the_loader_is_an_assertion(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Where no `CHECK` is emitted, the assertions find what one would refuse.
+
+    Each value outside the list once, with its rows: the fix is per value.
+    """
+    model = coded(tmp_path)
+    ddl = generate_sql(model, dialect_name="duckdb", level="asserted")
+    assert "CHECK" not in ddl.split(");")[0]
+    assert (
+        "-- mode holds a code of TransportMode; this level leaves it to the "
+        "loader, so\n-- assertions.sql checks it."
+    ) in ddl
+    con = duckdb.connect()
+    con.execute(ddl)
+    con.execute(
+        "INSERT INTO mart.dim_shipment VALUES "
+        "(1, 'a', 'ROAD'), (2, 'b', 'Road'), (3, 'c', 'Road'), (4, 'd', NULL)"
+    )
+    script = generate_assertions(model)
+    assert "holds a code of TransportMode" in script
+    query = next(q for q in script.split(";") if "NOT IN" in q)
+    assert con.execute(query).fetchall() == [("Road", 2)]
+
+
+def test_snowflake_has_no_check_and_says_so(tmp_path: pathlib.Path) -> None:
+    """Not unenforced: absent, so the code list is the assertions' always."""
+    ddl = generate_sql(coded(tmp_path), dialect_name="snowflake")
+    assert "CHECK" not in ddl.split(");")[0]
+    assert "snowflake has no CHECK constraint" in ddl
+    bare = generate_sql(coded(tmp_path), dialect_name="duckdb", level="none")
+    assert "CHECK" not in bare
+    assert "assertions.sql" not in bare
+
+
+def test_sql_server_is_sized_by_the_codes(tmp_path: pathlib.Path) -> None:
+    """A width the codes give is a width, so SQL Server needs no other."""
+    ddl = generate_sql(coded(tmp_path), dialect_name="sqlserver")
+    assert '"mode" VARCHAR(4)' in ddl
+
+
+def test_a_declared_width_may_be_wider_but_not_narrower(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Wider is a list allowed to grow; narrower refuses codes it lists."""
+    wide = coded(tmp_path, max_length=10)
+    assert not codes(wide)
+    assert '"mode" VARCHAR(10)' in generate_sql(wide)
+    narrow = coded(tmp_path, max_length=3)
+    found = [f for f in findings(narrow) if f.code == "V805"]
+    assert len(found) == 1
+    assert "'ROAD', 'RAIL'" in found[0].message
+    assert "at least 4" in found[0].message
+
+
+def test_an_enum_with_no_values_is_still_refused(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A column needs codes to hold; an empty enum lists none."""
+    model = coded(tmp_path, values=())
+    found = [f for f in findings(model) if f.code == "V804"]
+    assert len(found) == 1
+    assert "no permissible values" in found[0].message
+
+
+def test_the_sqlalchemy_module_checks_the_codes(tmp_path: pathlib.Path) -> None:
+    """An expression rather than SQL text, so each engine quotes it itself."""
+    model = coded(tmp_path)
+    module = _module(gen_sqlalchemy.generate(model), tmp_path, "coded")
+    engine = sa.create_engine("sqlite://")
+    module.metadata.schema = None
+    table = module.metadata.tables["mart.dim_shipment"]
+    table.schema = None
+    module.metadata.create_all(engine)
+    with engine.begin() as con:
+        con.execute(table.insert().values(d_key=1, d_id="a", mode="SEA"))
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as con:
+        con.execute(table.insert().values(d_key=2, d_id="b", mode="BIKE"))
+    asserted = gen_sqlalchemy.generate(model, level="asserted")
+    assert "CheckConstraint" not in asserted
+    assert '"codes_unenforced": ["mode"]' in asserted
