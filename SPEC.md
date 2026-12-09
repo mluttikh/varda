@@ -52,14 +52,15 @@ reason the core can stay small enough to be correct.
 | `gen_assertions.py` | ~215 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_bindings.py` | ~275 | The binding manifest, `bindings.json`: what each table and column means, for the ontology's side to read. |
+| `gen_comments.py` | ~300 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned ontology. |
 | `gen_expectations.py` | ~380 | Renders every active extension's claims, Varda's included, as queries over the data. |
 | `generators.py` | ~60 | Varda's generators, registered through the public interface. |
 | `bind.py` | ~1095 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `cli.py` | ~775 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**11,943 lines of source**: 7,090 of code, 2,357 of docstrings, 756 of
-comment, 1,740 blank. The prose share is deliberate and is house style —
+**12,256 lines of source**: 7,302 of code, 2,400 of docstrings, 769 of
+comment, 1,785 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -67,7 +68,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 609 tests in 10,795 lines.
+importable is kept to what is meant to be imported. And 614 tests in 10,933 lines.
 
 ### The five seams
 
@@ -589,6 +590,20 @@ generator; the producer is named without its version, so upgrading Varda does
 not fail `verify`. The source is named after the LinkML schema's `name`,
 `title` and `version`, now on `Model`, unless `[generator.bindings]` says
 otherwise. *`test_the_manifest_says_what_each_column_means`*
+
+**Unreleased — the database's own comments.** A seventh generator,
+`comments`, writes `sql/comments.sql`: a comment on every table and column
+with something to say, made of the model's description, the term it is with
+its name and definition from the pinned digest, the terms it is about by
+mapping grade, its codes with the term each means (up to 30), its unit,
+what it must not be summed across, and what a foreign key joins. `COMMENT
+ON` on PostgreSQL, DuckDB and Snowflake; on SQL Server the `MS_Description`
+extended property, dropped and re-added so the file can run on every
+release, and cut at 3,750 characters. `[generator.comments] language`
+picks the language definitions are read in. Pulling a digest that rewords
+a definition changes the file, so `verify` fails until it is regenerated.
+The suite applies every example's comments to its DuckDB tables and reads
+them back. *`test_the_comments_say_what_each_column_means`*
 
 ### Next, in the order it is worth doing
 

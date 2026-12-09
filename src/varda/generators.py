@@ -10,6 +10,7 @@ from __future__ import annotations
 from . import (
     gen_assertions,
     gen_bindings,
+    gen_comments,
     gen_docs,
     gen_expectations,
     gen_sql,
@@ -67,5 +68,16 @@ BUILTIN: tuple[Generator, ...] = (
         artifacts=(gen_bindings.ARTIFACT,),
         run=gen_bindings.run,
         settings=gen_bindings.SETTINGS,
+    ),
+    # The same meanings, where every SQL tool and every agent already
+    # looks: the database's own comments. Beside the DDL rather than in it,
+    # because a comment changes when the ontology does and the tables do
+    # not, and a pipeline applies this file on every release without
+    # touching a table.
+    Generator(
+        name="comments",
+        artifacts=(gen_comments.ARTIFACT,),
+        run=gen_comments.run,
+        settings=gen_comments.SETTINGS,
     ),
 )

@@ -74,6 +74,7 @@ from varda import (
     api,
     cli,
     gen_bindings,
+    gen_comments,
     gen_sql,
     gen_sqlalchemy,
     registry,
@@ -3134,7 +3135,7 @@ def test_verify_passes_on_what_generate_wrote(
     args, _ = _committed(tmp_path)
     capsys.readouterr()
     assert cli.main(["verify", *args]) == 0
-    assert "6 artifacts from 6 generators up to date" in capsys.readouterr().out
+    assert "7 artifacts from 7 generators up to date" in capsys.readouterr().out
 
 
 def test_verify_fails_on_a_file_that_drifted(
@@ -3149,7 +3150,7 @@ def test_verify_fails_on_a_file_that_drifted(
     assert cli.main(["verify", *args]) == 1
     printed = capsys.readouterr().out
     assert f"{ddl} differs" in printed
-    assert "1 of 6 artifacts" in printed
+    assert "1 of 7 artifacts" in printed
     assert "-- edited" not in printed  # no diff unless asked
 
 
@@ -10662,15 +10663,8 @@ def test_every_example_has_a_valid_manifest(example: pathlib.Path) -> None:
                 assert column["on"]
 
 
-def test_the_manifest_says_what_each_column_means(
-    tmp_path: pathlib.Path,
-) -> None:
-    """The manifest says what each table and column means.
-
-    In full IRIs, with each code's term and the code system the digest
-    gives them, the digest it was checked against, and the terms the data
-    team asks for.
-    """
+def _documented(tmp_path: pathlib.Path) -> Model:
+    """Load a bound shipment mart with every kind of thing to say."""
     config = pinned(tmp_path, _ontology())
     assert _bind(config) == 0
     fact = _shipments(
@@ -10704,11 +10698,23 @@ def test_the_manifest_says_what_each_column_means(
             },
         },
     )
-    model = against(
+    return against(
         tmp_path,
         {"DimParty": dimension(class_uri="acmeo:Party"), "FctShipment": fact},
         imports=["codes"],
     )
+
+
+def test_the_manifest_says_what_each_column_means(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The manifest says what each table and column means.
+
+    In full IRIs, with each code's term and the code system the digest
+    gives them, the digest it was checked against, and the terms the data
+    team asks for.
+    """
+    model = _documented(tmp_path)
     manifest = _valid_manifest(gen_bindings.generate(model, engine="duckdb"))
     assert manifest["source"] == {
         "name": "t",
@@ -10793,3 +10799,135 @@ def test_the_source_is_named_in_varda_toml(tmp_path: pathlib.Path) -> None:
         "repository": "https://example.org/logistics-mart",
         "producer": "varda",
     }
+
+
+# --- the database's own comments ----------------------------------------------
+
+
+def _comments_in(model: Model, **options: Any) -> dict[str, str]:
+    """Build the mart in DuckDB, apply its comments, and read them back."""
+    conn = duckdb.connect()
+    conn.execute(generate_sql(model))
+    conn.execute(gen_comments.generate(model, **options))
+    tables = conn.execute(
+        "SELECT table_name, comment FROM duckdb_tables() "
+        "WHERE schema_name = 'mart' AND comment IS NOT NULL"
+    ).fetchall()
+    columns = conn.execute(
+        "SELECT table_name || '.' || column_name, comment "
+        "FROM duckdb_columns() "
+        "WHERE schema_name = 'mart' AND comment IS NOT NULL"
+    ).fetchall()
+    return dict(tables + columns)
+
+
+@pytest.mark.parametrize("example", [RETAIL, SNOWFLAKE])
+def test_every_example_comments_its_own_database(
+    example: pathlib.Path,
+) -> None:
+    """Every example's comments run against the tables its DDL creates.
+
+    Bound to nothing, they still say what a row is, what joins what, and
+    what must not be summed.
+    """
+    model = load(example)
+    said = _comments_in(model)
+    assert said
+    for table in model.tables:
+        for column in table.columns:
+            found = analysis.reference(column)
+            if found is None:
+                continue
+            assert said[f"{table.physical}.{column.physical}"].endswith(
+                f"Joins mart.{found.table.physical} on "
+                f"{found.key.physical}, many rows to one."
+            )
+
+
+def test_the_comments_say_what_each_column_means(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The comments name each term, its code and what not to sum."""
+    said = _comments_in(_documented(tmp_path))
+    assert said["fct_shipment"] == (
+        "Grain: one row per shipment sent. "
+        "Each row is shipment (acmeo:Shipment)."
+    )
+    assert said["fct_shipment.shipper_key"] == (
+        "Is has shipper (acmeo:hasShipper). "
+        "Joins mart.dim_party on d_key, many rows to one."
+    )
+    assert said["fct_shipment.mode"] == (
+        "Codes, each a kind of Transport mode (acme:transport-mode): "
+        "RAIL = Rail transport; ROAD = Road transport; "
+        "SEA = Sea transport; SSS = Short sea."
+    )
+    assert said["fct_shipment.weight"] == (
+        "Close to: gross weight (acmeo:grossWeight). Unit: kg. "
+        "Do not sum across shipper_key; take the last value."
+    )
+    assert said["fct_shipment.temp_c"] == (
+        "The temperature the goods were kept at. "
+        "Its term is not in the ontology yet."
+    )
+    assert "fct_shipment.shipment_number" not in said
+
+
+def test_a_reworded_definition_rewrites_the_comments(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The definition comes from the pinned digest, in the language asked.
+
+    So pulling a release that rewords it changes `comments.sql`, and
+    `verify` fails until the file is regenerated.
+    """
+    _documented(tmp_path)
+    digest = tmp_path / "meaning" / "acme-1.4.0.digest.json"
+    data = json.loads(digest.read_text(encoding="utf-8"))
+    for entity in data["entities"]:
+        if entity["iri"] == f"{ONT}Shipment":
+            entity["definition"] = {
+                "en": "Goods sent together",
+                "nl": "Goederen die samen gaan",
+            }
+    digest.write_text(json.dumps(data), encoding="utf-8")
+    config = tmp_path / "varda.toml"
+    config.write_text(
+        config.read_text(encoding="utf-8")
+        + '\n[generator.comments]\nlanguage = "nl"\n',
+        encoding="utf-8",
+    )
+    model = api.load(
+        tmp_path / "t.yaml", Registry.of(config=Config.load(config))
+    )
+    english = gen_comments.generate(model)
+    assert (
+        "Each row is shipment (acmeo:Shipment): Goods sent together." in english
+    )
+    generation = api.generate(model, Options(), only=["comments"])
+    dutch = generation.artifacts["sql/comments.sql"]
+    assert ": Goederen die samen gaan." in dutch
+    assert "RAIL = rail-transport" in dutch
+
+
+def test_sql_server_keeps_its_comments_as_descriptions() -> None:
+    """SQL Server has no `COMMENT ON`: a description replaces the last.
+
+    Names and text are rendered as literals, so a quote or a bracket in
+    either is data, and a description over SQL Server's limit is cut.
+    """
+    statements = gen_comments._set(
+        "sqlserver", "mart", "o'brien]s", "note", "x" * 5000
+    )
+    exists, drop, add = statements
+    assert exists.startswith("IF EXISTS (SELECT 1 FROM sys.extended_properties")
+    assert "OBJECT_ID(N'[mart].[o''brien]]s]')" in exists
+    assert "COLUMNPROPERTY(OBJECT_ID(" in exists
+    assert drop.strip().startswith("EXEC sys.sp_dropextendedproperty")
+    assert "@level1name = N'o''brien]s'" in drop
+    assert "@level2type = N'COLUMN', @level2name = N'note'" in add
+    value = re.search(r"@value = N'(x*)…'", add)
+    assert value is not None
+    assert len(value.group(1)) + 1 == gen_comments.SQLSERVER_LIMIT
+    (table,) = gen_comments._set("postgres", "mart", "t", None, "It's one.")[:1]
+    assert table == "COMMENT ON TABLE \"mart\".\"t\" IS 'It''s one.';"
