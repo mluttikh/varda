@@ -747,6 +747,12 @@ class Model:
 
     source: pathlib.Path
     schema_id: str
+    #: The schema's own ``name``, ``title`` and ``version``, as written;
+    #: what the model calls itself when something it generates says
+    #: where it came from.
+    name: str
+    title: str | None
+    version: str | None
     #: Every annotated class, imported ones included, sorted by name.
     tables: tuple[Table, ...]
     #: The prefixes the schema itself declares — V003 does not warn about

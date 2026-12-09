@@ -1,0 +1,275 @@
+"""The binding manifest: what each table and column means, as data.
+
+``bindings.json``, in the ``binding-manifest/1`` format whose JSON Schema
+termloom publishes. It is what the ontology's side reads to say where data
+uses a term — termloom never reads LinkML — so it holds everything a reader
+of the database needs and nothing they could not see in it: each table and
+column under its physical name, what it is (``is``: a ``class_uri`` or
+``slot_uri``) and what it is about (``about``: the graded mappings), the
+code lists with the term each code means, and the dimensional facts only a
+star knows — role, grain, joins, units and what may be summed. No data
+values; codes only.
+
+Written for every model, bound or not. A manifest without a single IRI
+still says what each table is a row of and how they join, and the binding
+rules, not this file, are where a missing binding is reported.
+
+IRIs are written in full, as in the digest, so a reader needs no prefix
+map. Deterministic like every generator: the producer is named without its
+version, because a manifest that changed with every upgrade of Varda would
+make ``varda verify`` fail on a model nobody touched.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any
+
+from . import analysis, bind
+from .snapshot import UnboundReason
+
+if TYPE_CHECKING:
+    from .ext import Context
+    from .snapshot import Column, Enumeration, Mappings, Model, Table
+
+FORMAT = "binding-manifest/1"
+ARTIFACT = "bindings.json"
+
+#: What ``[generator.bindings]`` may say about the source, each overriding
+#: what the LinkML schema says: its ``name``, ``title`` and ``version``.
+SETTINGS: dict[str, type] = {
+    "source": str,
+    "title": str,
+    "version": str,
+    "repository": str,
+}
+
+#: How a mapping's grade is written: SKOS's words, and ``unspecified`` for
+#: LinkML's ungraded ``mappings``.
+MATCH = {
+    "exact": "exact",
+    "close": "close",
+    "related": "related",
+    "narrow": "narrow",
+    "broad": "broad",
+    "unqualified": "unspecified",
+}
+
+
+def run(ctx: Context) -> dict[str, str]:
+    """Run this generator and return its artifact."""
+    return {
+        ARTIFACT: generate(
+            ctx.model,
+            schema=ctx.options.schema,
+            engine=ctx.options.dialect,
+            settings=dict(ctx.settings),
+        )
+    }
+
+
+def generate(
+    model: Model,
+    *,
+    schema: str = "mart",
+    engine: str = "postgres",
+    settings: dict[str, Any] | None = None,
+) -> str:
+    """Write the manifest for one model, as JSON text."""
+    given = settings or {}
+    manifest = _compact(
+        {
+            "format": FORMAT,
+            "source": {
+                "name": given.get("source") or model.name,
+                "title": given.get("title") or model.title,
+                "version": given.get("version") or model.version,
+                "engine": engine,
+                "schema": schema,
+                "repository": given.get("repository"),
+                "producer": "varda",
+            },
+            "ontologies": _ontologies(model),
+            "tables": [_table(model, schema, t) for t in model.tables],
+            "code_lists": [_code_list(model, e) for e, _ in _lists(model)],
+            "wanted": _wanted(model, schema),
+        }
+    )
+    return json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+
+
+def _compact(value: Any) -> Any:
+    """Leave out what is absent: ``None``, an empty list, an empty table.
+
+    ``False`` and ``0`` stay; they are answers.
+    """
+    if isinstance(value, dict):
+        out = {k: _compact(v) for k, v in value.items()}
+        return {k: v for k, v in out.items() if v not in (None, [], {})}
+    if isinstance(value, list):
+        return [_compact(v) for v in value]
+    return value
+
+
+def _ontologies(model: Model) -> list[dict[str, Any]]:
+    """Name the digests the model was checked against."""
+    pinned = model.registry.pinned
+    if pinned is None:
+        return []
+    return [
+        {
+            "name": d.name,
+            "title": d.title,
+            "version": d.version,
+            "site": d.site,
+        }
+        for d in pinned.digests
+    ]
+
+
+def _iri(model: Model, written: str | None) -> str | None:
+    """Write an IRI in full; one the model cannot expand, as written."""
+    if written is None:
+        return None
+    return model.expand(written) or written
+
+
+def _about(model: Model, mappings: Mappings) -> list[dict[str, str]]:
+    return [
+        {"iri": _iri(model, iri) or iri, "match": MATCH[kind]}
+        for kind, iri in mappings.items()
+    ]
+
+
+def _reason(reason: UnboundReason | None) -> str | None:
+    return None if reason is None else reason.value.lower()
+
+
+def _physical(table: Table, name: str) -> str:
+    """Name one of a table's columns as the database does.
+
+    By name, among the table's own columns, rather than through the
+    reference: a name that resolves to nothing is a rule's finding, and
+    the manifest writes it as the model did.
+    """
+    found = table.column(name)
+    return found.physical if found is not None else name
+
+
+def _table(model: Model, schema: str, table: Table) -> dict[str, Any]:
+    """Describe one table and its columns."""
+    return {
+        "name": f"{schema}.{table.physical}",
+        "model": table.name,
+        "role": table.role.value.lower() if table.role else None,
+        "title": table.title,
+        "description": table.description or None,
+        "grain": [_physical(table, r.name) for r in table.grain],
+        "grain_statement": table.grain_statement,
+        "is": _iri(model, table.uri),
+        "about": _about(model, table.mappings),
+        "unbound": _reason(table.unbound),
+        "columns": [_column(model, schema, c) for c in table.columns],
+    }
+
+
+def _column(model: Model, schema: str, column: Column) -> dict[str, Any]:
+    """Describe one column: what it holds, means and joins."""
+    joined = analysis.reference(column)
+    return {
+        "name": column.physical,
+        "model": column.name if column.name != column.physical else None,
+        "type": column.type_chain[-1],
+        "required": column.required,
+        "role": column.role.value.lower() if column.role else None,
+        "title": column.title,
+        "description": column.description or None,
+        "joins": f"{schema}.{joined.table.physical}" if joined else None,
+        "on": joined.key.physical if joined else None,
+        "is": _iri(model, column.uri),
+        "about": _about(model, column.mappings),
+        "codes": column.enum.name if column.enum else None,
+        "unit": column.unit,
+        "additivity": (
+            column.additivity.value.lower() if column.additivity else None
+        ),
+        "not_summed_over": [
+            _physical(column.table, r.name) for r in column.semi_additive_keys
+        ],
+        "aggregate": (
+            column.semi_additive_aggregate.value.lower()
+            if column.semi_additive_aggregate
+            else None
+        ),
+        "unbound": _reason(column.unbound),
+    }
+
+
+def _lists(model: Model) -> list[tuple[Enumeration, Column]]:
+    """Each code list a column holds, sorted by name."""
+    return sorted(bind.code_lists(model), key=lambda pair: pair[0].name)
+
+
+def _code_list(model: Model, enum: Enumeration) -> dict[str, Any]:
+    """Describe one code list: its term, its code system, each code."""
+    return {
+        "name": enum.name,
+        "kinds_of": _iri(model, enum.uri),
+        "system": _system(model, enum),
+        "codes": [
+            {
+                "code": v.text,
+                "means": _iri(model, v.meaning),
+                "title": v.title,
+            }
+            for v in enum.values
+        ],
+    }
+
+
+def _system(model: Model, enum: Enumeration) -> str | None:
+    """Name the code system every code of a list is a notation in.
+
+    Read from the pinned digests: the system in which each code is the
+    notation of the term it means. ``None`` when nothing is pinned, or the
+    codes are not all one system's.
+    """
+    pinned = model.registry.pinned
+    if pinned is None or not enum.values:
+        return None
+    common: set[str] | None = None
+    for value in enum.values:
+        meaning = _iri(model, value.meaning)
+        found = pinned.find(meaning) if meaning else None
+        if found is None:
+            return None
+        systems = {
+            str(n.get("system"))
+            for n in found[1].get("notations", [])
+            if n.get("code") == value.text and n.get("system")
+        }
+        common = systems if common is None else common & systems
+    return next(iter(common)) if common and len(common) == 1 else None
+
+
+def _wanted(model: Model, schema: str) -> list[dict[str, str]]:
+    """List what the data team asks the ontology for.
+
+    Every table and column marked ``varda:unbound: PENDING``: meant to mean
+    a term the ontology does not have yet. Its description is the request.
+    """
+    out: list[dict[str, str]] = []
+    for table in model.tables:
+        name = f"{schema}.{table.physical}"
+        if table.unbound == UnboundReason.PENDING:
+            out.append({"table": name, "description": table.description})
+        for column in table.columns:
+            if column.unbound != UnboundReason.PENDING:
+                continue
+            out.append(
+                {
+                    "column": f"{name}.{column.physical}",
+                    "description": column.description,
+                }
+            )
+    return out

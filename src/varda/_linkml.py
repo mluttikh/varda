@@ -184,6 +184,9 @@ def read(path: str | pathlib.Path, registry: Registry) -> Model:
     model = Model(
         source=source,
         schema_id=schema_id,
+        name=str(view.schema.name or source.stem),
+        title=_optional(view.schema.title),
+        version=_optional(view.schema.version),
         tables=tuple(tables),
         declared_prefixes=frozenset(
             str(p) for p in (view.schema.prefixes or {})

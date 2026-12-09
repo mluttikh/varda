@@ -237,6 +237,55 @@ If a code list's own term was retired, the pull still pins the digest but
 leaves `codes.yaml` as it was, and exits `1`: choosing the list's new term is
 yours to do.
 
+## Publish what the model means
+
+`varda generate` writes `bindings.json`, the binding manifest, for every
+model. It says what each table and column holds and means, under its name in
+the database:
+
+```json
+{
+  "name": "mart.fct_shipment",
+  "model": "FctShipment",
+  "role": "fact",
+  "grain": ["shipment_number"],
+  "grain_statement": "one row per shipment sent",
+  "is": "https://example.org/acme/def/ontology/Shipment",
+  "columns": [
+    {"name": "shipper_key", "type": "integer", "required": true,
+     "role": "foreign_key", "joins": "mart.dim_party", "on": "party_key",
+     "is": "https://example.org/acme/def/ontology/hasShipper"},
+    {"name": "weight", "type": "decimal", "required": false,
+     "role": "measure", "unit": "kg", "additivity": "additive",
+     "about": [{"iri": "https://example.org/acme/def/ontology/grossWeight",
+                "match": "close"}]}
+  ]
+}
+```
+
+It also lists:
+
+- the digests the bindings were checked against;
+- each code list, with the term each code means and the code system they're
+  in;
+- under `wanted`, every table and column marked `varda:unbound: PENDING`,
+  with its description, as a request to the ontology's stewards.
+
+IRIs are written in full. The file holds no data values, only codes. Its
+format is `binding-manifest/1`, which termloom reads to show, on each term's
+page, where data uses it.
+
+The source is named after the LinkML schema's `name`, `title` and `version`.
+To name it otherwise, for instance with the version the package is released
+under, set it in `varda.toml`:
+
+```toml
+[generator.bindings]
+source = "logistics-mart"
+version = "2.3.0"
+repository = "https://github.com/acme/logistics-mart"
+```
+
 ## Keep them current
 
 `codes.yaml` is generated, so don't edit it. To update it, change

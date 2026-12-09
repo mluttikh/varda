@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from . import (
     gen_assertions,
+    gen_bindings,
     gen_docs,
     gen_expectations,
     gen_sql,
@@ -56,5 +57,15 @@ BUILTIN: tuple[Generator, ...] = (
         name="sqlalchemy",
         artifacts=("python/mart.py",),
         run=gen_sqlalchemy.run,
+    ),
+    # What each table and column means, as data, for the ontology's side
+    # to read: termloom shows it on every term a column binds. Written for
+    # every model, because a manifest of tables that bind nothing yet still
+    # says what each row is and how they join.
+    Generator(
+        name="bindings",
+        artifacts=(gen_bindings.ARTIFACT,),
+        run=gen_bindings.run,
+        settings=gen_bindings.SETTINGS,
     ),
 )
