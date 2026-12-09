@@ -57,7 +57,7 @@ reason the core can stay small enough to be correct.
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `cli.py` | ~775 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**11,641 lines of source**: 6,885 of code, 2,314 of docstrings, 744 of
+**11,645 lines of source**: 6,889 of code, 2,314 of docstrings, 744 of
 comment, 1,698 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.

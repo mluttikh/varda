@@ -37,7 +37,7 @@ import json
 import re
 import tomllib
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -211,10 +211,14 @@ class Settings:
     #: Where each ontology's releases are, by name: a URL with
     #: ``{version}`` in it, or ``github:OWNER/REPO``. ``varda bind pull``
     #: reads it to fetch a version.
-    releases: Mapping[str, str] = MappingProxyType({})
+    releases: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
     #: Each digest's path as ``varda.toml`` writes it, so ``varda bind
     #: pull`` can find the text it replaces.
-    written: Mapping[str, str] = MappingProxyType({})
+    written: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     @classmethod
     def read(cls, config: Config) -> Settings | None:
