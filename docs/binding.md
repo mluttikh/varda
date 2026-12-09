@@ -1,5 +1,12 @@
 # Binding to an ontology
 
+Binding a model says what its tables and columns mean in an ontology: each
+table names the class of thing a row is, each column the property or term it
+holds. LinkML already has the fields for that (`class_uri`, `slot_uri`, the
+graded mappings, an enum's `enum_uri` and each value's `meaning`), so Varda
+adds two things: code lists taken from the ontology, and a way to say why
+something isn't bound.
+
 A column that holds a code (`ROAD`, `RAIL`, `SEA`) holds one of a list somebody
 decided. When that list is decided in an ontology, the codes belong there too.
 Each term carries its code as a `skos:notation`, and the list a column may
@@ -101,6 +108,54 @@ The enum's name comes from the term's name, so "Transport mode" gives
 `TransportModeCode`. Use `--name` to choose another. To change where the file
 goes, set `codes = "model/codes.yaml"` under `[bind]`; the path is relative to
 `varda.toml`.
+
+## Say what isn't bound
+
+A table is bound when it says what each of its rows is: a `class_uri`, or an
+exact, close or related mapping to a term. A column is bound when it says
+what it holds: a `slot_uri`, a mapping, or a code list whose codes mean
+terms. Some things mean nothing in the ontology, and that's fine once the
+model says so with `varda:unbound`:
+
+| | |
+| --- | --- |
+| `TECHNICAL` | It's there for the machinery: load metadata, a sequence number, a calendar. |
+| `PENDING` | It should mean something the ontology doesn't have yet. Its description says what, as a request to the stewards. |
+| `EXTERNAL` | It means something defined outside the ontologies you've pinned, such as a source system's own field. |
+| `OUT_OF_SCOPE` | The ontology deliberately doesn't cover it. |
+
+```yaml
+DimCalendar:
+  annotations:
+    varda:role: DIMENSION
+    varda:unbound: TECHNICAL      # covers its columns too
+FctShipment:
+  class_uri: acmeo:Shipment
+  attributes:
+    load_batch:
+      annotations:
+        varda:role: DEGENERATE_DIMENSION
+        varda:unbound: TECHNICAL
+```
+
+Rule V909 asks for one or the other, as a warning (an error under
+`--strict`). How far it reaches is set under `[bind]`:
+
+```toml
+[bind]
+require = "columns"   # off | tables | columns; tables by default
+```
+
+- **`tables`**, the default, asks every table. Binding starts table by table,
+  so a first `[bind]` table isn't met with a finding on every column.
+- **`columns`** asks every column as well. Surrogate keys, durable keys and
+  versioning columns are a star's machinery and are never asked, and a table's
+  reason covers its columns.
+- **`off`** asks nothing.
+
+A model without a `[bind]` table isn't asked at all. A table or column that is
+bound *and* marked `varda:unbound` is reported at either level, because one of
+the two is out of date.
 
 ## Keep them current
 

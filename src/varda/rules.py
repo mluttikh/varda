@@ -35,7 +35,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import analysis
+from . import analysis, bind
 from .analysis import ONE_IDENTITY
 from .ext import Finding, RuleSet
 from .snapshot import (
@@ -2348,6 +2348,84 @@ def v805(model: Model) -> Iterator[Finding]:
                     f"Make it at least {max(map(len, long))}, or leave it "
                     f"out to size the column by its longest code",
                 )
+
+
+# ---------------------------------------------------------------------------
+# V9xx — binding to an ontology
+# ---------------------------------------------------------------------------
+
+
+@RULES.rule("V909", "warning", "What is not bound to the ontology says why")
+def v909(model: Model) -> Iterator[Finding]:
+    """Flag a table or column that neither means a term nor says why not.
+
+    Binding a model is a job done table by table, and without this nobody
+    can tell the column that was left on purpose from the one that was
+    forgotten. Bound means a `class_uri` or `slot_uri`, any mapping, or a
+    code list whose codes mean terms. Not bound is fine once
+    `varda:unbound` gives the reason — `TECHNICAL`, `PENDING`, `EXTERNAL`
+    or `OUT_OF_SCOPE` — and the binding report can then show it as a
+    decision rather than a gap.
+
+    Silent unless `varda.toml` has a `[bind]` table, so a model that binds
+    nothing meets nothing new. `[bind] require` says how far it reaches:
+    `tables` (the default), `columns`, or `off`. Surrogate keys, durable
+    keys and versioning columns are a star's machinery and are never asked,
+    and a table's reason covers its columns.
+
+    Bound and marked unbound at once is reported at either level: one of
+    the two is out of date, and a reader cannot tell which.
+    """
+    settings = model.registry.bind
+    if settings is None or settings.require == "off":
+        return
+    columns = settings.require == "columns"
+    for table in model.tables:
+        yield from _unbound(
+            table,
+            bound=bind.table_bound(table),
+            asked=True,
+            what="what each row is",
+            slot="class_uri",
+        )
+        for column in table.columns:
+            asked = columns and bind.column_asked(column)
+            yield from _unbound(
+                column,
+                bound=bind.column_bound(column),
+                asked=asked,
+                what="what it holds",
+                slot="slot_uri",
+            )
+
+
+def _unbound(
+    element: Table | Column,
+    *,
+    bound: bool,
+    asked: bool,
+    what: str,
+    slot: str,
+) -> Iterator[Finding]:
+    """Report one element for V909: a contradiction, or a missing reason."""
+    if bound and element.unbound is not None:
+        target = (
+            element.uri
+            or next((iri for _, iri in element.mappings.items()), None)
+            or "the terms its codes mean"
+        )
+        yield Finding(
+            element,
+            f"bound to {target} and marked varda:unbound "
+            f"{element.unbound}; remove whichever is out of date",
+        )
+    elif asked and not bound and element.unbound is None:
+        yield Finding(
+            element,
+            f"bound to nothing: give it a {slot} or a mapping to {what}, "
+            "or say why not with varda:unbound (TECHNICAL, PENDING, "
+            "EXTERNAL or OUT_OF_SCOPE)",
+        )
 
 
 def _range_is(rng: str, classes: frozenset[str], enums: frozenset[str]) -> str:

@@ -45,7 +45,7 @@ reason the core can stay small enough to be correct.
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions and malformed generator settings are refused. |
 | `api.py` | ~410 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~2370 | The 68 core rules. |
+| `rules.py` | ~2445 | The 69 core rules. |
 | `gen_sql.py` | ~620 | SQL DDL, the dialects it is spelled in, and how much of it the database is asked to police. |
 | `gen_docs.py` | ~255 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~485 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime. |
@@ -53,19 +53,19 @@ reason the core can stay small enough to be correct.
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_expectations.py` | ~380 | Renders every active extension's claims, Varda's included, as queries over the data. |
 | `generators.py` | ~60 | Varda's generators, registered through the public interface. |
-| `bind.py` | ~680 | Binding to an ontology: `[bind]` in `varda.toml`, the pinned `ontology-digest/1` files, and the code lists `varda bind enums` writes from them. |
+| `bind.py` | ~750 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files, and the code lists `varda bind enums` writes from them. |
 | `cli.py` | ~640 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**10,118 lines of source**: 5,829 of code, 2,100 of docstrings, 670 of
-comment, 1,519 blank. The prose share is deliberate and is house style —
+**10,289 lines of source**: 5,918 of code, 2,134 of docstrings, 692 of
+comment, 1,545 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
-Plus two schemas. `profile/varda.yaml` is the vocabulary — 18 annotations,
-8 enums — which the registry reads off disk and no model imports.
+Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
+9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 572 tests in 9,631 lines.
+importable is kept to what is meant to be imported. And 582 tests in 9,857 lines.
 
 ### The five seams
 
@@ -510,6 +510,24 @@ rather than dumped, so the file's layout and diff are stable. `varda verify`
 fails while the file is not what the pinned digests give. A new module,
 `bind.py`, that nothing else imports; no rule reads the digest yet.
 *`test_a_code_list_is_the_codes_below_a_term`*
+
+**Unreleased — what is not bound says why.** A model bound halfway could
+not tell the column left on purpose from the one forgotten. `varda:unbound`,
+on a table or a column, gives the reason — `TECHNICAL`, `PENDING`,
+`EXTERNAL` or `OUT_OF_SCOPE`, the profile's ninth enum, so V002 checks it —
+and V909 asks every table, or every table and column, for a binding or a
+reason, at the level `[bind] require` sets: `off`, `tables` (the default) or
+`columns`. Bound means LinkML's own fields as written — `class_uri`,
+`slot_uri`, any mapping, or an enum whose codes mean terms — never the IRI
+LinkML would mint. Surrogate keys, durable keys and versioning columns are
+never asked, and a table's reason covers its columns. Bound and marked
+unbound at once is reported at either level. Silent with no `[bind]` table,
+so a model that binds nothing meets nothing new. `[bind]` is now checked
+when the registry is built, on `Registry.bind`, so a misspelt level stops
+every command rather than silently asking nothing. `Table.unbound` and
+`Column.unbound` carry the reason; `bind.table_bound` and
+`bind.column_bound` say what counts. The profile goes to 0.3.0.
+*`test_columns_are_asked_when_bind_says_so`*
 
 ### Next, in the order it is worth doing
 

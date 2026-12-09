@@ -30,7 +30,7 @@ from importlib.metadata import entry_points
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from . import _linkml
+from . import _linkml, bind
 from .ext import (
     PREFIX_PATTERN,
     SETTING_TYPES,
@@ -195,6 +195,10 @@ class Registry:
         self.config = config or Config()
         self.vocabulary = Vocabulary(self.extensions)
         self._settings = _check_settings(self.generators, self.config)
+        #: ``[bind]`` from ``varda.toml``, checked now so a mistake in it
+        #: stops every command rather than the one that happens to read it;
+        #: ``None`` when the file has no such table.
+        self.bind = bind.Settings.read(self.config)
 
     @classmethod
     def discover(

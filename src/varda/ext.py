@@ -65,6 +65,7 @@ from .snapshot import (
     SlowlyChangingType,
     Table,
     TableRole,
+    UnboundReason,
     UniqueKey,
     Unit,
 )
@@ -119,6 +120,7 @@ __all__ = [
     "SlowlyChangingType",
     "Table",
     "TableRole",
+    "UnboundReason",
     "UniqueKey",
     "Unit",
     "Vocabulary",

@@ -63,7 +63,7 @@ FctSale:
 
 ```console
 $ varda check model.yaml
-8 tables checked against 68 rules (varda 0.4.0): 0 errors, 0 warnings
+8 tables checked against 69 rules (varda 0.4.0): 0 errors, 0 warnings
 
 $ varda generate model.yaml --out out/
 wrote out/docs/model.md
@@ -83,15 +83,15 @@ Python 3.11+. The only runtime dependency is `linkml-runtime`.
 
 ## What it gives you
 
-**Eighteen annotations.** Seven on tables — `role`, `grain`,
-`grain_statement`, `hierarchies`, `fact_type`, `scd`, `physical_name`. Eleven
-on columns — `role`, `references`, `lands_on`, `previous_of`, `additivity`,
-`semi_additive_over`, `semi_additive_aggregate`, `physical_name`,
-`max_length`, `precision`, `scale`. That is the whole core
+**Twenty annotations.** Eight on tables — `role`, `grain`,
+`grain_statement`, `hierarchies`, `fact_type`, `scd`, `physical_name`,
+`unbound`. Twelve on columns — `role`, `references`, `lands_on`,
+`previous_of`, `additivity`, `semi_additive_over`, `semi_additive_aggregate`,
+`physical_name`, `max_length`, `precision`, `scale`, `unbound`. That is the whole core
 vocabulary, and it is deliberately the whole core vocabulary. Units are
 LinkML's own `unit`, which Varda reads rather than restates.
 
-**Sixty-eight rules** that catch the mistakes worth catching. A code names
+**Sixty-nine rules** that catch the mistakes worth catching. A code names
 its concern, so the band tells you where to look:
 
 | | |
@@ -105,6 +105,7 @@ its concern, so the band tells you where to look:
 | `V601`–`V610` | hierarchies — a level that is not a column, a path of one level, a tree whose parent is not a key into its own table |
 | `V701`–`V710` | measures — an unclassified measure, a semi-additive one that never says what it cannot cross or what it takes instead, a decimal one that never says what it keeps |
 | `V801`–`V805` | physical naming and types — two classes emitting one table, a width on a column that has none, a range naming nothing, an enum column narrower than its codes |
+| `V909` | binding — a table or column bound to nothing that doesn't say why, when `varda.toml` binds the model to an ontology |
 
 The `V7xx` family exists because additivity is where the expensive errors
 live. A structural mistake usually breaks a query. An additivity mistake

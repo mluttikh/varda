@@ -121,6 +121,15 @@ class HierarchyKind(StrEnum):
     BRIDGED = "BRIDGED"
 
 
+class UnboundReason(StrEnum):
+    """Why a table or column means nothing in the ontology."""
+
+    TECHNICAL = "TECHNICAL"
+    PENDING = "PENDING"
+    EXTERNAL = "EXTERNAL"
+    OUT_OF_SCOPE = "OUT_OF_SCOPE"
+
+
 class FactType(StrEnum):
     """The temporal shape of a fact table."""
 
@@ -446,6 +455,9 @@ class Column:
     #: decision rather than something the model said.
     uri: str | None
     mappings: Mappings
+    #: ``varda:unbound``: why the column means nothing in the ontology, or
+    #: ``None`` when it gives no reason.
+    unbound: UnboundReason | None
     instantiates: tuple[str, ...]
     annotations: Annotations
     table: Table = field(init=False, repr=False)
@@ -616,6 +628,9 @@ class Table:
     #: declared none. See :attr:`Column.uri` for why it is not defaulted.
     uri: str | None
     mappings: Mappings
+    #: ``varda:unbound``: why the table means nothing in the ontology, or
+    #: ``None`` when it gives no reason.
+    unbound: UnboundReason | None
     #: The file this class was declared in, when it arrived through
     #: ``imports:``; ``None`` when this model declared it. Named by file
     #: rather than by the schema's IRI, because the file is what somebody
