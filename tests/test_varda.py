@@ -37,6 +37,7 @@ never a section in its own right.
     Imports — when a model is more than one file
     Directories — output whose file names come from the model
     Settings — what a generator reads from varda.toml
+    Binding — code lists from the ontology's pinned digest
 """
 
 from __future__ import annotations
@@ -76,6 +77,7 @@ from varda import (
     gen_sqlalchemy,
     registry,
 )
+from varda import bind as bind_module
 from varda import claims as varda_claims
 from varda import ext as ext_module
 from varda import snapshot as varda_snapshot
@@ -9215,3 +9217,415 @@ def test_the_sqlalchemy_module_checks_the_codes(tmp_path: pathlib.Path) -> None:
     asserted = gen_sqlalchemy.generate(model, level="asserted")
     assert "CheckConstraint" not in asserted
     assert '"codes_unenforced": ["mode"]' in asserted
+
+
+# ---------------------------------------------------------------------------
+# Binding — code lists from the ontology's pinned digest
+# ---------------------------------------------------------------------------
+
+ACME = "https://example.org/acme/def/"
+CODES = f"{ACME}transport-codes"
+
+
+def _term(name: str, *broader: str, **extra: Any) -> dict[str, Any]:
+    """Build one term of a digest, under ``broader``."""
+    out: dict[str, Any] = {
+        "iri": f"{ACME}{name}",
+        "kind": "term",
+        "name": {"en": name.replace("-", " ").capitalize(), "nl": name},
+        "definition": {"en": f"What {name} means."},
+        "page": f"c/{name}.html",
+        "status": "approved",
+    }
+    if broader:
+        out["broader"] = [f"{ACME}{b}" for b in broader]
+    out.update(extra)
+    return out
+
+
+def _coded(code: str, system: str = CODES) -> list[dict[str, str]]:
+    return [{"code": code, "system": system}]
+
+
+def _entities() -> list[dict[str, Any]]:
+    """Build a transport mode's terms, with the cases a code list meets.
+
+    Four coded kinds, one a draft and one nested a level down; one retired
+    kind; and a kind with no code at all.
+    """
+    return [
+        _term("transport-mode"),
+        _term("road-transport", "transport-mode", notations=_coded("ROAD")),
+        _term(
+            "rail-transport",
+            "transport-mode",
+            notations=_coded("RAIL"),
+            status="draft",
+        ),
+        _term("sea-transport", "transport-mode", notations=_coded("SEA")),
+        _term("short-sea", "sea-transport", notations=_coded("SSS")),
+        _term(
+            "pipeline-transport",
+            "transport-mode",
+            notations=_coded("PIPE"),
+            status="deprecated",
+            replacedBy=[f"{ACME}road-transport"],
+        ),
+        _term("multimodal", "transport-mode"),
+        {
+            "iri": f"{ACME}ontology/Shipment",
+            "kind": "class",
+            "name": {"en": "Shipment"},
+            "page": "o/Shipment.html",
+        },
+    ]
+
+
+def pinned(
+    tmp_path: pathlib.Path,
+    entities: Sequence[dict[str, Any]] | None = None,
+    enums: str = 'TransportModeCode = "acme:transport-mode"\n',
+) -> pathlib.Path:
+    """Write a digest and a `varda.toml` pinning it; return the file."""
+    digest = {
+        "format": "ontology-digest/1",
+        "ontology": {
+            "title": "Acme",
+            "version": "1.4.0",
+            "languages": ["en", "nl"],
+            "defaultLanguage": "en",
+            "prefixes": {"acme": ACME, "acmeo": f"{ACME}ontology/"},
+            "modules": [],
+        },
+        "entities": list(_entities() if entities is None else entities),
+    }
+    (tmp_path / "meaning").mkdir(exist_ok=True)
+    (tmp_path / "meaning" / "acme-1.4.0.digest.json").write_text(
+        json.dumps(digest), encoding="utf-8"
+    )
+    config = tmp_path / "varda.toml"
+    config.write_text(
+        "# The ontology this package is bound to.\n"
+        "[bind]\n"
+        'ontologies = { acme = "meaning/acme-1.4.0.digest.json" }\n'
+        + (f"\n[bind.enums]\n{enums}" if enums else ""),
+        encoding="utf-8",
+    )
+    return config
+
+
+def _bind(config: pathlib.Path, *args: str) -> int:
+    return cli.main(["--config", str(config), "bind", "enums", *args])
+
+
+def test_a_code_list_is_the_codes_below_a_term(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A code list is the codes of the terms below a term.
+
+    Every coded term below it at any depth, drafts included, sorted by
+    code; a retired term left out and said so; a term with no code skipped.
+    Each value means its term, so the meaning travels with the code into
+    every generator that reads the enum.
+    """
+    config = pinned(tmp_path)
+    assert _bind(config) == 0
+    out = capsys.readouterr().out
+    assert (
+        "TransportModeCode: 4 codes below acme:transport-mode "
+        "(RAIL, ROAD, SEA, SSS)"
+    ) in out
+    assert "left out PIPE: acme:pipeline-transport is deprecated" in out
+    written = (tmp_path / "codes.yaml").read_text(encoding="utf-8")
+    assert written.startswith("# Written by `varda bind enums`")
+    assert "    # From acme 1.4.0, in code system acme:transport-codes.\n" in (
+        written
+    )
+    view = SchemaView(str(tmp_path / "codes.yaml"))
+    enum = view.get_enum("TransportModeCode")
+    assert str(enum.enum_uri) == "acme:transport-mode"
+    assert enum.title == "Transport mode"
+    assert list(enum.permissible_values) == ["RAIL", "ROAD", "SEA", "SSS"]
+    road = enum.permissible_values["ROAD"]
+    assert str(road.meaning) == "acme:road-transport"
+    assert road.title == "Road transport"
+    assert road.description == "What road-transport means."
+    assert set(view.schema.prefixes) == {"acme"}
+
+    capsys.readouterr()
+    assert _bind(config) == 0
+    assert "is up to date" in capsys.readouterr().out
+
+
+def test_a_generated_code_list_is_a_column_type(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A generated code list is a column type like any enum.
+
+    The model imports the file and ranges a column on the enum; from there
+    the database refuses a code the ontology does not have.
+    """
+    config = pinned(tmp_path)
+    assert _bind(config) == 0
+    table = dimension()
+    table["attributes"]["mode"] = {
+        "range": "TransportModeCode",
+        "annotations": {"varda:role": "ATTRIBUTE"},
+    }
+    model = build(tmp_path, {"DimShipment": table}, imports=["codes"])
+    column = model.tables[0].column("mode")
+    assert column is not None
+    assert column.enum is not None
+    assert column.enum.codes == ("RAIL", "ROAD", "SEA", "SSS")
+    assert column.enum.value("SEA") is not None
+    assert not codes(model)
+    con = duckdb.connect()
+    con.execute(generate_sql(model, dialect_name="duckdb"))
+    insert = "INSERT INTO mart.dim_shipment (d_key, d_id, mode) VALUES "
+    con.execute(insert + "(1, 'a', 'SSS')")
+    with pytest.raises(duckdb.ConstraintException):
+        con.execute(insert + "(2, 'b', 'PIPE')")
+
+
+def test_naming_a_term_adds_it_to_bind_enums(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Naming a term adds one line to ``[bind.enums]``.
+
+    At the end of the table, with the file's comments kept, and the name
+    made from the term's name unless one is given.
+    """
+    entities = [
+        *_entities(),
+        _term("warehouse"),
+        _term("cold-store", "warehouse", notations=_coded("COLD", f"{ACME}wh")),
+    ]
+    config = pinned(tmp_path, entities)
+    assert _bind(config, "acme:warehouse") == 0
+    assert "added WarehouseCode to [bind.enums]" in capsys.readouterr().out
+    assert config.read_text(encoding="utf-8").endswith(
+        "[bind.enums]\n"
+        'TransportModeCode = "acme:transport-mode"\n'
+        'WarehouseCode = "acme:warehouse"\n'
+    )
+    assert config.read_text(encoding="utf-8").startswith("# The ontology")
+    view = SchemaView(str(tmp_path / "codes.yaml"))
+    assert set(view.all_enums()) == {"TransportModeCode", "WarehouseCode"}
+
+    # Listed already, under its own name or another: refused, nothing written.
+    before = config.read_text(encoding="utf-8")
+    assert _bind(config, "acme:warehouse", "--name", "Depot") == 1
+    assert "already lists acme:warehouse as WarehouseCode" in (
+        capsys.readouterr().err
+    )
+    assert config.read_text(encoding="utf-8") == before
+
+
+def test_a_config_with_no_code_lists_gets_the_table(
+    tmp_path: pathlib.Path,
+) -> None:
+    config = pinned(tmp_path, enums="")
+    assert _bind(config, "acme:transport-mode", "--name", "Mode") == 0
+    assert config.read_text(encoding="utf-8").endswith(
+        '\n[bind.enums]\nMode = "acme:transport-mode"\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("term", "expected"),
+    [
+        (
+            "acmeo:Shipment",
+            "acmeo:Shipment is a class, not a term",
+        ),
+        (
+            "acme:pipeline-transport",
+            "acme:pipeline-transport is deprecated; use acme:road-transport",
+        ),
+        (
+            "acme:nothing",
+            "acme:nothing is not in the pinned digest (acme 1.4.0)",
+        ),
+        ("foo:x", "foo:x: none of the pinned digests declares its prefix"),
+        ("acme:multimodal", "no term below acme:multimodal has a code"),
+    ],
+)
+def test_a_term_that_gives_no_code_list_is_refused(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    term: str,
+    expected: str,
+) -> None:
+    """A term that gives no code list is refused, and nothing written.
+
+    Said in the ontology's words. The term is resolved before the config
+    file is touched.
+    """
+    config = pinned(tmp_path, enums="")
+    before = config.read_text(encoding="utf-8")
+    assert _bind(config, term, "--name", "Mode") == 1
+    assert expected in capsys.readouterr().err
+    assert config.read_text(encoding="utf-8") == before
+    assert not (tmp_path / "codes.yaml").exists()
+
+
+def test_codes_in_two_systems_need_one_chosen(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Codes in two systems need one chosen.
+
+    The ontology may give a term a code in each of several systems — the
+    warehouse system's and a customs authority's. A list holds one.
+    """
+    entities = [
+        *_entities(),
+        _term(
+            "air-transport",
+            "transport-mode",
+            notations=[*_coded("AIR"), *_coded("4", f"{ACME}customs")],
+        ),
+    ]
+    config = pinned(tmp_path, entities)
+    assert _bind(config) == 1
+    err = capsys.readouterr().err
+    assert "have codes in 2 systems (acme:customs, acme:transport-codes)" in err
+    pinned(
+        tmp_path,
+        entities,
+        'TransportModeCode = { term = "acme:transport-mode", '
+        'system = "acme:customs" }\n',
+    )
+    assert _bind(config) == 0
+    view = SchemaView(str(tmp_path / "codes.yaml"))
+    # A code that YAML would read as a number is quoted, and stays text.
+    assert list(view.get_enum("TransportModeCode").permissible_values) == ["4"]
+
+
+def test_one_code_for_two_terms_is_refused(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    entities = [
+        *_entities(),
+        _term("truck", "road-transport", notations=_coded("ROAD")),
+    ]
+    assert _bind(pinned(tmp_path, entities)) == 1
+    assert (
+        "ROAD is the code of both acme:road-transport and acme:truck"
+        in capsys.readouterr().err
+    )
+
+
+@pytest.mark.parametrize("code", ["01", "NO", "N/A: none", "#1", "- x", "a b"])
+def test_a_code_reads_back_as_itself(tmp_path: pathlib.Path, code: str) -> None:
+    """Written by hand rather than dumped, so each scalar is checked."""
+    entities = [
+        _term("transport-mode"),
+        _term("odd", "transport-mode", notations=_coded(code)),
+    ]
+    assert _bind(pinned(tmp_path, entities)) == 0
+    view = SchemaView(str(tmp_path / "codes.yaml"))
+    assert list(view.get_enum("TransportModeCode").permissible_values) == [code]
+
+
+def test_verify_fails_when_the_digest_moves_on(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``verify`` fails when the digest moves on and the codes do not.
+
+    The file is generated, so it is held to the digest the way the DDL is
+    held to the model: a new ontology release pinned without the code
+    lists written again fails the build, and running the command fixes it.
+    """
+    config = pinned(tmp_path)
+    assert _bind(config) == 0
+    build(tmp_path, {"DimShipment": dimension()})
+    args = ["--config", str(config)]
+    gen = [str(tmp_path / "t.yaml"), "--out", str(tmp_path / "out")]
+    assert cli.main([*args, "generate", *gen]) == 0
+    assert cli.main([*args, "verify", *gen]) == 0
+    pinned(
+        tmp_path,
+        [*_entities(), _term("air", "transport-mode", notations=_coded("AIR"))],
+    )
+    capsys.readouterr()
+    assert cli.main([*args, "verify", *gen]) == 1
+    assert "codes.yaml is not what the pinned digests give" in (
+        capsys.readouterr().out
+    )
+    assert _bind(config) == 0
+    assert cli.main([*args, "verify", *gen]) == 0
+
+
+@pytest.mark.parametrize(
+    ("bind", "expected"),
+    [
+        ('ontology = "x"\n', "[bind] has unknown key(s) 'ontology'"),
+        ('ontologies = "x"\n', "[bind] ontologies maps a name to a digest"),
+        (
+            'ontologies = { acme = "missing.json" }\n',
+            "no such digest: ",
+        ),
+        ("enums = { 9x = 'a' }\n", "'9x' is not an enum name"),
+        ("enums = { X = 3 }\n", "X names a term"),
+    ],
+)
+def test_bind_settings_are_checked(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    bind: str,
+    expected: str,
+) -> None:
+    config = tmp_path / "varda.toml"
+    config.write_text("[bind]\n" + bind.replace("9x", '"9x"'), encoding="utf-8")
+    if "enums" in bind:
+        config.write_text(
+            config.read_text(encoding="utf-8")
+            + 'ontologies = { a = "a.json" }\n',
+            encoding="utf-8",
+        )
+    assert _bind(config, "acme:x") == 1
+    assert expected in capsys.readouterr().err
+
+
+def test_a_digest_of_another_format_is_refused(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A digest of another major version is refused.
+
+    It may mean something else by the same field; reading it anyway would
+    bind columns to the wrong thing.
+    """
+    config = pinned(tmp_path)
+    digest = tmp_path / "meaning" / "acme-1.4.0.digest.json"
+    raw = json.loads(digest.read_text(encoding="utf-8"))
+    raw["format"] = "ontology-digest/2"
+    digest.write_text(json.dumps(raw), encoding="utf-8")
+    assert _bind(config) == 1
+    assert "is not an ontology-digest/1 file (it says ontology-digest/2)" in (
+        capsys.readouterr().err
+    )
+
+
+def test_no_bind_table_is_a_usage_error(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = tmp_path / "varda.toml"
+    config.write_text("exempt = []\n", encoding="utf-8")
+    assert _bind(config) == 2
+    assert "no [bind] table in varda.toml" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Transport mode", "TransportModeCode"),
+        ("Élément de coût", "ElementDeCoutCode"),
+        ("Country code", "CountryCode"),
+        ("3PL provider", None),
+        ("—", None),
+    ],
+)
+def test_an_enum_is_named_after_its_term(
+    name: str, expected: str | None
+) -> None:
+    assert bind_module.enum_name(name) == expected

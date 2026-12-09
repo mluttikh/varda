@@ -1,24 +1,25 @@
 """The command line.
 
-Six commands, each doing one thing, each a call into :mod:`varda.api` and
-the printing around it. Exit codes are part of the contract because these
-run in CI: ``0`` success, ``1`` the model or the run failed, ``2`` the
-invocation was wrong. A tool that returns ``0`` for "I could not tell" is one
-that turns a red build green.
+Seven commands, each doing one thing, each a call into :mod:`varda.api` (or,
+for ``bind``, :mod:`varda.bind`) and the printing around it. Exit codes are
+part of the contract because these run in CI: ``0`` success, ``1`` the
+model or the run failed, ``2`` the invocation was wrong. A tool that returns
+``0`` for "I could not tell" is one that turns a red build green.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import difflib
 import json
 import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from . import api, gen_sql
+from . import api, bind, gen_sql
 from .ext import ExtensionError, Options, RuleError
-from .registry import Registry
+from .registry import Config, Registry, find_config
 from .vocabulary import TARGETS
 
 if TYPE_CHECKING:
@@ -257,7 +258,12 @@ def cmd_verify(args: argparse.Namespace) -> int:
         # `generate` writes and never deletes, so it cannot fix this one.
         print(f"{out / rel} is no longer generated; delete it")
     ran = f"from {len(generation.generators)} generators"
-    if drift.clean:
+    codes = _stale_codes(
+        _registry(args, pathlib.Path(args.model).parent).config
+    )
+    if codes is not None:
+        print(codes)
+    if drift.clean and codes is None:
         print(f"{len(generation.artifacts)} artifacts {ran} up to date")
         return EXIT_OK
     if drift.changed or drift.missing:
@@ -267,6 +273,82 @@ def cmd_verify(args: argparse.Namespace) -> int:
             "date; run `varda generate` with the same options to update them"
         )
     return EXIT_FAIL
+
+
+def _stale_codes(config: Config) -> str | None:
+    """Say whether the code lists file is behind the pinned digests.
+
+    Checked by ``verify`` because the file is generated: a digest updated
+    and committed without ``varda bind enums`` being run again is the same
+    mistake as a model changed without ``varda generate``.
+    """
+    settings = bind.Settings.read(config)
+    if settings is None or not bind.stale(settings):
+        return None
+    return (
+        f"{settings.codes} is not what the pinned digests give; "
+        "run `varda bind enums` to update it"
+    )
+
+
+# ---------------------------------------------------------------------------
+# bind
+# ---------------------------------------------------------------------------
+
+
+def cmd_bind_enums(args: argparse.Namespace) -> int:
+    """Write the code lists ``[bind.enums]`` names, adding one if asked.
+
+    Reads ``varda.toml`` from ``--config`` or upward from the working
+    directory: there is no model to start from, and the file is the
+    package's, not the model's.
+    """
+    config = Config.load(args.config or find_config())
+    settings = bind.Settings.read(config)
+    if settings is None:
+        print(
+            "no [bind] table in varda.toml; pin a digest first, as in\n\n"
+            "    [bind]\n"
+            '    ontologies = { acme = "meaning/acme-1.4.0.digest.json" }',
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    if args.term:
+        added = bind.add(
+            settings, args.term, name=args.name, system=args.system
+        )
+        print(f"added {added.name} to [bind.enums] in {settings.path}")
+        settings = dataclasses.replace(settings, enums=(*settings.enums, added))
+    elif args.name or args.system:
+        print("--name and --system go with a term", file=sys.stderr)
+        return EXIT_USAGE
+    if not settings.enums:
+        print(
+            "[bind.enums] names no code list; name a term, as in "
+            "`varda bind enums acme:transport-mode`",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    resolved = bind.resolve_all(settings)
+    for found in resolved:
+        for line in bind.describe(found):
+            print(line)
+    text = bind.render(resolved)
+    new = not settings.codes.exists()
+    if not new and settings.codes.read_text(encoding="utf-8") == text:
+        print(f"\n{settings.codes} is up to date")
+        return EXIT_OK
+    settings.codes.parent.mkdir(parents=True, exist_ok=True)
+    settings.codes.write_text(text, encoding="utf-8")
+    n = len(resolved)
+    print(f"\nwrote {settings.codes} ({n} code list{'s' if n != 1 else ''})")
+    if new:
+        print(
+            "import it from the model, as in "
+            f"`imports: [{settings.codes.stem}]`, and use each list as a "
+            "column's range"
+        )
+    return EXIT_OK
 
 
 # ---------------------------------------------------------------------------
@@ -470,6 +552,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_verify.set_defaults(fn=cmd_verify)
 
+    p_bind = sub.add_parser(
+        "bind", help="bind the model to an ontology's pinned digest"
+    )
+    bind_sub = p_bind.add_subparsers(dest="action", required=True)
+    p_enums = bind_sub.add_parser(
+        "enums",
+        help="write the code lists [bind.enums] names, from the digest",
+        description=(
+            "Write each code list [bind.enums] in varda.toml names as a "
+            "LinkML enum: one value per code of the terms below its term, "
+            "its meaning the term, retired terms left out. Given a term, "
+            "add it to [bind.enums] first."
+        ),
+    )
+    p_enums.add_argument(
+        "term",
+        nargs="?",
+        help="add the codes of the terms below this term (acme:transport-mode)",
+    )
+    p_enums.add_argument(
+        "--name",
+        help="the enum's name; by default the term's name and Code",
+    )
+    p_enums.add_argument(
+        "--system",
+        help="take codes from this code system, when there is more than one",
+    )
+    p_enums.set_defaults(fn=cmd_bind_enums)
+
     p_rules = sub.add_parser("rules", help="list conformance rules")
     p_rules.add_argument("-v", "--verbose", action="store_true")
     p_rules.set_defaults(fn=cmd_rules)
@@ -513,6 +624,9 @@ def main(
         # at the same point an error in the model would, with nothing
         # written.
         print(f"rule error: {exc}\nnothing was checked", file=sys.stderr)
+        return EXIT_FAIL
+    except bind.BindError as exc:
+        print(f"bind: {exc}", file=sys.stderr)
         return EXIT_FAIL
     except FileNotFoundError as exc:
         print(f"no such file: {exc.filename}", file=sys.stderr)

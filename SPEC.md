@@ -53,10 +53,11 @@ reason the core can stay small enough to be correct.
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_expectations.py` | ~380 | Renders every active extension's claims, Varda's included, as queries over the data. |
 | `generators.py` | ~60 | Varda's generators, registered through the public interface. |
-| `cli.py` | ~520 | Six commands, each a call into `api` and the printing around it. |
+| `bind.py` | ~680 | Binding to an ontology: `[bind]` in `varda.toml`, the pinned `ontology-digest/1` files, and the code lists `varda bind enums` writes from them. |
+| `cli.py` | ~640 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**9,322 lines of source**: 5,284 of code, 2,005 of docstrings, 619 of
-comment, 1,414 blank. The prose share is deliberate and is house style —
+**10,118 lines of source**: 5,829 of code, 2,100 of docstrings, 670 of
+comment, 1,519 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -64,7 +65,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 18 annotations,
 8 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 542 tests in 9,217 lines.
+importable is kept to what is meant to be imported. And 572 tests in 9,631 lines.
 
 ### The five seams
 
@@ -489,6 +490,26 @@ which say so beneath the table. An enum with no permissible values is
 still refused. `Column` gains `enum`, and `Enumeration` gains `codes`.
 This is the base for code lists taken from an ontology's notations.
 *`test_an_enum_range_is_a_column_of_its_codes`*
+
+**Unreleased — code lists from the ontology.** A code list decided in an
+ontology was copied into the model by hand, and went stale the day a steward
+retired a term. The ontology now holds each term's code as a
+`skos:notation`, and termloom publishes an `ontology-digest/1` file with
+every release; a data package pins one under `[bind] ontologies` in
+`varda.toml`. `varda bind enums acme:transport-mode` adds the term to
+`[bind.enums]` and writes every list that table names into one generated
+LinkML schema, `codes.yaml` by default, which the model imports: one
+permissible value per code of the terms below the term at any depth, its
+`meaning` the term, its title and description the term's name and
+definition, the enum's `enum_uri` the term itself. Retired terms are left
+out and named; a class, a retired term, a term with no coded terms below
+it, one code on two terms and codes in several systems with none chosen are
+refused before anything is written. Pinned rather than fetched, so checks
+are offline and an ontology release is a reviewed diff; written by hand
+rather than dumped, so the file's layout and diff are stable. `varda verify`
+fails while the file is not what the pinned digests give. A new module,
+`bind.py`, that nothing else imports; no rule reads the digest yet.
+*`test_a_code_list_is_the_codes_below_a_term`*
 
 ### Next, in the order it is worth doing
 

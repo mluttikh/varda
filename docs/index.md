@@ -113,6 +113,12 @@ neutral SQL: `TIMESTAMP` is a row-version counter in T-SQL, and a type-2
 dimension generated without knowing that has a version period holding no
 dates.
 
+**Code lists from an ontology.** When the codes a column holds are decided
+in an ontology, `varda bind enums` writes them into the model as an enum, from
+the ontology's pinned digest: one value per code, its meaning the term, with
+retired terms left out. `varda verify` fails when a newer digest is pinned
+and the list wasn't updated. See [Binding to an ontology](binding.md).
+
 Anything specific to how *your* organization works — cost centers, retention,
 data classification, ownership — belongs in an
 [extension](extending.md) under your own prefix, and the smallest useful one
