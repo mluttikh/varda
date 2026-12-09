@@ -1,0 +1,390 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://mluttikh.github.io/termloom/schemas/binding-manifest-1.schema.json",
+ "title": "Binding manifest, version 1",
+ "description": "What a data source holds and what it means in an ontology: each table and column under its name in the database, the class or property it is, the terms it is about, its code lists with the term each code means, and, for a star schema, roles, grain, joins and what may be summed. varda writes it as bindings.json; termloom reads it to show where data uses each term. It holds no data values, only codes. A consumer refuses another major version of the format and ignores fields it doesn't know. IRIs are written in full.",
+ "type": "object",
+ "required": [
+  "format",
+  "source",
+  "tables"
+ ],
+ "properties": {
+  "format": {
+   "const": "binding-manifest/1",
+   "description": "The format and its major version."
+  },
+  "source": {
+   "type": "object",
+   "required": [
+    "name"
+   ],
+   "description": "The data source the tables are in.",
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "Its short name, unique among an ontology's sources."
+    },
+    "title": {
+     "type": "string",
+     "description": "What a person calls it."
+    },
+    "version": {
+     "type": "string",
+     "description": "The version of the data package this manifest is of."
+    },
+    "engine": {
+     "type": "string",
+     "description": "The database it is built for: postgres, duckdb, snowflake, sqlserver."
+    },
+    "schema": {
+     "type": "string",
+     "description": "The database schema its tables are in."
+    },
+    "repository": {
+     "type": "string",
+     "description": "Where its model is kept."
+    },
+    "producer": {
+     "type": "string",
+     "description": "The tool that wrote the manifest."
+    }
+   }
+  },
+  "ontologies": {
+   "type": "array",
+   "description": "The ontology digests its bindings were checked against.",
+   "items": {
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "The name the data package gives the digest."
+     },
+     "title": {
+      "type": "string",
+      "description": "The ontology's title."
+     },
+     "version": {
+      "type": "string",
+      "description": "The release the digest is of."
+     },
+     "site": {
+      "type": "string",
+      "description": "The ontology's website, ending in /."
+     }
+    }
+   }
+  },
+  "tables": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/table"
+   },
+   "description": "Every table, sorted by its name in the model."
+  },
+  "code_lists": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/code_list"
+   },
+   "description": "Every code list a column holds, sorted by name."
+  },
+  "wanted": {
+   "type": "array",
+   "description": "Terms the data team asks the ontology for: each table or column marked pending, with its description as the request.",
+   "items": {
+    "type": "object",
+    "required": [
+     "description"
+    ],
+    "properties": {
+     "table": {
+      "type": "string",
+      "description": "The table, schema-qualified."
+     },
+     "column": {
+      "type": "string",
+      "description": "The column, as schema.table.column."
+     },
+     "description": {
+      "type": "string",
+      "description": "What it holds, which is what the term should mean."
+     }
+    }
+   }
+  },
+  "stats": {
+   "description": "Reserved for row counts and sample codes a source chooses to publish, in a later version."
+  }
+ },
+ "$defs": {
+  "table": {
+   "type": "object",
+   "required": [
+    "name",
+    "columns"
+   ],
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "The table's name in the database, schema-qualified."
+    },
+    "model": {
+     "type": "string",
+     "description": "Its name in the model (the LinkML class)."
+    },
+    "role": {
+     "enum": [
+      "fact",
+      "dimension",
+      "bridge"
+     ],
+     "description": "Its part in a star schema. Absent from a producer that knows no star schemas."
+    },
+    "title": {
+     "type": "string",
+     "description": "What a person calls it."
+    },
+    "description": {
+     "type": "string",
+     "description": "What it holds, in the data team's words."
+    },
+    "grain": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "The columns that together identify one row."
+    },
+    "grain_statement": {
+     "type": "string",
+     "description": "What one row is, as a sentence: one row per shipment."
+    },
+    "is": {
+     "type": "string",
+     "description": "The class each row is an instance of (class_uri)."
+    },
+    "about": {
+     "type": "array",
+     "description": "What it is about, short of being it: LinkML's graded mappings, each an IRI and how closely it matches.",
+     "items": {
+      "type": "object",
+      "required": [
+       "iri",
+       "match"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "iri": {
+        "type": "string",
+        "description": "The term, class or property, in full."
+       },
+       "match": {
+        "enum": [
+         "exact",
+         "close",
+         "related",
+         "narrow",
+         "broad",
+         "unspecified"
+        ],
+        "description": "How closely: SKOS's mapping grades, and unspecified for an ungraded mapping."
+       }
+      }
+     }
+    },
+    "unbound": {
+     "enum": [
+      "technical",
+      "pending",
+      "external",
+      "out_of_scope"
+     ],
+     "description": "Why it means nothing in the ontology: it serves the machinery (technical), needs a term the ontology doesn't have yet (pending), means something outside the pinned ontologies (external), or is deliberately not covered (out_of_scope)."
+    },
+    "columns": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/column"
+     },
+     "description": "Its columns, in the order the table has them."
+    },
+    "row_iri": {
+     "description": "Reserved for an IRI template naming each row, in a later version."
+    }
+   }
+  },
+  "column": {
+   "type": "object",
+   "required": [
+    "name",
+    "type"
+   ],
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "The column's name in the database."
+    },
+    "model": {
+     "type": "string",
+     "description": "Its name in the model, where that differs."
+    },
+    "type": {
+     "type": "string",
+     "description": "What it holds, as a LinkML type: string, integer, decimal, date and so on. A column of codes is a string."
+    },
+    "required": {
+     "type": "boolean",
+     "description": "Whether every row has a value."
+    },
+    "role": {
+     "type": "string",
+     "description": "Its part in a star schema: surrogate_key, natural_key, durable_key, foreign_key, measure, attribute, degenerate_dimension, version_start, version_end, is_current or version_number. Absent from a producer that knows no star schemas."
+    },
+    "title": {
+     "type": "string",
+     "description": "What a person calls it."
+    },
+    "description": {
+     "type": "string",
+     "description": "What it holds, in the data team's words."
+    },
+    "joins": {
+     "type": "string",
+     "description": "For a foreign key, the table it joins, schema-qualified."
+    },
+    "on": {
+     "type": "string",
+     "description": "For a foreign key, the column of that table it joins on."
+    },
+    "is": {
+     "type": "string",
+     "description": "The property it is (slot_uri): its values are that property's values for the row's thing, or for a foreign key the things it links to."
+    },
+    "about": {
+     "type": "array",
+     "description": "What it is about, short of being it: LinkML's graded mappings, each an IRI and how closely it matches.",
+     "items": {
+      "type": "object",
+      "required": [
+       "iri",
+       "match"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "iri": {
+        "type": "string",
+        "description": "The term, class or property, in full."
+       },
+       "match": {
+        "enum": [
+         "exact",
+         "close",
+         "related",
+         "narrow",
+         "broad",
+         "unspecified"
+        ],
+        "description": "How closely: SKOS's mapping grades, and unspecified for an ungraded mapping."
+       }
+      }
+     }
+    },
+    "codes": {
+     "type": "string",
+     "description": "The code list its values come from: the name of one of code_lists."
+    },
+    "unit": {
+     "type": "string",
+     "description": "The unit its numbers are in."
+    },
+    "additivity": {
+     "enum": [
+      "additive",
+      "semi_additive",
+      "non_additive"
+     ],
+     "description": "For a measure, whether it may be summed: across everything, across everything but not_summed_over, or not at all."
+    },
+    "not_summed_over": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "For a semi-additive measure, the columns it must not be summed across (usually the date)."
+    },
+    "aggregate": {
+     "enum": [
+      "last",
+      "first",
+      "min",
+      "max",
+      "average"
+     ],
+     "description": "For a semi-additive measure, what it takes across not_summed_over in place of the sum."
+    },
+    "unbound": {
+     "enum": [
+      "technical",
+      "pending",
+      "external",
+      "out_of_scope"
+     ],
+     "description": "Why it means nothing in the ontology: it serves the machinery (technical), needs a term the ontology doesn't have yet (pending), means something outside the pinned ontologies (external), or is deliberately not covered (out_of_scope)."
+    },
+    "row_iri": {
+     "description": "Reserved for naming each row by an IRI, in a later version."
+    }
+   }
+  },
+  "code_list": {
+   "type": "object",
+   "required": [
+    "name",
+    "codes"
+   ],
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "Its name, as columns' codes give it."
+    },
+    "kinds_of": {
+     "type": "string",
+     "description": "The term whose narrower terms the codes stand for (the enum's enum_uri)."
+    },
+    "system": {
+     "type": "string",
+     "description": "The code system the codes are notations in, when every code is one system's."
+    },
+    "codes": {
+     "type": "array",
+     "description": "Its codes, in the order the model lists them.",
+     "items": {
+      "type": "object",
+      "required": [
+       "code"
+      ],
+      "properties": {
+       "code": {
+        "type": "string",
+        "description": "The code, as the data stores it."
+       },
+       "means": {
+        "type": "string",
+        "description": "The term it stands for."
+       },
+       "title": {
+        "type": "string",
+        "description": "What a person calls it."
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

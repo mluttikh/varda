@@ -478,6 +478,8 @@ class Digest:
     path: pathlib.Path
     title: str
     version: str | None
+    #: The address of the ontology's website, ending in ``/``, or ``None``.
+    site: str | None
     #: The ontology's main language, the one names are read in.
     language: str
     prefixes: Mapping[str, str]
@@ -522,6 +524,7 @@ class Digest:
             path=path,
             title=str(ontology.get("title", name)),
             version=ontology.get("version"),
+            site=ontology.get("site"),
             language=str(ontology.get("defaultLanguage") or languages[0]),
             prefixes=MappingProxyType(dict(ontology.get("prefixes", {}))),
             entities=MappingProxyType(entities),

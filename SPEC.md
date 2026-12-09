@@ -51,14 +51,15 @@ reason the core can stay small enough to be correct.
 | `gen_sqlalchemy.py` | ~485 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime. |
 | `gen_assertions.py` | ~215 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
+| `gen_bindings.py` | ~275 | The binding manifest, `bindings.json`: what each table and column means, for the ontology's side to read. |
 | `gen_expectations.py` | ~380 | Renders every active extension's claims, Varda's included, as queries over the data. |
 | `generators.py` | ~60 | Varda's generators, registered through the public interface. |
 | `bind.py` | ~1095 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `cli.py` | ~775 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**11,645 lines of source**: 6,889 of code, 2,314 of docstrings, 744 of
-comment, 1,698 blank. The prose share is deliberate and is house style —
+**11,943 lines of source**: 7,090 of code, 2,357 of docstrings, 756 of
+comment, 1,740 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -66,7 +67,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 605 tests in 10,618 lines.
+importable is kept to what is meant to be imported. And 609 tests in 10,795 lines.
 
 ### The five seams
 
@@ -571,6 +572,23 @@ code list whose own term retired leaves `codes.yaml` as it was and exits
 `1`. The walk over a model's bindings moved from the rules to
 `bind.bindings`, so the rules and the pull read one list. A new module,
 `pin.py`. *`test_a_pull_by_version_moves_the_package_on`*
+
+**Unreleased — the manifest of what the model means.** A sixth generator,
+`bindings`, writes `bindings.json` in the `binding-manifest/1` format, whose
+JSON Schema termloom publishes (a copy is in `tests/fixtures`, and the suite
+validates every example against it). For each table and column, under its
+name in the database: its role, grain and grain sentence, what it joins and
+on which key, its unit, additivity and what it is not summed over, the class
+or property it `is`, the terms it is `about` with their mapping grade, its
+code list, and why it is unbound. Also each code list with the term each code
+means and the code system the pinned digest puts them in, the digests the
+bindings were checked against, and every `PENDING` table and column as a
+`wanted` request with its description. IRIs in full; absent fields left out;
+no data values. Written for every model, bound or not, like every
+generator; the producer is named without its version, so upgrading Varda does
+not fail `verify`. The source is named after the LinkML schema's `name`,
+`title` and `version`, now on `Model`, unless `[generator.bindings]` says
+otherwise. *`test_the_manifest_says_what_each_column_means`*
 
 ### Next, in the order it is worth doing
 

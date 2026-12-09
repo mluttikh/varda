@@ -73,6 +73,7 @@ from varda import (
     analysis,
     api,
     cli,
+    gen_bindings,
     gen_sql,
     gen_sqlalchemy,
     registry,
@@ -3133,7 +3134,7 @@ def test_verify_passes_on_what_generate_wrote(
     args, _ = _committed(tmp_path)
     capsys.readouterr()
     assert cli.main(["verify", *args]) == 0
-    assert "5 artifacts from 5 generators up to date" in capsys.readouterr().out
+    assert "6 artifacts from 6 generators up to date" in capsys.readouterr().out
 
 
 def test_verify_fails_on_a_file_that_drifted(
@@ -3148,7 +3149,7 @@ def test_verify_fails_on_a_file_that_drifted(
     assert cli.main(["verify", *args]) == 1
     printed = capsys.readouterr().out
     assert f"{ddl} differs" in printed
-    assert "1 of 5 artifacts" in printed
+    assert "1 of 6 artifacts" in printed
     assert "-- edited" not in printed  # no diff unless asked
 
 
@@ -10616,3 +10617,179 @@ def test_pulling_needs_a_config_file(
     monkeypatch.delenv("VARDA_CONFIG", raising=False)
     assert cli.main(["bind", "pull", "acme", "1.0"]) == 2
     assert "no varda.toml" in capsys.readouterr().err
+
+
+# --- the binding manifest -----------------------------------------------------
+
+MANIFEST_SCHEMA = (
+    pathlib.Path(__file__).parent
+    / "fixtures"
+    / "binding-manifest-1.schema.json"
+)
+
+
+def _valid_manifest(text: str) -> dict[str, Any]:
+    """Read a manifest, failing unless the format's schema accepts it."""
+    # linkml-runtime's, needed here only, and shipped without type stubs.
+    import jsonschema  # type: ignore[import-untyped]  # noqa: PLC0415
+
+    manifest: dict[str, Any] = json.loads(text)
+    schema = json.loads(MANIFEST_SCHEMA.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(schema).validate(manifest)
+    return manifest
+
+
+@pytest.mark.parametrize("example", [RETAIL, SNOWFLAKE])
+def test_every_example_has_a_valid_manifest(example: pathlib.Path) -> None:
+    """Every example has a manifest the format's schema accepts.
+
+    Bound to nothing, and still a manifest: what each row is and how the
+    tables join, in the database's names.
+    """
+    model = load(example)
+    manifest = _valid_manifest(gen_bindings.generate(model))
+    assert manifest["format"] == "binding-manifest/1"
+    assert manifest["source"]["producer"] == "varda"
+    assert [t["model"] for t in manifest["tables"]] == [
+        t.name for t in model.tables
+    ]
+    assert "ontologies" not in manifest
+    for table in manifest["tables"]:
+        assert table["name"].startswith("mart.")
+        for column in table["columns"]:
+            if column.get("role") == "foreign_key":
+                assert column["joins"].startswith("mart.")
+                assert column["on"]
+
+
+def test_the_manifest_says_what_each_column_means(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The manifest says what each table and column means.
+
+    In full IRIs, with each code's term and the code system the digest
+    gives them, the digest it was checked against, and the terms the data
+    team asks for.
+    """
+    config = pinned(tmp_path, _ontology())
+    assert _bind(config) == 0
+    fact = _shipments(
+        shipper_key=_key("DimParty", slot_uri="acmeo:hasShipper"),
+        mode=_attribute(range="TransportModeCode", role="DEGENERATE_DIMENSION"),
+        weight={
+            "range": "decimal",
+            "close_mappings": ["acmeo:grossWeight"],
+            "unit": {"ucum_code": "kg", "symbol": "kg"},
+            "annotations": {
+                "varda:role": "MEASURE",
+                "varda:additivity": "SEMI_ADDITIVE",
+                "varda:semi_additive_over": "shipper_key",
+                "varda:semi_additive_aggregate": "LAST",
+            },
+        },
+        batch={
+            "description": "The load batch a row arrived in.",
+            "annotations": {
+                "varda:role": "DEGENERATE_DIMENSION",
+                "varda:unbound": "TECHNICAL",
+            },
+        },
+        temperature={
+            "range": "decimal",
+            "description": "The temperature the goods were kept at.",
+            "annotations": {
+                "varda:role": "DEGENERATE_DIMENSION",
+                "varda:unbound": "PENDING",
+                "varda:physical_name": "temp_c",
+            },
+        },
+    )
+    model = against(
+        tmp_path,
+        {"DimParty": dimension(class_uri="acmeo:Party"), "FctShipment": fact},
+        imports=["codes"],
+    )
+    manifest = _valid_manifest(gen_bindings.generate(model, engine="duckdb"))
+    assert manifest["source"] == {
+        "name": "t",
+        "engine": "duckdb",
+        "schema": "mart",
+        "producer": "varda",
+    }
+    assert manifest["ontologies"] == [
+        {"name": "acme", "title": "Acme", "version": "1.4.0"}
+    ]
+    table = next(t for t in manifest["tables"] if t["model"] == "FctShipment")
+    assert table["role"] == "fact"
+    assert table["grain"] == ["shipment_number"]
+    assert table["grain_statement"] == "one row per shipment sent"
+    assert table["is"] == f"{ONT}Shipment"
+    columns = {c["name"]: c for c in table["columns"]}
+    assert columns["shipper_key"] == {
+        "name": "shipper_key",
+        "type": "integer",
+        "required": True,
+        "role": "foreign_key",
+        "joins": "mart.dim_party",
+        "on": "d_key",
+        "is": f"{ONT}hasShipper",
+    }
+    assert columns["mode"]["codes"] == "TransportModeCode"
+    assert columns["weight"] == {
+        "name": "weight",
+        "type": "decimal",
+        "required": False,
+        "role": "measure",
+        "about": [{"iri": f"{ONT}grossWeight", "match": "close"}],
+        "unit": "kg",
+        "additivity": "semi_additive",
+        "not_summed_over": ["shipper_key"],
+        "aggregate": "last",
+    }
+    assert columns["batch"]["unbound"] == "technical"
+    assert columns["temp_c"]["model"] == "temperature"
+    assert manifest["wanted"] == [
+        {
+            "column": "mart.fct_shipment.temp_c",
+            "description": "The temperature the goods were kept at.",
+        }
+    ]
+    (code_list,) = manifest["code_lists"]
+    assert code_list["kinds_of"] == f"{ACME}transport-mode"
+    assert code_list["system"] == CODES
+    assert code_list["codes"][0] == {
+        "code": "RAIL",
+        "means": f"{ACME}rail-transport",
+        "title": "Rail transport",
+    }
+
+
+def test_the_source_is_named_in_varda_toml(tmp_path: pathlib.Path) -> None:
+    """The source is named in `varda.toml`, where the package says so.
+
+    The LinkML schema's name and version otherwise; the package overrides
+    them when the schema is not where it is released.
+    """
+    config = tmp_path / "varda.toml"
+    config.write_text(
+        "[generator.bindings]\n"
+        'source = "logistics-mart"\n'
+        'version = "2.3.0"\n'
+        'repository = "https://example.org/logistics-mart"\n',
+        encoding="utf-8",
+    )
+    model = build(
+        tmp_path,
+        {"DimParty": dimension()},
+        registry=Registry.of(config=Config.load(config)),
+    )
+    generation = api.generate(model, Options(), only=["bindings"])
+    manifest = _valid_manifest(generation.artifacts["bindings.json"])
+    assert manifest["source"] == {
+        "name": "logistics-mart",
+        "version": "2.3.0",
+        "engine": "postgres",
+        "schema": "mart",
+        "repository": "https://example.org/logistics-mart",
+        "producer": "varda",
+    }
