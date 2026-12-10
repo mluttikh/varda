@@ -202,6 +202,7 @@ load rather than warning.
 | `varda verify MODEL --out DIR` | fail if the files under `DIR` are not what `generate` would write; `--diff` to show how |
 | `varda bind enums [TERM]` | write the code lists `[bind.enums]` in `varda.toml` names, from the ontology's pinned digest; given a term, add its list first |
 | `varda bind pull NAME VERSION` | pin a release of an ontology's digest, write the code lists again, and say what changed; `--model` says what changed for a model |
+| `varda bind fix MODEL` | write the IRIs that replace renamed ones the model still binds, in the model and `[bind.enums]`; `--replaced` follows a deprecated term to its one replacement too |
 | `varda rules` | list every rule, `-v` for reasoning |
 | `varda ext` | describe active extensions and their vocabulary |
 | `varda importmap` | print the LinkML import map |

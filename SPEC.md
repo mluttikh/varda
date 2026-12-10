@@ -58,10 +58,11 @@ reason the core can stay small enough to be correct.
 | `generators.py` | ~95 | Varda's generators, registered through the public interface. |
 | `bind.py` | ~1120 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
+| `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
 | `cli.py` | ~775 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**12,637 lines of source**: 7,573 of code, 2,450 of docstrings, 791 of
-comment, 1,823 blank. The prose share is deliberate and is house style —
+**12,930 lines of source**: 7,782 of code, 2,493 of docstrings, 796 of
+comment, 1,859 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -69,7 +70,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 625 tests in 11,095 lines.
+importable is kept to what is meant to be imported. And 629 tests in 11,269 lines.
 
 ### The five seams
 
@@ -623,6 +624,16 @@ The suite loads rows holding a retired code into DuckDB and counts them,
 and finds a comment changed and one cleared.
 *`test_rows_holding_a_retired_code_are_counted`*,
 *`test_comments_the_database_holds_differently_are_found`*
+
+**Unreleased — following the ontology's renames.** `varda bind fix MODEL`
+writes, in the model file and in `[bind.enums]`, the IRI the pinned digest
+gives for each retired one the model binds: a rename (`renamed`, one
+`replacedBy`) always, a chain of them to its end, and a deprecated term's
+one replacement with `--replaced`, because that one may not mean quite the
+same. Several replacements, none, or a binding written in another file are
+listed and left. The files are edited as text, so comments and layout stay;
+a renamed code list term rewrites `codes.yaml` too. `--dry-run` exits `1`
+when there is something to write. *`test_fix_follows_a_rename_and_lists_the_rest`*
 
 ### Next, in the order it is worth doing
 
