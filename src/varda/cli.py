@@ -17,7 +17,7 @@ import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from . import api, bind, gen_sql, pin
+from . import api, bind, fix, gen_sql, pin
 from .ext import ExtensionError, Options, RuleError
 from .registry import Config, Registry, find_config
 from .vocabulary import TARGETS
@@ -445,6 +445,51 @@ def _rewrite_codes(
     return EXIT_OK
 
 
+def cmd_bind_fix(args: argparse.Namespace) -> int:
+    """Write the IRIs that replace retired ones the model still binds.
+
+    Renames always; a single replacement of a deprecated term with
+    ``--replaced``. The model file and ``[bind.enums]`` are edited as text,
+    so their comments and layout stay. ``--dry-run`` writes nothing, and
+    exits ``1`` when there is something to write, for a CI step.
+    """
+    path = pathlib.Path(args.model)
+    registry = _registry(args, path.parent)
+    model = api.load(path, registry)
+    if registry.pinned is None:
+        print(
+            "no ontology digest is pinned; nothing can have been renamed",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    source = path.read_text(encoding="utf-8")
+    found = fix.plan(model, source, registry.bind, replaced=args.replaced)
+    for change in (*found.model, *found.enums):
+        print(f"{change.where}: {change.said} -> {change.new} ({change.how})")
+    if found.left:
+        print("\nleft as they are:")
+        for left in found.left:
+            print(f"  {left.where}: {left.said} {left.why}")
+    if not found.model and not found.enums:
+        print(f"nothing in {args.model} binds a retired IRI it can follow")
+        return EXIT_OK
+    if args.dry_run:
+        return EXIT_FAIL
+    status = EXIT_OK
+    if found.model:
+        path.write_text(fix.apply(source, found.model), encoding="utf-8")
+        n = len(found.model)
+        print(f"\nwrote {_shown(path)} ({n} IRI{'s' if n != 1 else ''})")
+    config = registry.bind.path if registry.bind is not None else None
+    if found.enums and config is not None:
+        before = _code_lists_before(registry.bind)
+        if fix.apply_enums(config, found.enums):
+            print(f"wrote {_shown(config)} ([bind.enums])")
+            status = _rewrite_codes(config, before)
+    print(f"\nrun `varda check {args.model}` to see what is left")
+    return status
+
+
 def _say_for_model(
     args: argparse.Namespace, config: pathlib.Path, pulled: pin.Pulled
 ) -> None:
@@ -715,6 +760,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="say which of this model's bindings the release changes",
     )
     p_pull.set_defaults(fn=cmd_bind_pull)
+    p_fix = bind_sub.add_parser(
+        "fix",
+        help="write the IRIs that replace retired ones the model binds",
+        description=(
+            "Write, in the model file and in [bind.enums], the IRI the "
+            "pinned digest gives for each renamed one the model still "
+            "binds. A deprecated term with one replacement is followed "
+            "with --replaced; one with several, or none, is listed. "
+            "Comments and layout stay as they are."
+        ),
+    )
+    p_fix.add_argument("model", help="the model file to change")
+    p_fix.add_argument(
+        "--replaced",
+        action="store_true",
+        help="also follow a deprecated term to the one term replacing it",
+    )
+    p_fix.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="write nothing; exit 1 when there is something to write",
+    )
+    p_fix.set_defaults(fn=cmd_bind_fix)
 
     p_rules = sub.add_parser("rules", help="list conformance rules")
     p_rules.add_argument("-v", "--verbose", action="store_true")

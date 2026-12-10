@@ -243,7 +243,36 @@ which says what to write instead.
 
 If a code list's own term was retired, the pull still pins the digest but
 leaves `codes.yaml` as it was, and exits `1`: choosing the list's new term is
-yours to do.
+yours to do, unless it was renamed (below).
+
+### Follow the renames
+
+A renamed term means the same as before, so the new IRI can be written for
+you:
+
+```console
+$ varda bind fix model.yaml
+FctShipment.shipment_number: slot_uri acmeo:consignmentNumber -> acmeo:trackingNumber (renamed)
+
+left as they are:
+  DimShipper.code: slot_uri acmeo:shipperCode is withdrawn; use acmeo:hasShipper (run with --replaced to write it)
+
+wrote model.yaml (1 IRI)
+
+run `varda check model.yaml` to see what is left
+```
+
+It changes the model file and the terms in `[bind.enums]`, as text, so
+your comments and layout stay; a renamed code list term writes
+`codes.yaml` again. A term renamed twice lands on its current name.
+
+A deprecated term with one replacement may not mean quite the same, so
+`fix` only writes it when you add `--replaced`. A term with several
+replacements, or none, is listed and left for you to decide. So is a
+binding written in another file than the model's.
+
+`--dry-run` writes nothing and exits `1` when there is something to
+write, so a CI step can say that a fix is due.
 
 ## Publish what the model means
 

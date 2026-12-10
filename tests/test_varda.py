@@ -83,6 +83,7 @@ from varda import (
 from varda import bind as bind_module
 from varda import claims as varda_claims
 from varda import ext as ext_module
+from varda import fix as fix_module
 from varda import pin as pin_module
 from varda import snapshot as varda_snapshot
 from varda.analysis import physical_name
@@ -10290,6 +10291,179 @@ def test_a_retired_binding_names_what_replaced_it(
             )
         ],
     }
+
+
+def _retired_bindings(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Write a model binding a renamed, a withdrawn and a deprecated IRI.
+
+    With a comment in it, which a fix must keep.
+    """
+    table = dimension(class_uri="acmeo:Shipper")
+    table["attributes"]["old"] = _attribute(slot_uri="acmeo:consignmentNumber")
+    table["attributes"]["code"] = _attribute(slot_uri="acmeo:shipperCode")
+    table["attributes"]["pipe"] = _attribute(
+        related_mappings=["acme:pipeline-transport"]
+    )
+    against(tmp_path, {"DimShipper": table})
+    path = tmp_path / "t.yaml"
+    path.write_text(
+        "# The shipper dimension, bound to the ontology.\n"
+        + path.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _fix(tmp_path: pathlib.Path, *args: str) -> int:
+    config = tmp_path / "varda.toml"
+    return cli.main(
+        [
+            "--config",
+            str(config),
+            "bind",
+            "fix",
+            str(tmp_path / "t.yaml"),
+            *args,
+        ]
+    )
+
+
+def test_fix_follows_a_rename_and_lists_the_rest(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A rename means the same, so it is written; the others are listed.
+
+    The file keeps its comment and layout: only the IRI changes. The
+    binding rule then has nothing to say about the renamed one.
+    """
+    path = _retired_bindings(tmp_path)
+    before = path.read_text(encoding="utf-8")
+    capsys.readouterr()
+    assert _fix(tmp_path) == 0
+    out = capsys.readouterr().out
+    assert (
+        "DimShipper.old: slot_uri acmeo:consignmentNumber -> "
+        "acmeo:trackingNumber (renamed)"
+    ) in out
+    assert (
+        "  DimShipper.code: slot_uri acmeo:shipperCode is withdrawn; use "
+        "acmeo:hasShipper (run with --replaced to write it)"
+    ) in out
+    after = path.read_text(encoding="utf-8")
+    assert after == before.replace(
+        "acmeo:consignmentNumber", "acmeo:trackingNumber"
+    )
+    assert after.startswith("# The shipper dimension")
+    model = api.load(
+        path, Registry.of(config=Config.load(tmp_path / "varda.toml"))
+    )
+    assert set(_bound_said(model, "V907")) == {
+        "DimShipper.code",
+        "DimShipper.pipe",
+    }
+
+
+def test_fix_follows_one_replacement_when_asked(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A deprecated term may not mean quite the same: asked, it is written."""
+    path = _retired_bindings(tmp_path)
+    assert _fix(tmp_path, "--dry-run") == 1, "something to write"
+    assert "consignmentNumber" in path.read_text(encoding="utf-8")
+    capsys.readouterr()
+    assert _fix(tmp_path, "--replaced") == 0
+    out = capsys.readouterr().out
+    assert "acmeo:shipperCode -> acmeo:hasShipper (replaced)" in out
+    assert "acme:pipeline-transport -> acme:road-transport (replaced)" in out
+    model = api.load(
+        path, Registry.of(config=Config.load(tmp_path / "varda.toml"))
+    )
+    assert _bound_said(model, "V907") == {}
+    assert _fix(tmp_path, "--dry-run") == 0, "nothing left"
+
+
+def test_fix_follows_a_chain_and_stops_at_a_choice() -> None:
+    """A term renamed twice lands on its current name; two successors stop."""
+    terms = [
+        _term("a", status="deprecated", renamed=True, replacedBy=[f"{ACME}b"]),
+        _term("b", status="deprecated", renamed=True, replacedBy=[f"{ACME}c"]),
+        _term("c"),
+        _term(
+            "d",
+            status="deprecated",
+            replacedBy=[f"{ACME}b", f"{ACME}c"],
+        ),
+        _term("e", status="withdrawn"),
+    ]
+    digest = bind_module.Digest.parse(
+        "acme",
+        pathlib.Path("acme.json"),
+        json.dumps(
+            {
+                "format": "ontology-digest/1",
+                "ontology": {"prefixes": {"acme": ACME}},
+                "entities": terms,
+            }
+        ),
+    )
+    pinned = bind_module.Pinned(digests=(digest,), standard=())
+    assert fix_module.successor(pinned, f"{ACME}a", replaced=False) == (
+        f"{ACME}c",
+        "renamed",
+    )
+    assert fix_module.successor(pinned, f"{ACME}c", replaced=False) is None
+    assert fix_module.successor(pinned, f"{ACME}d", replaced=True) == (
+        "is deprecated; use acme:b or acme:c: choose one"
+    )
+    assert fix_module.successor(pinned, f"{ACME}e", replaced=True) == (
+        "is withdrawn, and nothing replaces it"
+    )
+
+
+def test_fix_follows_a_renamed_code_list_term(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A code list's term renamed: `[bind.enums]` follows, and the lists too.
+
+    Without this the pull leaves `codes.yaml` as it was, and someone edits
+    `varda.toml` by hand.
+    """
+    entities = [
+        dict(e, broader=[f"{ACME}mode-of-transport"])
+        if e.get("broader") == [f"{ACME}transport-mode"]
+        else e
+        for e in _entities()
+        if e["iri"] != f"{ACME}transport-mode"
+    ]
+    entities += [
+        _term(
+            "transport-mode",
+            status="deprecated",
+            renamed=True,
+            replacedBy=[f"{ACME}mode-of-transport"],
+        ),
+        _term("mode-of-transport"),
+    ]
+    config = pinned(tmp_path, entities)
+    config.write_text(
+        config.read_text(encoding="utf-8")
+        + "# acme:transport-mode is where the codes came from\n",
+        encoding="utf-8",
+    )
+    build(tmp_path, {"DimShipment": dimension()})
+    capsys.readouterr()
+    assert _fix(tmp_path) == 0
+    out = capsys.readouterr().out
+    assert (
+        "[bind.enums] TransportModeCode: acme:transport-mode -> "
+        "acme:mode-of-transport (renamed)"
+    ) in out
+    text = config.read_text(encoding="utf-8")
+    assert 'TransportModeCode = "acme:mode-of-transport"' in text
+    assert "# acme:transport-mode is where" in text, "outside [bind.enums]"
+    assert "enum_uri: acme:mode-of-transport" in (
+        tmp_path / "codes.yaml"
+    ).read_text(encoding="utf-8")
 
 
 def test_a_code_list_agrees_with_the_ontology(tmp_path: pathlib.Path) -> None:
