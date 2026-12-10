@@ -67,7 +67,15 @@ RETIRED = frozenset({"deprecated", "withdrawn"})
 #: reason ``CONFIG_KEYS`` gives: a misspelt key is a setting that silently
 #: does nothing.
 BIND_KEYS = frozenset(
-    {"ontologies", "codes", "enums", "require", "standard", "releases"}
+    {
+        "ontologies",
+        "codes",
+        "enums",
+        "require",
+        "standard",
+        "releases",
+        "language",
+    }
 )
 
 #: Vocabularies ``[bind] standard`` may name by prefix alone. Anything else
@@ -214,6 +222,11 @@ class Settings:
     releases: Mapping[str, str] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    #: The language the ontology's names and definitions are read in, or
+    #: ``None`` for each digest's main language. One setting for every
+    #: generator that quotes the ontology, so the comments ``comments.sql``
+    #: sets and the ones ``binding_assertions.sql`` expects are the same.
+    language: str | None = None
     #: Each digest's path as ``varda.toml`` writes it, so ``varda bind
     #: pull`` can find the text it replaces.
     written: Mapping[str, str] = field(
@@ -281,6 +294,12 @@ class Settings:
                 'standard = ["rdfs", "dcterms", "qudt"]'
             )
             raise BindError(msg)
+        language = raw.get("language")
+        if language is not None and (
+            not isinstance(language, str) or not language.strip()
+        ):
+            msg = f'{where}: [bind] language is a language tag, as in "nl"'
+            raise BindError(msg)
         return cls(
             where=where,
             path=config.path,
@@ -292,6 +311,7 @@ class Settings:
             require=str(require),
             standard=tuple(standard),
             releases=MappingProxyType(dict(releases)),
+            language=language,
             written=MappingProxyType(dict(ontologies)),
         )
 

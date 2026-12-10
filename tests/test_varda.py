@@ -73,6 +73,7 @@ from varda import (
     analysis,
     api,
     cli,
+    gen_binding_assertions,
     gen_bindings,
     gen_comments,
     gen_sql,
@@ -3135,7 +3136,7 @@ def test_verify_passes_on_what_generate_wrote(
     args, _ = _committed(tmp_path)
     capsys.readouterr()
     assert cli.main(["verify", *args]) == 0
-    assert "7 artifacts from 7 generators up to date" in capsys.readouterr().out
+    assert "8 artifacts from 8 generators up to date" in capsys.readouterr().out
 
 
 def test_verify_fails_on_a_file_that_drifted(
@@ -3150,7 +3151,7 @@ def test_verify_fails_on_a_file_that_drifted(
     assert cli.main(["verify", *args]) == 1
     printed = capsys.readouterr().out
     assert f"{ddl} differs" in printed
-    assert "1 of 7 artifacts" in printed
+    assert "1 of 8 artifacts" in printed
     assert "-- edited" not in printed  # no diff unless asked
 
 
@@ -10893,14 +10894,15 @@ def test_a_reworded_definition_rewrites_the_comments(
     digest.write_text(json.dumps(data), encoding="utf-8")
     config = tmp_path / "varda.toml"
     config.write_text(
-        config.read_text(encoding="utf-8")
-        + '\n[generator.comments]\nlanguage = "nl"\n',
+        config.read_text(encoding="utf-8").replace(
+            "[bind]\n", '[bind]\nlanguage = "nl"\n'
+        ),
         encoding="utf-8",
     )
     model = api.load(
         tmp_path / "t.yaml", Registry.of(config=Config.load(config))
     )
-    english = gen_comments.generate(model)
+    english = gen_comments.generate(model, language="en")
     assert (
         "Each row is shipment (acmeo:Shipment): Goods sent together." in english
     )
@@ -10908,6 +10910,166 @@ def test_a_reworded_definition_rewrites_the_comments(
     dutch = generation.artifacts["sql/comments.sql"]
     assert ": Goederen die samen gaan." in dutch
     assert "RAIL = rail-transport" in dutch
+
+
+def _statements(script: str) -> list[str]:
+    """Split a generated script into its statements, comments dropped."""
+    out = []
+    for chunk in script.split(";\n"):
+        lines = [x for x in chunk.splitlines() if not x.startswith("--")]
+        if "".join(lines).strip():
+            out.append("\n".join(lines))
+    return out
+
+
+def _held_back(conn: duckdb.DuckDBPyConnection, model: Model) -> list[Any]:
+    """Run every binding assertion; return the rows they hand back."""
+    script = gen_binding_assertions.generate(model, dialect_name="duckdb")
+    return [
+        row
+        for statement in _statements(script)
+        for row in conn.execute(statement).fetchall()
+    ]
+
+
+def _coded_mode(model: Model) -> Column:
+    """Find the shipment fact's coded column."""
+    table = model.table("FctShipment")
+    assert table is not None
+    column = table.column("mode")
+    assert column is not None
+    return column
+
+
+def test_rows_holding_a_retired_code_are_counted(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A code the ontology retired is counted where the data still holds it.
+
+    The code list no longer has it — `bind enums` left it out — but the
+    rows loaded before still do. The query names what replaces it.
+    """
+    model = _documented(tmp_path)
+    column = _coded_mode(model)
+    pinned = model.registry.pinned
+    assert pinned is not None
+    assert gen_binding_assertions.retired_codes(pinned, model, column) == [
+        ("PIPE", f"{ACME}pipeline-transport", [f"{ACME}road-transport"])
+    ]
+    script = gen_binding_assertions.generate(model, dialect_name="duckdb")
+    assert (
+        "-- fct_shipment: mode holds a retired code\n"
+        '--   PIPE: "Pipeline transport" (acme:pipeline-transport), '
+        'deprecated; use "Road transport" (acme:road-transport)\n'
+    ) in script
+    conn = duckdb.connect()
+    conn.execute(generate_sql(model, dialect_name="duckdb", level="none"))
+    conn.execute(gen_comments.generate(model))
+    conn.execute(
+        "INSERT INTO mart.fct_shipment (shipment_number, shipper_key, mode) "
+        "VALUES ('S1', 1, 'PIPE'), ('S2', 1, 'ROAD'), ('S3', 1, 'PIPE')"
+    )
+    assert _held_back(conn, model) == [("PIPE", 2)]
+
+
+def test_a_code_still_in_the_list_for_a_retired_term_is_counted(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Before `bind enums` runs again, the list still holds the code."""
+    model = _documented(tmp_path)
+    pinned = model.registry.pinned
+    assert pinned is not None
+    found = pinned.find(f"{ACME}road-transport")
+    assert found is not None
+    retired = dict(found[1], status="withdrawn")
+    entities = {**found[0].entities, f"{ACME}road-transport": retired}
+    digests = (dataclasses.replace(found[0], entities=entities),)
+    later = dataclasses.replace(pinned, digests=digests)
+    codes = gen_binding_assertions.retired_codes(
+        later, model, _coded_mode(model)
+    )
+    assert [c for c, _, _ in codes] == ["PIPE", "ROAD"]
+
+
+def test_comments_the_database_holds_differently_are_found(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Applied, the comments agree; changed or cleared, the query says where.
+
+    So a pipeline that pulled a release rewording a definition, and did
+    not apply `comments.sql`, finds out which comments still describe the
+    old meaning.
+    """
+    model = _documented(tmp_path)
+    conn = duckdb.connect()
+    conn.execute(generate_sql(model, dialect_name="duckdb"))
+    assert sorted(_held_back(conn, model)) == sorted(
+        [(t,) for t, c, _ in gen_comments.comments(model) if c is None]
+        + [(t, c) for t, c, _ in gen_comments.comments(model) if c]
+    ), "nothing applied: every comment is missing"
+    conn.execute(gen_comments.generate(model))
+    assert _held_back(conn, model) == []
+    conn.execute("COMMENT ON COLUMN mart.fct_shipment.mode IS 'Old words.'")
+    conn.execute("COMMENT ON TABLE mart.dim_party IS NULL")
+    assert sorted(_held_back(conn, model)) == [
+        ("dim_party",),
+        ("fct_shipment", "mode"),
+    ]
+
+
+@pytest.mark.parametrize("example", [RETAIL, SNOWFLAKE])
+def test_every_example_holds_its_comments(example: pathlib.Path) -> None:
+    """Every example's comments, once applied, pass their own assertions."""
+    model = load(example)
+    conn = duckdb.connect()
+    conn.execute(generate_sql(model, dialect_name="duckdb"))
+    conn.execute(gen_comments.generate(model))
+    assert _held_back(conn, model) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "read"),
+    [
+        ("postgres", "postgres"),
+        ("duckdb", "duckdb"),
+        ("snowflake", "snowflake"),
+        ("sqlserver", "tsql"),
+    ],
+)
+def test_the_binding_assertions_parse_in_every_dialect(
+    tmp_path: pathlib.Path, name: str, read: str
+) -> None:
+    """Each dialect reads its own catalog, in SQL its engine parses."""
+    script = gen_binding_assertions.generate(
+        _documented(tmp_path), dialect_name=name
+    )
+    statements = _statements(script)
+    assert len(statements) == 3  # the retired code, tables, columns
+    for statement in statements:
+        sqlglot.parse_one(statement, read=read)
+    if name == "sqlserver":
+        assert "COLLATE Latin1_General_BIN2" in script
+        assert "N'MS_Description'" in script
+
+
+def test_a_model_with_nothing_to_hold_says_so(tmp_path: pathlib.Path) -> None:
+    """A file with no query says why, rather than looking like a failure."""
+    model = build(tmp_path, {"Thing": {"attributes": {"code": {}}}})
+    script = gen_binding_assertions.generate(model)
+    assert "This model sets no comment and holds no retired code." in script
+
+
+def test_the_language_is_a_word_in_bind(tmp_path: pathlib.Path) -> None:
+    """`[bind] language` is a language tag; anything else stops the run."""
+    config = pinned(tmp_path)
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            "[bind]\n", "[bind]\nlanguage = 1\n"
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(bind_module.BindError, match="language is a language"):
+        Registry.of(config=Config.load(config))
 
 
 def test_sql_server_keeps_its_comments_as_descriptions() -> None:

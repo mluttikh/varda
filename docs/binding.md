@@ -329,16 +329,51 @@ extended property, replacing any already set, and cuts a description at
 3,750 characters.
 
 Definitions are read in the ontology's main language. To read them in
-another, set it:
+another, set it under `[bind]`, where every generator that quotes the
+ontology reads it:
 
 ```toml
-[generator.comments]
+[bind]
 language = "nl"
 ```
 
 Because the text comes from the pinned digest, pulling a release that
 rewords a definition changes `comments.sql`, and `varda verify` fails until
 you regenerate it.
+
+## Find where the data lags behind
+
+Two things in the database don't change when the ontology does:
+
+- **The rows.** When a term is retired, its code leaves the code list at
+  the next `varda bind enums`, but the rows already loaded still hold it.
+- **The comments**, until your pipeline applies the new `comments.sql`.
+
+`sql/binding_assertions.sql` finds both. Like `assertions.sql`, each query
+returns nothing when all is well. Run it after a load and after applying
+the comments:
+
+```sql
+-- fct_shipment: mode holds a retired code
+--   PIPE: "Pipeline transport" (acme:pipeline-transport), deprecated; use "Road transport" (acme:road-transport)
+SELECT "mode", count(*) AS "row_count"
+FROM "mart"."fct_shipment"
+WHERE "mode" IN (
+      'PIPE')
+GROUP BY "mode";
+```
+
+A retired code is one of a retired term below the code list's term, in the
+list's code system, or one still in the list whose term was retired since.
+The comment above each query says what replaces each code, so you can write
+the migration from the file.
+
+The other two queries compare the database's own catalog with the comments
+`comments.sql` sets, one for tables and one for columns, and return each
+whose comment is missing or different. Each dialect reads its own catalog:
+`duckdb_tables()` and `duckdb_columns()` on DuckDB, `obj_description` and
+`col_description` on PostgreSQL, `information_schema` on Snowflake, and the
+`MS_Description` property on SQL Server.
 
 ## Keep them current
 
