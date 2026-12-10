@@ -52,15 +52,16 @@ reason the core can stay small enough to be correct.
 | `gen_assertions.py` | ~215 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_bindings.py` | ~275 | The binding manifest, `bindings.json`: what each table and column means, for the ontology's side to read. |
-| `gen_comments.py` | ~300 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned ontology. |
+| `gen_comments.py` | ~335 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned ontology. |
+| `gen_binding_assertions.py` | ~320 | `sql/binding_assertions.sql`: rows holding a code the ontology retired, and comments the database holds differently from `comments.sql`. |
 | `gen_expectations.py` | ~380 | Renders every active extension's claims, Varda's included, as queries over the data. |
-| `generators.py` | ~60 | Varda's generators, registered through the public interface. |
-| `bind.py` | ~1095 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
+| `generators.py` | ~95 | Varda's generators, registered through the public interface. |
+| `bind.py` | ~1120 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `cli.py` | ~775 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**12,256 lines of source**: 7,302 of code, 2,400 of docstrings, 769 of
-comment, 1,785 blank. The prose share is deliberate and is house style —
+**12,637 lines of source**: 7,573 of code, 2,450 of docstrings, 791 of
+comment, 1,823 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -68,7 +69,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 614 tests in 10,933 lines.
+importable is kept to what is meant to be imported. And 625 tests in 11,095 lines.
 
 ### The five seams
 
@@ -604,6 +605,24 @@ picks the language definitions are read in. Pulling a digest that rewords
 a definition changes the file, so `verify` fails until it is regenerated.
 The suite applies every example's comments to its DuckDB tables and reads
 them back. *`test_the_comments_say_what_each_column_means`*
+
+**Unreleased — where the data has not caught up.** An eighth generator,
+`binding_assertions`, writes `sql/binding_assertions.sql`, in the shape of
+`assertions.sql`: nothing back when all is well. For every coded column,
+the rows holding a code the pinned digest has retired — the codes of
+retired terms below the list's term, in its code systems, and any code
+still listed for a retired term — counted per code, with what replaces
+each in the query's comment. And per tables and per columns, each whose
+comment in the catalog is missing or differs from what `comments.sql`
+sets: `duckdb_tables()`/`duckdb_columns()`, `obj_description`/
+`col_description` on PostgreSQL, `information_schema` on Snowflake, and
+`MS_Description` compared byte for byte on SQL Server. The language
+definitions are quoted in moved from `[generator.comments] language` to
+`[bind] language`, because both generators must quote the same words.
+The suite loads rows holding a retired code into DuckDB and counts them,
+and finds a comment changed and one cleared.
+*`test_rows_holding_a_retired_code_are_counted`*,
+*`test_comments_the_database_holds_differently_are_found`*
 
 ### Next, in the order it is worth doing
 

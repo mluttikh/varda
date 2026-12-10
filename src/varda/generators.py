@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from . import (
     gen_assertions,
+    gen_binding_assertions,
     gen_bindings,
     gen_comments,
     gen_docs,
@@ -78,6 +79,15 @@ BUILTIN: tuple[Generator, ...] = (
         name="comments",
         artifacts=(gen_comments.ARTIFACT,),
         run=gen_comments.run,
-        settings=gen_comments.SETTINGS,
+    ),
+    # Where the data has not caught up with the ontology: rows holding a
+    # code it retired, and comments the database holds differently from
+    # the ones `comments` sets. A file of its own rather than more of
+    # `assertions`, which holds only what the model claims of its data;
+    # these hold the data to the ontology, and fail when it moves.
+    Generator(
+        name="binding_assertions",
+        artifacts=(gen_binding_assertions.ARTIFACT,),
+        run=gen_binding_assertions.run,
     ),
 )

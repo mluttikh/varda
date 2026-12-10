@@ -86,8 +86,8 @@ core vocabulary, and it is deliberately the entire core vocabulary — see the
 | `V801`–`V805` | Physical naming and types — two classes emitting one table, a width on a column that has none, a range naming nothing, an enum column narrower than its codes |
 | `V901`–`V910` | Binding, when `varda.toml` pins an ontology's digest — an IRI the ontology lacks, a term where a class belongs, a property of another table's class, a retired term, a code list that disagrees with the ontology, a table or column bound to nothing that doesn't say why |
 
-**Seven generators** — `sql`, `docs`, `assertions`, `expectations`,
-`sqlalchemy`, `bindings` and `comments`. All deterministic: no timestamps, no environment, same model in and same bytes
+**Eight generators** — `sql`, `docs`, `assertions`, `expectations`,
+`sqlalchemy`, `bindings`, `comments` and `binding_assertions`. All deterministic: no timestamps, no environment, same model in and same bytes
 out, so output can be committed and diffed.
 
 **The annotations reach runtime.** `sqlalchemy` emits SQLAlchemy Core tables

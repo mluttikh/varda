@@ -112,11 +112,12 @@ live. A structural mistake usually breaks a query. An additivity mistake
 returns a number that looks entirely reasonable and is wrong, to someone who
 will act on it.
 
-**Seven generators** — `sql`, `docs`, `assertions`, `expectations`,
-`sqlalchemy`, `bindings` and `comments` — producing runnable DDL, a Markdown
-reference, the model's claims as queries over the data, SQLAlchemy Core
-table definitions, a manifest of what each table and column means, and the
-same meanings as the database's own comments. All deterministic: no
+**Eight generators** — `sql`, `docs`, `assertions`, `expectations`,
+`sqlalchemy`, `bindings`, `comments` and `binding_assertions` — producing
+runnable DDL, a Markdown reference, the model's claims as queries over the
+data, SQLAlchemy Core table definitions, a manifest of what each table and
+column means, the same meanings as the database's own comments, and queries
+for where the data has not caught up with the ontology. All deterministic: no
 timestamps, no environment, same model in and same bytes out, so the output
 can be committed and diffed.
 
