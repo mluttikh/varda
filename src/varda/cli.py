@@ -17,7 +17,7 @@ import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from . import api, bind, fix, gen_sql, pin
+from . import api, bind, fix, gen_sql, pin, suggest
 from .ext import ExtensionError, Options, RuleError
 from .registry import Config, Registry, find_config
 from .vocabulary import TARGETS
@@ -490,6 +490,83 @@ def cmd_bind_fix(args: argparse.Namespace) -> int:
     return status
 
 
+#: How many of what nothing was found for ``bind suggest`` names.
+SHOWN_LEFT = 8
+
+
+def _say_proposals(found: suggest.Plan) -> None:
+    """Print each proposal with its reason, then the code lists and the rest."""
+    for proposal in found.found:
+        print(f"{proposal.where}: {proposal.said}  {proposal.label}")
+        print(f"    {proposal.why}")
+    if found.code_lists:
+        print("\ncode lists, to write from the ontology:")
+        for code_list in found.code_lists:
+            print(f"  {code_list.enum} ({code_list.where}): {code_list.why}")
+            print(f"    {code_list.command}")
+    if found.left:
+        n = len(found.left)
+        print(
+            f"\nnothing found for {n} table{'s' if n != 1 else ''} or "
+            f"column{'s' if n != 1 else ''}: "
+            + ", ".join(found.left[:SHOWN_LEFT])
+            + (", …" if n > SHOWN_LEFT else "")
+        )
+
+
+def cmd_bind_suggest(args: argparse.Namespace) -> int:
+    """Propose bindings for the tables and columns the model leaves unbound.
+
+    Each with its reason; nothing is written unless asked: ``--apply``
+    writes them all, ``--accept`` the ones it names. The model file is
+    edited as text, a line per binding, so its comments and layout stay.
+    """
+    path = pathlib.Path(args.model)
+    registry = _registry(args, path.parent)
+    model = api.load(path, registry)
+    if registry.pinned is None:
+        print(
+            "no ontology digest is pinned; there is nothing to propose from",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    found = suggest.plan(model, registry.bind)
+    wanted = set(args.accept or ())
+    unknown = wanted - {s.where for s in found.found}
+    if unknown:
+        print(
+            "nothing is proposed for "
+            + ", ".join(sorted(unknown))
+            + "; --accept takes a table or Table.column listed above",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    _say_proposals(found)
+    if not found.found:
+        if not found.code_lists:
+            print(f"nothing to propose for {args.model}")
+        return EXIT_OK
+    chosen = [s for s in found.found if args.apply or s.where in wanted]
+    if not chosen:
+        print(
+            "\nwrite them with --apply, or the ones you choose with "
+            "--accept TABLE[.COLUMN]"
+        )
+        return EXIT_OK
+    source = path.read_text(encoding="utf-8")
+    text, written, left = suggest.apply(source, chosen)
+    if left:
+        print("\nnot written, add them by hand:")
+        for proposal in left:
+            print(f"  {proposal.where}: {proposal.said}")
+    if written:
+        path.write_text(text, encoding="utf-8")
+        n = len(written)
+        print(f"\nwrote {_shown(path)} ({n} binding{'s' if n != 1 else ''})")
+        print(f"run `varda check {args.model}` to see what is left")
+    return EXIT_OK
+
+
 def _say_for_model(
     args: argparse.Namespace, config: pathlib.Path, pulled: pin.Pulled
 ) -> None:
@@ -783,6 +860,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="write nothing; exit 1 when there is something to write",
     )
     p_fix.set_defaults(fn=cmd_bind_fix)
+    p_suggest = bind_sub.add_parser(
+        "suggest",
+        help="propose bindings for what the model leaves unbound",
+        description=(
+            "Propose, for each table and column that binds nothing and "
+            "gives no reason (varda:unbound), what it means in the pinned "
+            "digests: by the relationship a foreign key's join follows, by "
+            "name and synonym, and the identifier, label and description "
+            "every table has; and which enums are a term's code list. Each "
+            "with its reason. Nothing is written without --apply or "
+            "--accept; comments and layout stay as they are."
+        ),
+    )
+    p_suggest.add_argument("model", help="the model file")
+    p_suggest.add_argument(
+        "--apply",
+        action="store_true",
+        help="write every proposal into the model file",
+    )
+    p_suggest.add_argument(
+        "--accept",
+        action="append",
+        metavar="TABLE[.COLUMN]",
+        help="write this proposal; give it once for each",
+    )
+    p_suggest.set_defaults(fn=cmd_bind_suggest)
 
     p_rules = sub.add_parser("rules", help="list conformance rules")
     p_rules.add_argument("-v", "--verbose", action="store_true")
