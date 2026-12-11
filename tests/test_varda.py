@@ -86,6 +86,7 @@ from varda import ext as ext_module
 from varda import fix as fix_module
 from varda import pin as pin_module
 from varda import snapshot as varda_snapshot
+from varda import suggest as suggest_module
 from varda.analysis import physical_name
 from varda.ext import (
     Column,
@@ -11267,3 +11268,280 @@ def test_sql_server_keeps_its_comments_as_descriptions() -> None:
     assert len(value.group(1)) + 1 == gen_comments.SQLSERVER_LIMIT
     (table,) = gen_comments._set("postgres", "mart", "t", None, "It's one.")[:1]
     assert table == "COMMENT ON TABLE \"mart\".\"t\" IS 'It''s one.';"
+
+
+# ---------------------------------------------------------------------------
+# Binding — proposals for what the model leaves unbound
+# ---------------------------------------------------------------------------
+
+
+def _joining(table: str) -> dict[str, Any]:
+    return {
+        "range": "integer",
+        "annotations": {"varda:role": "FOREIGN_KEY", "varda:references": table},
+    }
+
+
+def _unbound_star() -> dict[str, Any]:
+    """Build a star that binds nothing: its names say what each part means."""
+    carrier = dimension()
+    carrier["attributes"]["carrier_name"] = _attribute()
+    shipment: dict[str, Any] = {
+        "description": "One row per shipment.",
+        "annotations": {"varda:role": "FACT"},
+        "attributes": {
+            "shipper_key": _joining("DimParty"),
+            "carrier_key": _joining("DimCarrier"),
+            "tracking_number": _attribute(role="DEGENERATE_DIMENSION"),
+            "gross_weight_kg": _attribute(range="decimal", role="MEASURE"),
+            "total_gross_weight_kg": _attribute(
+                range="decimal", role="MEASURE"
+            ),
+            "party_name": _attribute(),
+            "ship_date": _attribute(range="integer"),
+            "later": {
+                "annotations": {
+                    "varda:role": "ATTRIBUTE",
+                    "varda:unbound": "PENDING",
+                }
+            },
+        },
+    }
+    return {
+        "DimParty": dimension(),
+        "DimCarrier": carrier,
+        "DimTransportModeType": dimension(),
+        "DimShipmentUnit": dimension(),
+        "FctShipment": shipment,
+    }
+
+
+def _proposed(plan: suggest_module.Plan) -> dict[str, str]:
+    return {s.where: s.said for s in plan.found}
+
+
+def test_suggest_proposes_by_join_by_name_and_with_a_reason(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Each proposal names what it binds and why; nothing else is proposed.
+
+    A foreign key joins the relationship between its table's class and
+    the joined one's, by name where two fit. A name that is a property's is
+    that property, unless its domain or its kind of value says otherwise; a
+    name with more in it is a close match. *Shipment* in *shipment unit* is
+    not what the table is about; and a reason not to bind is respected.
+    """
+    model = against(tmp_path, _unbound_star())
+    plan = suggest_module.plan(model, model.registry.bind)
+    assert _proposed(plan) == {
+        "DimParty": "class_uri acmeo:Party",
+        "DimCarrier": "class_uri acmeo:Carrier",
+        "DimTransportModeType": "exact_mappings acme:transport-mode",
+        "FctShipment": "class_uri acmeo:Shipment",
+        "FctShipment.shipper_key": "slot_uri acmeo:hasShipper",
+        "FctShipment.carrier_key": "slot_uri acmeo:hasCarrier",
+        "FctShipment.tracking_number": "slot_uri acmeo:trackingNumber",
+        "FctShipment.gross_weight_kg": "slot_uri acmeo:grossWeight",
+        "FctShipment.total_gross_weight_kg": "close_mappings acmeo:grossWeight",
+        "FctShipment.party_name": "close_mappings acmeo:partyName",
+    }
+    why = {s.where: s.why for s in plan.found}
+    assert why["FctShipment.carrier_key"] == (
+        "joins DimCarrier, whose rows are carrier (proposed above); has "
+        "carrier goes from shipment to carrier; it is still a draft in the "
+        "ontology"
+    )
+    assert why["FctShipment.party_name"] == (
+        "its name is the property's, but its domain is party, and this "
+        "table's rows are shipment"
+    )
+    assert why["FctShipment.total_gross_weight_kg"] == (
+        "its name has the property's, gross weight, and more: total"
+    )
+    assert why["DimTransportModeType"] == (
+        "its rows are kinds of transport mode, and the term has 6 below it"
+    )
+    assert "DimShipmentUnit" in plan.left
+    assert "FctShipment.ship_date" in plan.left  # a number, not a date
+    assert "DimParty.d_id" in plan.left  # dcterms: neither pinned nor standard
+    assert not any("later" in x for x in (*plan.left, *_proposed(plan)))
+
+
+def test_suggest_proposes_the_identifier_and_label_every_table_has(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A natural key is the row's identifier, a name its label.
+
+    Only for a vocabulary the model may bind: one a digest holds, or one
+    `[bind] standard` names.
+    """
+    model = against(
+        tmp_path,
+        _unbound_star(),
+        bind='standard = ["rdfs", "http://purl.org/dc/terms/"]\n',
+    )
+    found = _proposed(suggest_module.plan(model, model.registry.bind))
+    assert found["DimCarrier.carrier_name"] == "slot_uri rdfs:label"
+    assert (
+        found["DimParty.d_id"] == "slot_uri http://purl.org/dc/terms/identifier"
+    )
+
+
+def _suggest(tmp_path: pathlib.Path, *args: str) -> int:
+    return cli.main(
+        [
+            "--config",
+            str(tmp_path / "varda.toml"),
+            "bind",
+            "suggest",
+            str(tmp_path / "t.yaml"),
+            *args,
+        ]
+    )
+
+
+def test_suggest_writes_only_what_is_accepted(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing is written without asking; then a line per binding.
+
+    The file keeps its comment and layout, the binding goes after the
+    description, and `varda check` no longer asks for what was bound.
+    """
+    against(tmp_path, _unbound_star())
+    path = tmp_path / "t.yaml"
+    path.write_text(
+        "# The shipments, bound by proposal.\n"
+        + path.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    before = path.read_text(encoding="utf-8")
+    capsys.readouterr()
+    assert _suggest(tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "FctShipment.carrier_key: slot_uri acmeo:hasCarrier  " in out
+    assert "write them with --apply" in out
+    assert path.read_text(encoding="utf-8") == before
+    assert _suggest(tmp_path, "--accept", "FctShipment.nothing") == 2
+    assert (
+        _suggest(
+            tmp_path,
+            "--accept",
+            "FctShipment",
+            "--accept",
+            "FctShipment.tracking_number",
+        )
+        == 0
+    )
+    assert "wrote" in capsys.readouterr().out
+    after = path.read_text(encoding="utf-8")
+    assert after.startswith("# The shipments, bound by proposal.")
+    assert (
+        "  FctShipment:\n    class_uri: acmeo:Shipment\n    annotations:\n"
+        in after
+    )
+    assert (
+        "      tracking_number:\n        slot_uri: acmeo:trackingNumber\n"
+        in after
+    )
+    assert [x for x in after.splitlines() if x not in before.splitlines()] == [
+        "    class_uri: acmeo:Shipment",
+        "        slot_uri: acmeo:trackingNumber",
+    ]
+    assert _suggest(tmp_path, "--apply") == 0
+    config = Config.load(tmp_path / "varda.toml")
+    model = api.load(path, Registry.of(config=config))
+    plan = suggest_module.plan(model, model.registry.bind)
+    assert plan.found == ()
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["classes"][
+        "FctShipment"
+    ]["attributes"]["total_gross_weight_kg"]["close_mappings"] == [
+        "acmeo:grossWeight"
+    ]
+
+
+def test_suggest_leaves_what_it_cannot_write_in_place() -> None:
+    """An inline mapping, or an element the file doesn't hold, is listed."""
+    proposal = suggest_module.Suggestion(
+        "T.c", "T", "c", "slot_uri", f"{ONT}x", "acmeo:x", "x", "because"
+    )
+    inline = "classes:\n  T:\n    attributes:\n      c: {range: string}\n"
+    text, written, left = suggest_module.apply(inline, [proposal])
+    assert (text, written, left) == (inline, (), (proposal,))
+    elsewhere = (
+        "classes:\n  U:\n    attributes:\n      c:\n        range: string\n"
+    )
+    assert suggest_module.apply(elsewhere, [proposal])[2] == (proposal,)
+    block = (
+        "classes:\n  T:  # the table\n    attributes:\n"
+        "      c:\n        range: string\n"
+    )
+    text, written, left = suggest_module.apply(block, [proposal])
+    assert written == (proposal,)
+    assert left == ()
+    assert text.splitlines()[4] == "        slot_uri: acmeo:x"
+
+
+def test_suggest_names_the_term_whose_codes_an_enum_holds(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An enum of a term's codes is its code list: drafts count, retired not."""
+    pinned(tmp_path, _ontology(), enums="")
+    table = dimension()
+    table["attributes"]["mode"] = _attribute(range="ModeCode")
+    path = _bound_schema(tmp_path, {"DimShipment": table})
+    schema = yaml.safe_load(path.read_text(encoding="utf-8"))
+    schema["enums"] = {
+        "ModeCode": {"permissible_values": {"ROAD": {}, "RAIL": {}, "SEA": {}}},
+        "Other": {"permissible_values": {"ROAD": {}, "PIPE": {}}},
+    }
+    path.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    table["attributes"]["other"] = _attribute(range="Other")
+    schema["classes"]["DimShipment"] = table
+    path.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    capsys.readouterr()
+    assert _suggest(tmp_path) == 0
+    out = capsys.readouterr().out
+    assert (
+        "  ModeCode (DimShipment.mode): its values (RAIL, ROAD, SEA) are "
+        'codes of the terms below "Transport mode" (acme:transport-mode), '
+        "which has 4\n"
+        "    varda bind enums acme:transport-mode --name ModeCode\n"
+    ) in out
+    assert "Other (" not in out  # PIPE is retired
+
+
+def test_names_are_read_as_words() -> None:
+    assert suggest_module.words("FctShipmentUnit") == (
+        "fct",
+        "shipment",
+        "unit",
+    )
+    assert suggest_module.words("total_gross_weight_kg") == (
+        "total",
+        "gross",
+        "weight",
+        "kg",
+    )
+    assert suggest_module.words("SKUCode") == ("sku", "code")
+    assert suggest_module.words("Shipments") == ("shipment",)
+    assert suggest_module.words("address") == ("address",)
+
+
+def test_suggest_puts_a_binding_after_the_description() -> None:
+    """Where a person would write it: below the title and description."""
+    proposal = suggest_module.Suggestion(
+        "T", "T", None, "class_uri", f"{ONT}T", "acmeo:T", "T", "because"
+    )
+    text = (
+        "classes:\n"
+        "  T:\n"
+        "    description: >-\n"
+        "      Two lines\n"
+        "      of it.\n"
+        "    attributes:\n"
+        "      c: {}\n"
+    )
+    edited, written, _ = suggest_module.apply(text, [proposal])
+    assert written == (proposal,)
+    assert edited.splitlines()[5] == "    class_uri: acmeo:T"

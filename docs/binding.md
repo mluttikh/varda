@@ -176,6 +176,69 @@ A model without a `[bind]` table isn't asked at all. A table or column that is
 bound *and* marked `varda:unbound` is reported at either level, because one of
 the two is out of date.
 
+## Have bindings proposed
+
+Most of a model's bindings follow from its names and its joins. `varda bind
+suggest` works them out from the pinned digests, for every table and column
+that binds nothing and gives no reason not to, and says why for each:
+
+```console
+$ varda bind suggest model.yaml
+DimCarrier: class_uri acmeo:Carrier  "Carrier" (acmeo:Carrier)
+    its name is the class's: carrier
+DimCarrier.scac: slot_uri dcterms:identifier  "Identifier" (dcterms:identifier)
+    the table's natural key: what identifies a row
+FctShipment.carrier_key: slot_uri acmeo:hasCarrier  "has carrier" (acmeo:hasCarrier)
+    joins DimCarrier, whose rows are Carrier (proposed above); has carrier goes from Shipment to Carrier
+FctShipment.total_gross_weight_kg: close_mappings acmeo:grossWeight  "gross weight" (acmeo:grossWeight)
+    its name has the property's, gross weight, and more: total
+FctInventorySnapshot: close_mappings acme:inventory  "Inventory" (acme:inventory)
+    its name has the term's, inventory, and more: snapshot
+
+code lists, to write from the ontology:
+  TransportModeCode (DimTransportMode.transport_mode_code): its values (AIR, RAIL, ROAD, SEA) are codes of the terms below "Transport mode" (acme:transport-mode)
+    varda bind enums acme:transport-mode --name TransportModeCode
+
+nothing found for 2 tables or columns: FctShipmentUnit, DimParty.country_code
+
+write them with --apply, or the ones you choose with --accept TABLE[.COLUMN]
+```
+
+What it looks for:
+
+- **A foreign key** that joins a table whose rows are a class: the
+  relationship from this table's class to that one, by its domain and range.
+  When two fit, as *has shipper* and *has consignee* both join parties, the
+  one whose name is the column's.
+- **Names**, read as words, without a table's `Dim` or `Fct`, a key's `_key`
+  or a unit at the end. A table named as a class is that class (`class_uri`);
+  one named as a term, or one of its synonyms, is about that term
+  (`exact_mappings`); a `… type` table lists the kinds of a term. A column
+  named as a property holds it (`slot_uri`), if its kind of value fits; when
+  the property's domain is another class, the match is close. A name with
+  more in it, as *total* gross weight or inventory *snapshot*, is a close
+  match (`close_mappings`); *shipment* in *shipment unit* is not, because
+  the table is about units.
+- **What every table has**: its natural key is the identifier
+  (`dcterms:identifier`), a `…_name` the label (`rdfs:label`), a
+  `…_description` the description (`dcterms:description`), when the digest
+  holds them or `[bind] standard` names their vocabulary.
+- **Code lists**: an enum whose values are the codes of the terms below one
+  term is that term's code list. `bind suggest` prints the `varda bind enums`
+  command that writes it from the ontology, in place of the model's own.
+
+Retired entities are never proposed. A draft is, and the reason says so;
+an approved entity that fits as well comes first. A name that fits two
+things equally is left for you.
+
+Nothing is written until you say so. `--apply` writes every proposal,
+`--accept FctShipment.carrier_key` (once for each) the ones you name. Each
+is one line, `slot_uri: acmeo:hasCarrier`, under the element's title and
+description, so your comments and layout stay; one the file holds in
+another form, such as an inline `{range: …}`, or in another file, is
+listed for you to add by hand. Then `varda check` holds the new bindings to
+the digest like any other.
+
 ## Check the bindings
 
 With a digest pinned, `varda check` holds every binding to it. It checks a

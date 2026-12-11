@@ -59,10 +59,11 @@ reason the core can stay small enough to be correct.
 | `bind.py` | ~1120 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
-| `cli.py` | ~775 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
+| `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
+| `cli.py` | ~945 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**12,930 lines of source**: 7,782 of code, 2,493 of docstrings, 796 of
-comment, 1,859 blank. The prose share is deliberate and is house style —
+**13,939 lines of source**: 8,536 of code, 2,589 of docstrings, 840 of
+comment, 1,974 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -70,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 629 tests in 11,269 lines.
+importable is kept to what is meant to be imported. And 636 tests in 11,547 lines.
 
 ### The five seams
 
@@ -634,6 +635,22 @@ same. Several replacements, none, or a binding written in another file are
 listed and left. The files are edited as text, so comments and layout stay;
 a renamed code list term rewrites `codes.yaml` too. `--dry-run` exits `1`
 when there is something to write. *`test_fix_follows_a_rename_and_lists_the_rest`*
+
+**Unreleased — proposing bindings.** `varda bind suggest MODEL` proposes,
+for each table and column that binds nothing and gives no `varda:unbound`
+reason, what it means in the pinned digests, with a reason: the
+relationship a foreign key's join follows (domain and range, then name
+where several fit), a class, term or property by name and synonym (a name
+with more in it a close match, only where the entity's name is the head of
+it or a grain word such as *snapshot* follows), the identifier, label and
+description every table has, and the term whose codes an enum's values are,
+as the `varda bind enums` command to run. Drafts are proposed and say so;
+retired entities never are; two equal fits are left. Nothing is written
+without `--apply` or `--accept`; each accepted binding is one line in the
+model file, read back before it is written. On the termloom example mart
+with its bindings removed, 28 of its 29 proposals are the bindings it had.
+*`test_suggest_proposes_by_join_by_name_and_with_a_reason`*,
+*`test_suggest_writes_only_what_is_accepted`*
 
 ### Next, in the order it is worth doing
 
