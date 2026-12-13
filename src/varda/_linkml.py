@@ -444,6 +444,8 @@ def _column(
         lands_on=_member(ReferencedKey, text(slot, "varda:lands_on")),
         previous_of=None,
         additivity=_additivity(slot, table),
+        minimum_value=_bound(view, slot, chain, "minimum_value"),
+        maximum_value=_bound(view, slot, chain, "maximum_value"),
         semi_additive_keys=(),
         semi_additive_aggregate=_member(
             SemiAdditiveAggregate,
@@ -464,6 +466,33 @@ def _column(
     )
     _set(column, table=table, **{f: _facet(column, f) for f in FACETS})
     return column
+
+
+def _bound(
+    view: SchemaView, slot: Any, chain: tuple[str, ...], which: str
+) -> object:
+    """Read one bound off the column, or off the nearest type declaring it.
+
+    A type may carry one, ``share: {typeof: decimal, minimum_value: 0}``,
+    and SchemaView does not hand it on to the column ranged on it: declared
+    once, it would bound nothing. Nearest first, as the SQL type is found.
+    LinkML's own subclasses of `int`, `float` and `str` are made plain.
+    """
+    found = getattr(slot, which, None)
+    for name in chain:
+        if found is not None:
+            break
+        try:
+            declared = view.get_type(name)
+        except ValueError:
+            continue
+        found = getattr(declared, which, None) if declared else None
+    if found is None or isinstance(found, bool):
+        return found
+    for plain in (int, float, str):
+        if isinstance(found, plain):
+            return plain(found)
+    return found
 
 
 def _role(slot: Any) -> ColumnRole | None:

@@ -19,8 +19,10 @@ half-broken model looks like under ``--force`` is decided once.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING
 
 from .snapshot import ColumnRole, ReferencedKey, SlowlyChangingType
@@ -430,3 +432,72 @@ class Placement:
     def elsewhere(self, table: Table) -> str | None:
         """Say where a table the run does not create is, or ``None``."""
         return None if self.creates(table) else self.imported
+
+
+#: The types a bound is checked on: numbers, and any declared in terms of
+#: one. A bound on text depends on the database's collation, so one `CHECK`
+#: would accept different values on two engines; a date's literal is spelled
+#: differently on each. Neither is checked, and V807 says so.
+NUMBERS = frozenset({"integer", "float", "double", "decimal"})
+
+
+def numeric(column: Column) -> bool:
+    """Flag a column whose bounds Varda checks: a number, not a code."""
+    return column.enum is None and bool(
+        NUMBERS & {t.lower() for t in column.type_chain}
+    )
+
+
+def number(value: object) -> Decimal | None:
+    """Read a declared bound as a number, or ``None`` where it is not one.
+
+    Text that is a number is one, so a bound too long for a float to keep,
+    `"99999999999999.99"`, can be quoted and stays exact. A float is read
+    by its shortest spelling, so `0.1` is 0.1 and not its binary neighbour.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return Decimal(value)
+    if isinstance(value, float):
+        return Decimal(repr(value)) if math.isfinite(value) else None
+    if isinstance(value, str):
+        try:
+            found = Decimal(value.strip())
+        except InvalidOperation:
+            return None
+        return found if found.is_finite() else None
+    return None
+
+
+def bounds(column: Column) -> tuple[Decimal | None, Decimal | None]:
+    """Read the checked minimum and maximum of a number column.
+
+    Nothing for a column that is not a number (V807), for a bound that is
+    not a number (V806), and for both where the minimum is above the
+    maximum (V806 too): a `CHECK` no row can satisfy is a table nothing can
+    be loaded into.
+    """
+    if not numeric(column):
+        return None, None
+    low, high = number(column.minimum_value), number(column.maximum_value)
+    if low is not None and high is not None and low > high:
+        return None, None
+    return low, high
+
+
+def spelled(value: Decimal) -> str:
+    """Write a bound as SQL and Python both read it: plain digits."""
+    return format(value, "f")
+
+
+def within(column: Column) -> str:
+    """Say a column's bounds in words, for a comment or a docs page."""
+    low, high = bounds(column)
+    if low is not None and high is not None:
+        return f"between {spelled(low)} and {spelled(high)}"
+    if low is not None:
+        return f"at least {spelled(low)}"
+    if high is not None:
+        return f"at most {spelled(high)}"
+    return ""

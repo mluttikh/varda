@@ -489,6 +489,12 @@ class Column:
     unbound: UnboundReason | None
     instantiates: tuple[str, ...]
     annotations: Annotations
+    #: LinkML's ``minimum_value`` and ``maximum_value``, as declared on the
+    #: column or else on the nearest type of its chain that declares one,
+    #: and as LinkML read them: a number, or text. ``None`` where neither
+    #: does. Read the checked numbers from :func:`varda.analysis.bounds`.
+    minimum_value: object = None
+    maximum_value: object = None
     table: Table = field(init=False, repr=False)
 
     @property

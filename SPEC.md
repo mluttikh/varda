@@ -38,18 +38,18 @@ reason the core can stay small enough to be correct.
 
 | Module | Lines | Responsibility |
 | --- | --- | --- |
-| `snapshot.py` | ~885 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
-| `analysis.py` | ~430 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
-| `_linkml.py` | ~705 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
+| `snapshot.py` | ~890 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
+| `analysis.py` | ~505 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
+| `_linkml.py` | ~730 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
 | `ext.py` | ~545 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
 | `registry.py` | ~1165 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
 | `api.py` | ~470 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~3045 | The 80 core rules. |
-| `gen_sql.py` | ~985 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
+| `rules.py` | ~3110 | The 82 core rules. |
+| `gen_sql.py` | ~1020 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~260 | Markdown reference. |
-| `gen_sqlalchemy.py` | ~905 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
-| `gen_assertions.py` | ~230 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
+| `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
+| `gen_assertions.py` | ~260 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_bindings.py` | ~290 | The binding manifest, `bindings.json`: what each table and column means, for the ontology's side to read. |
 | `gen_comments.py` | ~360 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned ontology. |
@@ -62,8 +62,8 @@ reason the core can stay small enough to be correct.
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
 | `cli.py` | ~1020 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**15,646 lines of source**: 9,522 of code, 2,976 of docstrings, 990 of
-comment, 2,158 blank. The prose share is deliberate and is house style —
+**15,940 lines of source**: 9,710 of code, 3,040 of docstrings, 998 of
+comment, 2,192 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 21 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 778 tests in 13,820 lines.
+importable is kept to what is meant to be imported. And 791 tests in 14,067 lines.
 
 ### The five seams
 
@@ -917,6 +917,30 @@ marks it "(the table's default)". 80 rules and 21 annotations.
 *`test_a_table_may_make_its_unclassified_measures_non_additive`*,
 *`test_a_default_that_would_let_a_measure_be_summed_is_refused`*,
 *`test_a_default_additivity_belongs_on_a_fact_or_bridge`*
+
+**Unreleased — bounds on number columns.** LinkML's `minimum_value` and
+`maximum_value` were dropped by every generator without a word, so a
+model saying a share lies between 0 and 1 produced tables that took 7.
+Varda now reads them on a number column, or else on the nearest type of
+its chain that declares one: SchemaView does not hand a type's bound to its
+columns. They are checked as a code list is. Under `enforced` there is a
+`CHECK ("share" BETWEEN 0 AND 1)` where the engine has `CHECK`, and an
+`sa.CheckConstraint` with `between()` in the module, so the two build one
+catalog. `assertions.sql` counts the rows outside at every level, and the
+DDL says so in a comment wherever no `CHECK` is declared. The module's
+`info` gains `minimum_value` and `maximum_value`, and the docs page names
+the bounds. A bound is written as its digits, so `0.1` stays 0.1, and a
+quoted one keeps more digits than a float would. New **V806** (error)
+refuses a bound that is not a number, or a minimum above the maximum. New
+**V807** (warning) says a bound on anything but a number reaches no file:
+text orders by collation, and a date's literal differs per engine. The
+retail example bounds `allocation_factor` from 0 to 1. 82 rules.
+*`test_a_bound_is_a_check_the_database_keeps`*,
+*`test_a_bound_left_to_the_loader_is_queried_and_said`*,
+*`test_a_bound_on_a_type_bounds_every_column_of_it`*,
+*`test_the_module_checks_a_bound_as_the_ddl_does`*,
+*`test_a_bound_that_cannot_be_checked_is_refused`*,
+*`test_a_bound_on_anything_but_a_number_is_said_to_be_unchecked`*
 
 ### Next, in the order it is worth doing
 

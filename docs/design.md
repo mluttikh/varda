@@ -543,6 +543,28 @@ them. A measure's own additivity still wins. Each measure reads as having
 its additivity, so no generator and no extension needs to know about the
 default; the docs page says which ones took it.
 
+## Why a bound is LinkML's, and checked on numbers only
+
+LinkML already has `minimum_value` and `maximum_value`, so Varda reads
+those rather than adding vocabulary, as it reads `unit`. Until it did,
+the model stated a bound and every generated file dropped it without a
+word. A bound declared on a type reaches every column of that type, which
+SchemaView does not do by itself.
+
+A bound is a claim about data, so it follows a code list exactly: a `CHECK`
+under `enforced` where the engine has one, a query in the assertions at
+every level, a comment in the DDL wherever no `CHECK` is declared, and
+`info` in the module. The DDL writes `BETWEEN` and the module
+`between()`, so the two state one condition.
+
+Only numbers. LinkML allows a bound on any range, but on text the order
+is the database's collation, so one `CHECK` accepts different values on
+PostgreSQL and SQL Server. A date's literal is spelled differently on
+every engine. A bound on either is a warning saying no file carries it,
+rather than a `CHECK` that means different things in different places.
+A bound that is not a number, or a minimum above the maximum, is an error:
+no row could satisfy the `CHECK`.
+
 ## Why uniqueness is LinkML's and roles are Varda's
 
 A role says what part a column plays: the business identity a loader matches
@@ -1178,7 +1200,7 @@ The [vocabulary](reference/vocabulary.md), [rules](reference/rules.md) and
 [command line](reference/cli.md) pages are built from the package at
 docs-build time and never committed.
 
-A hand-written table of eighty rules disagrees with the code within two
+A hand-written table of eighty-two rules disagrees with the code within two
 releases, and the disagreement is invisible because both halves look
 authoritative. Reading the same registry `varda check` reads means the docs
 and the tool cannot give different answers.

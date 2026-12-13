@@ -75,6 +75,35 @@ the lines of one transaction and has no attributes worth a table.
 The versioning roles and the **durable key** belong to
 [history](#history-what-happens-when-a-value-changes), below.
 
+### Bounds
+
+A number column may say the lowest and highest values it holds, with
+LinkML's own `minimum_value` and `maximum_value`, on the column or on its
+type:
+
+```yaml
+types:
+  share:
+    typeof: decimal
+    minimum_value: 0
+    maximum_value: 1
+```
+
+Every column ranged on `share` then lies between 0 and 1, and a column's
+own bound overrides its type's. Under `--constraints enforced` the DDL and
+the SQLAlchemy module declare it as a `CHECK`, so a load with a share of 7
+fails. `sql/assertions.sql` counts the rows outside the bounds at every
+level, and the DDL says so in a comment where it declares no `CHECK`: under
+`asserted`, and on Snowflake, which has none. The module's `info` holds
+both bounds, and the docs page names them.
+
+A bound with more digits than a float keeps, such as
+`99999999999999.99`, should be quoted in the YAML so it stays exact.
+
+Only numbers ([`V807`](reference/rules.md#v807) warns about any other).
+Text orders by the database's collation, so one `CHECK` would accept
+different values on two engines, and each engine writes a date differently.
+
 ### Column order
 
 A table's columns are in the order LinkML gives them: the class's own

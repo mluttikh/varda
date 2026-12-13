@@ -665,6 +665,35 @@ def _check_line(column: Column) -> str:
     )
 
 
+def bounded(table: Table) -> list[Column]:
+    """List the table's number columns with a bound to check."""
+    return [c for c in table.columns if analysis.bounds(c) != (None, None)]
+
+
+def within(column: Column, name: str) -> str:
+    """Render a column's bounds as a condition on ``name``.
+
+    `BETWEEN` for both, which SQLAlchemy's `between` renders too, so the
+    DDL and the module state one condition rather than two that agree.
+    """
+    low, high = analysis.bounds(column)
+    if low is not None and high is not None:
+        return (
+            f"{name} BETWEEN {analysis.spelled(low)} "
+            f"AND {analysis.spelled(high)}"
+        )
+    if low is not None:
+        return f"{name} >= {analysis.spelled(low)}"
+    if high is not None:
+        return f"{name} <= {analysis.spelled(high)}"
+    return ""
+
+
+def _bound_line(column: Column) -> str:
+    """Render one number column's bounds as a constraint."""
+    return f"CHECK ({within(column, quoted(column.physical))})"
+
+
 def _coded(table: Table, natives: Mapping[str, str]) -> list[Column]:
     """List the table's columns ranged on an enum with codes to check.
 
@@ -703,6 +732,7 @@ def _claims(
         ]
     if rule.checks and sql.checks:
         out += [_check_line(c) for c in _coded(table, natives)]
+        out += [_bound_line(c) for c in bounded(table)]
     return out
 
 
@@ -795,6 +825,11 @@ def _unchecked(
     for column in _coded(table, natives):
         out += _comment(
             f"{column.physical} holds a code of {column.range}; {why}, so "
+            "the assertions check it."
+        )
+    for column in bounded(table):
+        out += _comment(
+            f"{column.physical} lies {analysis.within(column)}; {why}, so "
             "the assertions check it."
         )
     return out
