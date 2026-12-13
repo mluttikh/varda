@@ -94,6 +94,35 @@ That is Varda's own validator policing *your* vocabulary — which is what
 makes writing an extension worth doing rather than just agreeing on a
 convention in a wiki.
 
+An enum and its values take annotations too, with `applies_to: enum` and
+`applies_to: permissible_value`. Use them for what a code list needs to
+carry that LinkML has no slot for, such as the spelling a source system
+sends for each code:
+
+```yaml
+  AcmeCodeAnnotations:
+    annotations:
+      acme:applies_to: permissible_value
+    attributes:
+      source_value:
+        multivalued: true
+```
+
+```yaml title="mart.yaml"
+enums:
+  TransportMode:
+    permissible_values:
+      ROAD:
+        annotations:
+          acme:source_value: [R, Road]
+```
+
+They are checked by the same rules as a table's. A finding names the enum
+as `TransportMode` and a value as `TransportMode.ROAD`. In the snapshot,
+`Enumeration.annotations` and `PermissibleValue.annotations` hold them, so
+your own generator can read them. The `sqlalchemy` module does not carry
+them, because an enum has no `info`.
+
 It reaches runtime too. The `sqlalchemy` generator copies every annotation an
 active profile declares into the `info` of its table or column, under
 `extensions` and then the prefix, so code holding `python/mart.py` reads

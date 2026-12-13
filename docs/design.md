@@ -349,7 +349,8 @@ required or not.
 
 Which is the mechanism this profile already is. `TableAnnotations` and
 `ColumnAnnotations` declare attributes with ranges and requiredness;
-`varda:applies_to` says which kind of object each governs; the registry reads
+`varda:applies_to` says which kind of object each governs — a table, a
+column, an enum or one of its values; the registry reads
 them; `V001` refuses a tag they do not declare and `V004` refuses a shape
 they do not describe. Varda built the pattern the language sanctions, and for
 three releases did not write the line that says so:

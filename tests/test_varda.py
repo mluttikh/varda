@@ -111,7 +111,7 @@ from varda.gen_sql import GenerationError
 from varda.gen_sql import generate as generate_sql
 from varda.registry import PROFILE, TYPES, Config, Registry
 from varda.rules import REPORTED_ELSEWHERE
-from varda.snapshot import table_of
+from varda.snapshot import Enumeration, PermissibleValue, table_of
 
 if TYPE_CHECKING:
     import enum as enum_module
@@ -8595,7 +8595,8 @@ def test_every_finding_names_a_table_the_model_has(
     unattributed = sorted(
         f"{f.code}: {f.subject}"
         for f in found
-        if table_of(f.subject) not in model.tables
+        if isinstance(f.subject, Enumeration | PermissibleValue)
+        or table_of(f.subject) not in model.tables
         or str(f.subject).split(".", 1)[0] != table_of(f.subject).name
     )
     assert not unattributed
@@ -9950,6 +9951,231 @@ def test_the_sqlalchemy_module_checks_the_codes(tmp_path: pathlib.Path) -> None:
         weaker = gen_sqlalchemy.generate(model, level=level)
         assert "CheckConstraint" not in weaker
         assert '"codes_unenforced": ["mode"]' in weaker, level
+
+
+# ---------------------------------------------------------------------------
+# Annotations on an enum and its values
+# ---------------------------------------------------------------------------
+
+_SOURCE_PROFILE = """
+    id: https://example.org/src
+    name: src
+    prefixes:
+      linkml: https://w3id.org/linkml/
+      src: https://example.org/src/
+    default_prefix: src
+    default_range: string
+    imports: [linkml:types]
+    classes:
+      SrcEnumAnnotations:
+        annotations:
+          src:applies_to: enum
+        attributes:
+          system:
+            required: true
+      SrcValueAnnotations:
+        annotations:
+          src:applies_to: permissible_value
+        attributes:
+          source_value:
+            multivalued: true
+          rank:
+            range: integer
+          kind:
+            range: ValueKind
+    enums:
+      ValueKind:
+        permissible_values:
+          PRIMARY: {}
+          LEGACY: {}
+"""
+
+
+def _source(tmp_path: pathlib.Path) -> Extension:
+    """Build an extension whose profile annotates enums and their values."""
+    path = tmp_path / "src.yaml"
+    path.write_text(textwrap.dedent(_SOURCE_PROFILE).strip(), encoding="utf-8")
+    return _bare("src", "src", profile=path)
+
+
+def _sourced(
+    tmp_path: pathlib.Path,
+    enum: dict[str, Any],
+    values: dict[str, dict[str, Any]],
+    **extra: Any,
+) -> Model:
+    """Load `coded`'s model with these annotations on `TransportMode`.
+
+    ``values`` maps a code to its value's annotations; ``extra`` goes on
+    the enum beside them, as LinkML's own metaslots.
+    """
+    coded(tmp_path)
+    path = tmp_path / "t.yaml"
+    schema = yaml.safe_load(path.read_text(encoding="utf-8"))
+    schema["prefixes"]["src"] = "https://example.org/src/"
+    declared = schema["enums"]["TransportMode"]
+    declared.update(extra, annotations=enum)
+    for code, tagged in values.items():
+        declared["permissible_values"][code] = {"annotations": tagged}
+    path.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    return load(path, _source(tmp_path))
+
+
+def test_an_enum_and_its_values_carry_their_annotations(
+    tmp_path: pathlib.Path,
+) -> None:
+    """In the snapshot, where a generator — an extension's too — reads them.
+
+    LinkML read them and the snapshot dropped them, so no generator could
+    reach a value's source spelling however its extension declared it. A
+    column ranged on the enum holds the model's own, not a copy.
+    """
+    model = _sourced(
+        tmp_path,
+        {"src:system": "erp"},
+        {"ROAD": {"src:source_value": ["R", "Road"], "src:rank": 1}},
+    )
+    enum = model.enum("TransportMode")
+    assert enum is not None
+    assert enum.annotations["src:system"] == "erp"
+    road = enum.value("ROAD")
+    assert road is not None
+    assert road.annotations["src:source_value"] == ["R", "Road"]
+    assert road.enum is enum
+    assert str(road) == "TransportMode.ROAD"
+    assert _mode(model).enum is enum
+    assert codes(model) == set()
+
+
+def test_annotations_on_an_enum_are_checked_as_a_tables_are(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Each rule a table's annotations meet, met by an enum's and a value's.
+
+    `varda:max_length: oops` on a value used to pass with no finding at all.
+    """
+    model = _sourced(
+        tmp_path,
+        {"src:sytem": "erp"},
+        {
+            "ROAD": {"src:rank": "first", "varda:max_length": "oops"},
+            "SEA": {"src:kind": "BOGUS"},
+            "AIR": {"src:rank": [1, 2]},
+        },
+    )
+    said = sorted((f.code, str(f.subject), f.message) for f in findings(model))
+    assert said == [
+        (
+            "V001",
+            "TransportMode",
+            (
+                "unknown enum annotation 'src:sytem'; declare it in src.yaml "
+                "or fix the typo"
+            ),
+        ),
+        (
+            "V001",
+            "TransportMode.ROAD",
+            (
+                "unknown permissible value annotation 'varda:max_length'; "
+                "declare it in varda.yaml or fix the typo"
+            ),
+        ),
+        (
+            "V002",
+            "TransportMode.SEA",
+            (
+                "src:kind is 'BOGUS', which is not a value of ValueKind; "
+                "expected one of PRIMARY, LEGACY"
+            ),
+        ),
+        (
+            "V006",
+            "TransportMode",
+            "no src:system; src.yaml requires it on every enum",
+        ),
+        (
+            "V007",
+            "TransportMode.AIR",
+            "src:rank is a list; it takes one integer",
+        ),
+        (
+            "V007",
+            "TransportMode.ROAD",
+            "src:rank is 'first', which is not a whole number",
+        ),
+    ]
+
+
+def test_an_enum_names_the_class_that_governs_it(
+    tmp_path: pathlib.Path,
+) -> None:
+    """LinkML's `instantiates`, read off an enum and checked as a table's."""
+    right = _sourced(
+        tmp_path,
+        {"src:system": "erp"},
+        {},
+        instantiates=["src:SrcEnumAnnotations"],
+    )
+    assert codes(right) == set()
+    wrong = _sourced(
+        tmp_path,
+        {"src:system": "erp"},
+        {},
+        instantiates=["src:SrcValueAnnotations"],
+    )
+    [found] = findings(wrong)
+    assert found.code == "V005"
+    assert "governs a permissible value and this is an enum" in found.message
+
+
+def test_an_imported_enums_findings_name_its_file(
+    tmp_path: pathlib.Path,
+) -> None:
+    """As an imported table's do, and `--skip-imported` leaves them out."""
+    codes_file = tmp_path / "codes.yaml"
+    codes_file.write_text(
+        yaml.safe_dump(
+            {
+                "id": "https://example.org/codes",
+                "name": "codes",
+                "prefixes": {"linkml": "https://w3id.org/linkml/"},
+                "imports": ["linkml:types"],
+                "enums": {
+                    "Mode": {
+                        "permissible_values": {
+                            "SEA": {"annotations": {"varda:nonsense": 1}}
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    table = dimension()
+    table["attributes"]["mode"] = {
+        "range": "Mode",
+        "annotations": {"varda:role": "ATTRIBUTE"},
+    }
+    model = build(tmp_path, {"DimShipment": table}, imports=["codes"])
+    enum = model.enum("Mode")
+    assert enum is not None
+    assert enum.origin == "codes.yaml"
+    [found] = findings(model)
+    assert (found.code, str(found.subject)) == ("V001", "Mode.SEA")
+    assert found.origin == "codes.yaml"
+    assert findings(model, skip_imported=True) == []
+
+
+def test_ext_command_lists_enum_annotations(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Each target the profile annotates, the long one under a short label."""
+    registry = Registry.of(_source(tmp_path))
+    assert cli.main(["ext", "src"], registry=registry) == 0
+    out = capsys.readouterr().out
+    assert "    enum        src:system" in out
+    assert "    enum value  src:kind, src:rank, src:source_value" in out
 
 
 # ---------------------------------------------------------------------------

@@ -38,14 +38,14 @@ reason the core can stay small enough to be correct.
 
 | Module | Lines | Responsibility |
 | --- | --- | --- |
-| `snapshot.py` | ~790 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
+| `snapshot.py` | ~870 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
 | `analysis.py` | ~385 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
-| `_linkml.py` | ~610 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
+| `_linkml.py` | ~650 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
 | `ext.py` | ~535 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
 | `registry.py` | ~965 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
 | `api.py` | ~470 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~2955 | The 78 core rules. |
+| `rules.py` | ~2990 | The 78 core rules. |
 | `gen_sql.py` | ~885 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~255 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~890 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
@@ -60,10 +60,10 @@ reason the core can stay small enough to be correct.
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
-| `cli.py` | ~990 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
+| `cli.py` | ~995 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**14,978 lines of source**: 9,176 of code, 2,785 of docstrings, 940 of
-comment, 2,077 blank. The prose share is deliberate and is house style —
+**15,068 lines of source**: 9,215 of code, 2,802 of docstrings, 957 of
+comment, 2,094 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 706 tests in 12,773 lines.
+importable is kept to what is meant to be imported. And 711 tests in 12,999 lines.
 
 ### The five seams
 
@@ -782,6 +782,29 @@ answered the same question for one generator.
 *`test_output_moves_each_file_of_a_generator_that_writes_several`*,
 *`test_output_refuses_a_move_that_cannot_work`*,
 *`test_output_refuses_a_move_onto_a_file_left_under_out`*
+
+**Unreleased — annotations on an enum and its values.** LinkML read
+annotations on an enum or a permissible value, and the snapshot dropped
+them, so nothing checked them and no generator could read them:
+`varda:max_length: oops` on a value passed with no finding. A profile may
+now declare annotation classes with `applies_to: enum` and `applies_to:
+permissible_value`. The V0xx rules walk them like a table's and a
+column's: V001 for an undeclared tag, V002 for a value outside its enum,
+V003 for an unknown prefix, V004 for a stray field, V005 for
+`instantiates`, V006 for a required one missing, and V007 for the wrong
+type. `Enumeration` gains `annotations`, `instantiates` and `origin`.
+`PermissibleValue` gains `annotations`, `instantiates` and `enum`, its
+enum. Both are `Element`s, rendered `TransportMode` and
+`TransportMode.ROAD`. An imported enum's findings name its file, and
+`--skip-imported` leaves them out. A column ranged on an enum holds the
+model's own `Enumeration`, not a copy. Varda declares nothing for either
+target, so any `varda:` annotation there is now an error, and a prefix
+no extension owns is now V003's warning there too. This is the generic
+half of a request for Python enums whose value is a source system's
+spelling. An extension can now declare that and generate it.
+*`test_an_enum_and_its_values_carry_their_annotations`*,
+*`test_annotations_on_an_enum_are_checked_as_a_tables_are`*,
+*`test_an_imported_enums_findings_name_its_file`*
 
 ### Next, in the order it is worth doing
 

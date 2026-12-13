@@ -353,7 +353,7 @@ class Unit:
         return None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class PermissibleValue:
     """One value of an enum, and the concept it stands for if it names one."""
 
@@ -363,9 +363,18 @@ class PermissibleValue:
     #: LinkML's ``meaning``, as written.
     meaning: str | None
     mappings: Mappings
+    instantiates: tuple[str, ...] = ()
+    #: Every annotation on the value, an extension's included, which a
+    #: profile declares with `applies_to: permissible_value`.
+    annotations: Annotations = field(default_factory=lambda: Annotations({}))
+    enum: Enumeration = field(init=False, repr=False)
+
+    def __str__(self) -> str:
+        """Render as ``Enum.code``, which is how findings name a value."""
+        return f"{self.enum.name}.{self.text}"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Enumeration:
     """An enum the schema declares or imports.
 
@@ -382,6 +391,26 @@ class Enumeration:
     #: LinkML's ``enum_uri``, as written, or ``None`` when none was.
     uri: str | None
     values: tuple[PermissibleValue, ...]
+    #: The file this enum was declared in, when it arrived through
+    #: ``imports:``, as a table's is; ``None`` when this model declared it.
+    origin: str | None = None
+    instantiates: tuple[str, ...] = ()
+    #: Every annotation on the enum, an extension's included, which a
+    #: profile declares with `applies_to: enum`.
+    annotations: Annotations = field(default_factory=lambda: Annotations({}))
+
+    def __post_init__(self) -> None:
+        """Point each value back at its enum, as a column at its table."""
+        for value in self.values:
+            object.__setattr__(value, "enum", self)
+
+    @property
+    def is_imported(self) -> bool:
+        return self.origin is not None
+
+    def __str__(self) -> str:
+        """Render as the enum's name, which is how findings name an enum."""
+        return self.name
 
     def value(self, text: str) -> PermissibleValue | None:
         """Look up one permissible value by its text."""
@@ -813,12 +842,29 @@ class Model:
         return tuple(t for t in self.tables if t.is_bridge)
 
 
-#: Anything a finding may be about. Each renders the way a reader finds it,
-#: and every one but a table renders as `Table.name` — which is what lets a
-#: report say which file a finding belongs to without asking the rule.
-Element = Table | Column | Hierarchy | UniqueKey
+#: What belongs to a table. Every one but a table renders as `Table.name`.
+TableElement = Table | Column | Hierarchy | UniqueKey
+
+#: Anything a finding may be about. Each renders the way a reader finds it:
+#: a table's parts as `Table.name`, an enum by its name, and its values as
+#: `Enum.code` — which is what lets a report say which file a finding
+#: belongs to without asking the rule.
+Element = TableElement | Enumeration | PermissibleValue
 
 
-def table_of(element: Element) -> Table:
+def table_of(element: TableElement) -> Table:
     """Name the table an element belongs to."""
     return element if isinstance(element, Table) else element.table
+
+
+def origin_of(element: Element) -> str | None:
+    """Name the file an element was imported from, or ``None`` if this one.
+
+    A table's parts come from its table's file, and an enum's values from
+    the enum's.
+    """
+    if isinstance(element, Enumeration):
+        return element.origin
+    if isinstance(element, PermissibleValue):
+        return element.enum.origin
+    return table_of(element).origin

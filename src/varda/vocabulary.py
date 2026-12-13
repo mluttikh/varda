@@ -18,7 +18,9 @@ if TYPE_CHECKING:
 
     from .ext import Extension
 
-Target = Literal["table", "column"]
+#: What an annotation class may govern, as `applies_to` names it: a class
+#: of the model, one of its slots, an enum, or one value of an enum.
+Target = Literal["table", "column", "enum", "permissible_value"]
 TARGETS: tuple[Target, ...] = get_args(Target)
 
 #: What a declared range turned out to be.

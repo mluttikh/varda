@@ -43,7 +43,7 @@ from .snapshot import (
 )
 
 if TYPE_CHECKING:
-    from .snapshot import Column, Element, Hierarchy, Level, Model, Table
+    from .snapshot import Column, Hierarchy, Level, Model, Table, TableElement
 
 
 @dataclass(frozen=True, eq=False)
@@ -54,7 +54,7 @@ class Determines:
     both: a null on either side is not part of the claim.
     """
 
-    subject: Element
+    subject: TableElement
     statement: str
     determinant: tuple[Column, ...]
     dependent: tuple[Column, ...]
@@ -69,7 +69,7 @@ class PeriodNonEmpty:
     A null ``end`` is open and never empty.
     """
 
-    subject: Element
+    subject: TableElement
     statement: str
     start: Column
     end: Column
@@ -84,7 +84,7 @@ class PeriodsDisjoint:
     the same instant are left to a unique key, which says so more plainly.
     """
 
-    subject: Element
+    subject: TableElement
     statement: str
     key: tuple[Column, ...]
     start: Column
@@ -95,7 +95,7 @@ class PeriodsDisjoint:
 class AtMostOneFlagged:
     """No two rows sharing ``key`` both have ``flag`` set."""
 
-    subject: Element
+    subject: TableElement
     statement: str
     key: tuple[Column, ...]
     flag: Column
@@ -105,7 +105,7 @@ class AtMostOneFlagged:
 class FlaggedIsLatest:
     """No flagged row has a later row, by ``order``, sharing its ``key``."""
 
-    subject: Element
+    subject: TableElement
     statement: str
     key: tuple[Column, ...]
     flag: Column
@@ -121,7 +121,7 @@ class Requires:
     column holding it may be absent in a row that holds no level below it.
     """
 
-    subject: Element
+    subject: TableElement
     statement: str
     given: tuple[Column, ...]
     required: tuple[Column, ...]
@@ -134,7 +134,7 @@ class Differs:
     A member that is its own parent, read through a self-referencing key.
     """
 
-    subject: Element
+    subject: TableElement
     statement: str
     left: Column
     right: Column
@@ -148,7 +148,7 @@ class Reflexive:
     no such row is one the closure lost.
     """
 
-    subject: Element
+    subject: TableElement
     statement: str
     left: Column
     right: Column
@@ -162,7 +162,7 @@ class Distance:
     to anything else.
     """
 
-    subject: Element
+    subject: TableElement
     statement: str
     start: Column
     end: Column
