@@ -62,8 +62,8 @@ reason the core can stay small enough to be correct.
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
 | `cli.py` | ~1005 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**15,396 lines of source**: 9,405 of code, 2,887 of docstrings, 972 of
-comment, 2,132 blank. The prose share is deliberate and is house style —
+**15,410 lines of source**: 9,411 of code, 2,892 of docstrings, 972 of
+comment, 2,135 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 730 tests in 13,292 lines.
+importable is kept to what is meant to be imported. And 732 tests in 13,298 lines.
 
 ### The five seams
 

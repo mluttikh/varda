@@ -324,7 +324,7 @@ def _imported(where: str, value: str, base: pathlib.Path) -> pathlib.Path:
             msg = f"{where} names package {package!r} but no schema in it"
             raise ExtensionError(msg)
         candidates = [pathlib.Path(r) / inside for r in roots]
-    elif pathlib.PurePath(stem).is_absolute() or stem.startswith("~"):
+    elif _rooted(stem):
         msg = (
             f"{where} is {value!r}, an absolute path, which is wrong on "
             f"every other machine; write it relative to varda.toml, or as "
@@ -339,6 +339,20 @@ def _imported(where: str, value: str, base: pathlib.Path) -> pathlib.Path:
     shown = candidates[0].with_name(candidates[0].name + ".yaml")
     msg = f"{where} is {value!r}, and there is no {shown}"
     raise ExtensionError(msg)
+
+
+def _rooted(path: str) -> bool:
+    """Flag a path that does not start from ``varda.toml``'s directory.
+
+    Rooted or with a drive by either system's reading, whichever this one
+    is: `/srv/models` is not absolute to Windows, which puts it on the
+    current drive, and is wrong on every other machine all the same.
+    """
+    return (
+        bool(pathlib.PurePosixPath(path).anchor)
+        or bool(pathlib.PureWindowsPath(path).anchor)
+        or path.startswith("~")
+    )
 
 
 def _package_roots(where: str, package: str) -> list[str]:

@@ -9041,7 +9041,11 @@ def test_a_model_imports_a_schema_by_a_path_relative_to_the_config(
     config = str(path.parent / "varda.toml")
     assert cli.main(["--config", config, "importmap", "--json"]) == 0
     listed = json.loads(capsys.readouterr().out)
-    assert listed["core"].endswith("core_models/linkml/core")
+    assert pathlib.Path(listed["core"]).parts[-3:] == (
+        "core_models",
+        "linkml",
+        "core",
+    )
 
 
 @pytest.mark.parametrize(
@@ -9053,6 +9057,8 @@ def test_a_model_imports_a_schema_by_a_path_relative_to_the_config(
         ("../nowhere/core", "and there is no"),
         ("/srv/models/core", "an absolute path"),
         ("~/models/core", "an absolute path"),
+        ("C:/models/core", "an absolute path"),
+        ("//server/models/core", "an absolute path"),
     ],
 )
 def test_an_importmap_entry_that_finds_nothing_is_refused(
