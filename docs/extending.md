@@ -129,6 +129,24 @@ active profile declares into the `info` of its table or column, under
 `table.info["extensions"]["acme"]["cost_center"]` with no Varda installed.
 [The `info` contract](sqlalchemy-info.md) lists every key.
 
+The same annotations appear on the generated docs page, `docs/model.md`.
+A table's are listed under **Extension annotations**, in a table of their
+own after its facts:
+
+```markdown
+| Annotation | Value |
+| --- | --- |
+| `acme:cost_center` | CC-4471 |
+| `acme:retention_days` | 90 |
+```
+
+A column's are in its Notes, before its description, such as
+`` `acme:sensitivity` restricted ``. A list is joined with commas, and a
+structured value is written as its fields, `team: data, escalation: pager`.
+The page shows exactly what `info` carries: only annotations an active
+profile declares, and none under a prefix no installed extension owns.
+A page laid out your own way is still a generator of your own.
+
 ## Adding rules
 
 An extension with code behind it imports `varda.ext` and nothing else. Every

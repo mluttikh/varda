@@ -282,7 +282,7 @@ level first:
 Regenerate, and `out/docs/model.md` gains a line:
 
 ```
-**Drill path** (geography): `country` → `region` → `customer_id`
+- **Drill path** (geography): `country` → `region` → `customer_id`
 ```
 
 Varda checks that the levels are real columns, distinct, at least two of

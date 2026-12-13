@@ -8,6 +8,7 @@ the most prominent position it can have.
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import TYPE_CHECKING
 
 from . import analysis
@@ -21,6 +22,7 @@ from .snapshot import (
 if TYPE_CHECKING:
     from .ext import Context
     from .snapshot import Column, Hierarchy, Level, Model, Table
+    from .vocabulary import Vocabulary
 
 #: Below this, a level identifies itself and there is nothing to qualify.
 IDENTITY_IS_COMPOUND = 2
@@ -56,6 +58,55 @@ def _cell(text: str) -> str:
     holding one stays one cell.
     """
     return " ".join(text.split()).replace("|", "\\|")
+
+
+def _shown(value: object) -> str:
+    """Write an extension's value as text a reader takes in at a glance.
+
+    A list joined with commas, a structured value as its fields, a date in
+    ISO 8601 and a flag as YAML writes it. Not escaped here: the caller
+    puts it in a cell.
+    """
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (dt.date, dt.time)):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return ", ".join(f"{k}: {_shown(v)}" for k, v in value.items())
+    if isinstance(value, list):
+        return ", ".join(_shown(v) for v in value)
+    return str(value)
+
+
+def _tagged(prefix: str, values: dict[str, object]) -> list[tuple[str, str]]:
+    """Pair each of one extension's annotations with its value, as text."""
+    return [(f"`{prefix}:{n}`", _shown(v)) for n, v in values.items()]
+
+
+def _extended(table: Table, vocabulary: Vocabulary) -> list[str]:
+    """Render a table's extension annotations as a table of their own.
+
+    A table rather than more lines among the facts: an organization's
+    catalogue may put six or more on every table, and a line apiece runs
+    into one paragraph. What :func:`varda.analysis.extension_annotations`
+    chooses, which is what the module's ``info`` carries.
+    """
+    found = analysis.extension_annotations(table, "table", vocabulary)
+    rows = [
+        f"| {tag} | {_cell(text)} |"
+        for prefix, values in found.items()
+        for tag, text in _tagged(prefix, values)
+    ]
+    if not rows:
+        return []
+    return [
+        "**Extension annotations:**",
+        "",
+        "| Annotation | Value |",
+        "| --- | --- |",
+        *rows,
+        "",
+    ]
 
 
 def _semi_additive(column: Column, phrase: str) -> str:
@@ -102,7 +153,7 @@ def _summed(column: Column, additivity: Additivity) -> str:
     return phrase
 
 
-def _columns(table: Table) -> list[str]:
+def _columns(table: Table, vocabulary: Vocabulary) -> list[str]:
     rows = [
         "| Column | Role | Type | Notes |",
         "| --- | --- | --- | --- |",
@@ -126,6 +177,14 @@ def _columns(table: Table) -> list[str]:
             if column.scale is not None:
                 kept += f", {column.scale} after the point"
             notes.append(kept)
+        # Before the description, with the other facts: a column's own
+        # classification is what a reader scans the column for.
+        found = analysis.extension_annotations(column, "column", vocabulary)
+        notes += [
+            f"{tag} {text}"
+            for prefix, values in found.items()
+            for tag, text in _tagged(prefix, values)
+        ]
         if column.description:
             notes.append(column.description)
         cells = (
@@ -204,7 +263,7 @@ def _path(hierarchy: Hierarchy) -> str:
             return path
 
 
-def _table(table: Table) -> str:
+def _table(table: Table, vocabulary: Vocabulary) -> str:
     lines = [f"### {table.name}", ""]
     if table.description:
         lines += [table.description, ""]
@@ -236,7 +295,18 @@ def _table(table: Table) -> str:
         note = _identity_note(hierarchy)
         if note:
             facts.append(f"**Unique within the path:** {note}")
-    lines += [*facts, "", *_columns(table), ""]
+    # A list, one fact an item. As lines alone they were one paragraph:
+    # Markdown joins lines that no blank line parts, so the page read
+    # "`fct_sale` Grain: one row per…" as a single run-on sentence. Two
+    # trailing spaces would break the line where Markdown is strict, but an
+    # editor strips them, and Python-Markdown has no other hard break.
+    lines += [
+        *(f"- {fact}" for fact in facts),
+        "",
+        *_extended(table, vocabulary),
+        *_columns(table, vocabulary),
+        "",
+    ]
     return "\n".join(lines)
 
 
@@ -258,7 +328,7 @@ def generate(model: Model) -> str:
         if not tables:
             continue
         out += [f"## {heading}", ""]
-        out += [_table(t) for t in tables]
+        out += [_table(t, model.vocabulary) for t in tables]
     return "\n".join(out).rstrip() + "\n"
 
 

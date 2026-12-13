@@ -201,31 +201,23 @@ def _name(ref: object) -> str | None:
 def _extensions(
     element: Table | Column, target: Target, vocabulary: Vocabulary
 ) -> dict[str, dict[str, object]]:
-    """Gather every active extension's annotations, one mapping a prefix.
+    """Gather every active extension's annotations, as module literals.
 
     Under ``extensions`` and then the prefix, rather than the prefix at the
     top level: Varda's own keys are there, and `unit` or `role` is as good
     a prefix as any, so a top-level prefix would be one extension away
     from overwriting a key every consumer reads. A prefix is one party's
-    (I1), and this keeps it one party's here too.
-
-    Only what an active profile declares. An annotation under a prefix no
-    installed extension owns is V003's warning, and copying it would
-    publish as contract what nothing here has checked. Prefixes and their
-    annotations are sorted, so the module changes when the model says
-    something different and not when it is reordered.
+    (I1), and this keeps it one party's here too. Which annotations is
+    :func:`varda.analysis.extension_annotations`, the docs page's answer.
     """
-    declared = vocabulary.declared(target)
-    out: dict[str, dict[str, object]] = {}
-    for tag in sorted(element.annotations):
-        prefix, _, name = tag.partition(":")
-        if prefix == "varda" or tag not in declared:
-            continue
-        value = _data(element.annotations[tag], f"{element}: {tag}")
-        if value in (None, [], {}, ""):
-            continue
-        out.setdefault(prefix, {})[name] = value
-    return out
+    found = analysis.extension_annotations(element, target, vocabulary)
+    return {
+        prefix: {
+            name: _data(value, f"{element}: {prefix}:{name}")
+            for name, value in values.items()
+        }
+        for prefix, values in found.items()
+    }
 
 
 def _data(value: Any, where: str) -> object:

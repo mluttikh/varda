@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from .snapshot import Column, Hierarchy, Level, Model, Ref, Table
+    from .vocabulary import Target, Vocabulary
 
 _BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
@@ -501,3 +502,31 @@ def within(column: Column) -> str:
     if high is not None:
         return f"at most {spelled(high)}"
     return ""
+
+
+def extension_annotations(
+    element: Table | Column, target: Target, vocabulary: Vocabulary
+) -> dict[str, dict[str, object]]:
+    """Gather every active extension's annotations, one mapping a prefix.
+
+    What the module's ``info`` carries under ``extensions`` and what the
+    docs page shows, chosen here once so the two cannot disagree. Only what
+    an active profile declares: an annotation under a prefix no installed
+    extension owns is V003's warning, and publishing it would present as
+    checked what nothing here has checked. Varda's own are left out, since
+    each generator says them in its own words, and so is an empty value.
+    Prefixes and names are sorted, so the output changes when the model
+    says something different and not when it is reordered. The values are
+    as LinkML read them; each generator writes them its own way.
+    """
+    declared = vocabulary.declared(target)
+    out: dict[str, dict[str, object]] = {}
+    for tag in sorted(element.annotations):
+        prefix, _, name = tag.partition(":")
+        if prefix == "varda" or tag not in declared:
+            continue
+        value = element.annotations[tag]
+        if value in (None, [], {}, ""):
+            continue
+        out.setdefault(prefix, {})[name] = value
+    return out

@@ -39,7 +39,7 @@ reason the core can stay small enough to be correct.
 | Module | Lines | Responsibility |
 | --- | --- | --- |
 | `snapshot.py` | ~890 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
-| `analysis.py` | ~505 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
+| `analysis.py` | ~530 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
 | `_linkml.py` | ~730 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
 | `ext.py` | ~550 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
@@ -47,8 +47,8 @@ reason the core can stay small enough to be correct.
 | `api.py` | ~470 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
 | `rules.py` | ~3110 | The 82 core rules. |
 | `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
-| `gen_docs.py` | ~260 | Markdown reference. |
-| `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
+| `gen_docs.py` | ~330 | Markdown reference. |
+| `gen_sqlalchemy.py` | ~955 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
 | `gen_assertions.py` | ~260 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_bindings.py` | ~290 | The binding manifest, `bindings.json`: what each table and column means, for the ontology's side to read. |
@@ -62,8 +62,8 @@ reason the core can stay small enough to be correct.
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
 | `cli.py` | ~1035 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**16,009 lines of source**: 9,746 of code, 3,050 of docstrings, 1,016 of
-comment, 2,197 blank. The prose share is deliberate and is house style —
+**16,100 lines of source**: 9,801 of code, 3,071 of docstrings, 1,023 of
+comment, 2,205 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 21 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 805 tests in 14,230 lines.
+importable is kept to what is meant to be imported. And 809 tests in 14,310 lines.
 
 ### The five seams
 
@@ -960,6 +960,26 @@ none either way, and the comment says so.
 *`test_checks_as_the_level_has_them_change_nothing`*,
 *`test_the_module_and_the_ddl_agree_on_checks`*,
 *`test_checks_are_an_option_and_a_flag`*
+
+**Unreleased — extension annotations on the docs page.** `docs/model.md`
+showed none of an extension's annotations, though `varda check` checked
+them and the module's `info` carried them, and a catalogue's owner, cost
+center and sensitivity are what a reader of that page looks for. A table's
+are now a table of their own, **Extension annotations**, after its facts,
+because a catalogue may put six or more on a table and the facts run into
+one paragraph. A column's are in its Notes, before its description. Which
+annotations is `analysis.extension_annotations`, which the module's `info`
+now reads too, so the page and the module cannot disagree: only what an
+active profile declares, none of Varda's own, and nothing empty. A list is
+joined with commas and a structured value written as its fields. No hook
+for an extension to render its own section: a generic rendering of
+declared data needs none, and a page laid out another way is a generator.
+A table's facts are now a list, one item each. As bare lines Markdown read
+them as one paragraph, so every page ran "`fct_sale` **Grain:** …" on.
+*`test_each_fact_about_a_table_is_its_own_item`*,
+*`test_the_docs_page_shows_an_extensions_annotations`*,
+*`test_an_extensions_value_is_written_for_a_reader`*,
+*`test_a_model_without_extensions_has_no_annotation_table`*
 
 ### Next, in the order it is worth doing
 
