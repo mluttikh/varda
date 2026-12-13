@@ -315,8 +315,9 @@ and is not importable at all.
 
 `ctx` is a closed record — the model, and the `Options` the invocation chose:
 `ctx.options.schema`, `ctx.options.dialect`, `ctx.options.constraints`, one
-of `enforced`, `asserted` or `none`, and `ctx.options.surrogate_keys`,
-`loader` or `sequence`. All are plain strings rather than resolved objects,
+of `enforced`, `asserted` or `none`, `ctx.options.surrogate_keys`,
+`loader` or `sequence`, and `ctx.options.enums`, `check` or `native`. All
+are plain strings rather than resolved objects,
 so a generator emitting something other than SQL can ignore them and one
 emitting SQL for an engine the core has never heard of is not limited to the
 core's table. Every field is defaulted, so a generator

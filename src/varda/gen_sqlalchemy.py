@@ -26,6 +26,9 @@ the metadata is created, which is where `information_schema` and every BI
 tool look. The DDL writes descriptions as `--` comments and the parser
 discards them.
 
+And each code list is a Python enum a loader writes with, `TransportMode.SEA`
+for `"SEA"`, whether the database stores it as text or as a type.
+
 The emitted module imports nothing of Varda's and is what `ruff format` would
 produce at 79 columns — generated output is read by people, and a module that
 reformats on its reader's first commit produces a diff nobody asked for.
@@ -38,15 +41,18 @@ import keyword
 import math
 import re
 import textwrap
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from . import analysis
 from .gen_sql import (
+    DEFAULT_ENUMS,
     DEFAULT_KEYS,
     DEFAULT_LEVEL,
     Dialect,
     GenerationError,
     enforcement,
+    enum_types,
     sequences,
 )
 from .snapshot import ColumnRole, HierarchyKind
@@ -56,7 +62,7 @@ if TYPE_CHECKING:
 
     from .ext import Context
     from .gen_sql import Enforcement
-    from .snapshot import Column, Hierarchy, Level, Model, Table
+    from .snapshot import Column, Enumeration, Hierarchy, Level, Model, Table
     from .vocabulary import Target, Vocabulary
 
 #: LinkML range to the SQLAlchemy type that renders it. The keys are
@@ -136,12 +142,13 @@ COLUMN_INFO = (
     "semi_additive_over",
     "semi_additive_aggregate",
     "unit",
+    "codes",
     "extensions",
 )
 
 
 def _column_info(
-    column: Column, vocabulary: Vocabulary
+    column: Column, vocabulary: Vocabulary, classes: Mapping[str, str]
 ) -> list[tuple[str, object]]:
     """Read the values :data:`COLUMN_INFO` names.
 
@@ -150,6 +157,11 @@ def _column_info(
     model wrote it, with the physical table and the key column it joins to
     beside it: without a ``ForeignKey``, which the weaker levels drop, those
     two are the only way to the join.
+
+    ``codes`` names the module's enum class holding the column's codes, by
+    the variable it is bound to, which is the enum's name in the schema
+    wherever Python takes that: the way to it under `--enums check`, where
+    the column is typed as text.
     """
     found = analysis.reference(column)
     values: dict[str, object] = {
@@ -168,6 +180,7 @@ def _column_info(
         ],
         "semi_additive_aggregate": column.semi_additive_aggregate,
         "unit": column.unit,
+        "codes": classes.get(column.enum.name) if column.enum else None,
         "extensions": _extensions(column, "column", vocabulary),
     }
     return [(key, values[key]) for key in COLUMN_INFO]
@@ -453,21 +466,38 @@ def _level(level: Level) -> str:
     return f"{level.via.physical}.{level.column.physical}"
 
 
-def _column(
-    column: Column,
-    rule: Enforcement,
-    vocabulary: Vocabulary,
-    sequence: str | None,
-) -> str:
+#: The function a code list's `CHECK` asks whether to be emitted, under
+#: `--enums native`: only where SQLAlchemy stores the enum as text.
+WITHOUT_NATIVE_ENUMS = "without_native_enums"
+
+
+@dataclass(frozen=True)
+class _Run:
+    """What every table is rendered against, decided once for the module."""
+
+    rule: Enforcement
+    vocabulary: Vocabulary
+    #: Each surrogate key's sequence, as its name and its variable.
+    drawn: Mapping[Column, tuple[str, str]]
+    #: Each enum's class variable, by enum name.
+    classes: Mapping[str, str]
+    #: Each enum's `sa.Enum` variable, by enum name, under `--enums native`.
+    typed: Mapping[str, str]
+
+
+def _column(column: Column, run: _Run) -> str:
     """Render one ``sa.Column``, one argument per line.
 
-    ``sequence`` is the variable of the sequence a surrogate key draws from,
-    or ``None`` where the loader assigns it.
+    Typed by its enum's `sa.Enum` where the run stores code lists as types,
+    and drawing from its sequence where the run asks the database for keys.
     """
+    sequence = run.drawn[column][1] if column in run.drawn else None
+    typed = run.typed.get(column.enum.name) if column.enum is not None else None
+    rule = run.rule
     lines = [
         "    sa.Column(",
         f"        {_quote(column.physical)},",
-        f"        {sa_type(column)},",
+        f"        {typed or sa_type(column)},",
     ]
     if sequence is not None:
         # The sequence twice, and both are needed. Here it is the column's
@@ -500,7 +530,7 @@ def _column(
         lines.append(f"        server_default={sequence}.next_value(),")
     if column.description:
         lines.append(f"        comment={_text(column.description, 8)},")
-    info = _mapping(_column_info(column, vocabulary), 8)
+    info = _mapping(_column_info(column, run.vocabulary, run.classes), 8)
     if info:
         lines.append(info)
     lines.append("    ),")
@@ -513,16 +543,6 @@ def _usable(name: str) -> bool:
         name.isidentifier()
         and not keyword.iskeyword(name)
         and name not in BOUND
-    )
-
-
-def _variables(tables: list[Table]) -> dict[Table, str]:
-    """Name the variable each table is bound to in the emitted module.
-
-    See :func:`_bind`, which this is for tables.
-    """
-    return dict(
-        zip(tables, _bind([t.physical for t in tables], set()), strict=True)
     )
 
 
@@ -541,8 +561,9 @@ def _bind(names: list[str], bound: set[str]) -> list[str]:
     order, so `my_code` is never displaced by a rewritten `my-code`. A
     rewrite that collides takes another trailing `_` until it does not.
     ``bound`` holds names already taken, and gains every one given here:
-    the tables are bound first and the sequences after, so a table's
-    variable never depends on whether the run asked for sequences.
+    the tables and enum classes are bound first and the sequences and enum
+    types after, so what every module of a model binds never depends on
+    whether the run asked for sequences or types.
     """
     bound |= BOUND
     out: dict[int, str] = {}
@@ -563,23 +584,18 @@ def _bind(names: list[str], bound: set[str]) -> list[str]:
     return [out[i] for i in range(len(names))]
 
 
-def _table(
-    table: Table,
-    variable: str,
-    rule: Enforcement,
-    vocabulary: Vocabulary,
-    drawn: Mapping[Column, tuple[str, str]],
-) -> str:
+def _table(table: Table, variable: str, run: _Run) -> str:
     """Render one ``sa.Table``, bound to ``variable``.
 
     Preceded by the sequences its surrogate keys draw from, if any, each
     bound to a variable the column names twice. ``drawn`` maps a column to
     its sequence's name and that variable.
     """
+    rule = run.rule
     lines: list[str] = []
     for column in table.columns:
-        if column in drawn:
-            name, bound = drawn[column]
+        if column in run.drawn:
+            name, bound = run.drawn[column]
             lines += [
                 f"{bound} = sa.Sequence(",
                 f"    {_quote(name)},",
@@ -592,10 +608,7 @@ def _table(
         f"    {_quote(table.physical)},",
         "    metadata,",
     ]
-    lines += [
-        _column(c, rule, vocabulary, drawn[c][1] if c in drawn else None)
-        for c in table.columns
-    ]
+    lines += [_column(c, run) for c in table.columns]
     claims = analysis.unique_claims(table)
     if rule.unique:
         for claim in claims:
@@ -603,23 +616,28 @@ def _table(
             lines.append(f"    sa.UniqueConstraint({cols}),")
     # An enum column's code list, as an expression rather than SQL text, so
     # each engine quotes it its own way; one code a line, as in the DDL.
+    # Where the code list is an `sa.Enum`, the constraint is emitted only on
+    # an engine that stores the enum as text, which is every engine but the
+    # ones whose type already holds only its codes.
     coded = [c for c in table.columns if c.enum is not None and c.enum.codes]
     if rule.checks:
         for column in coded:
-            codes = (
-                "".join(
-                    f"            {_quote(code)},\n"
-                    for code in column.enum.codes
-                )
-                if column.enum is not None
-                else ""
+            codes = "".join(
+                f"                {_quote(code)},\n"
+                for code in (column.enum.codes if column.enum else ())
+            )
+            native = column.enum is not None and column.enum.name in run.typed
+            tail = (
+                f".ddl_if(callable_={WITHOUT_NATIVE_ENUMS})" if native else ""
             )
             lines.append(
                 f"    sa.CheckConstraint(\n"
-                f"        sa.column({_quote(column.physical)}).in_([\n"
+                f"        sa.column({_quote(column.physical)}).in_(\n"
+                f"            [\n"
                 f"{codes}"
-                f"        ])\n"
-                f"    ),"
+                f"            ]\n"
+                f"        )\n"
+                f"    ){tail},"
             )
     if table.description:
         lines.append(f"    comment={_text(table.description, 4)},")
@@ -628,7 +646,15 @@ def _table(
     # and under `none` this is the only place left that says them. A code
     # list is named wherever the module does not check it, which was only
     # under `asserted` — under `none` it went unsaid.
-    unchecked = [] if rule.checks else [c.physical for c in coded]
+    unchecked = (
+        []
+        if rule.checks
+        else [
+            c.physical
+            for c in coded
+            if c.enum is not None and c.enum.name not in run.typed
+        ]
+    )
     values: dict[str, object] = {
         "role": table.role,
         "grain": [analysis.physical(ref) for ref in table.grain],
@@ -638,7 +664,7 @@ def _table(
         "scd": table.scd,
         "fact_type": table.fact_type,
         "hierarchies": _hierarchies(table),
-        "extensions": _extensions(table, "table", vocabulary),
+        "extensions": _extensions(table, "table", run.vocabulary),
     }
     info = _mapping([(key, values[key]) for key in TABLE_INFO], 4)
     if info:
@@ -652,6 +678,7 @@ def generate(
     schema: str = "mart",
     level: str = DEFAULT_LEVEL,
     keys: str = DEFAULT_KEYS,
+    enums: str = DEFAULT_ENUMS,
 ) -> str:
     """Render the whole model as one SQLAlchemy Core module."""
     # A dialect with no way to mark a constraint unenforced, which is the
@@ -666,34 +693,69 @@ def generate(
     # `metadata.sorted_tables` orders `create_all` itself, so a cycle that
     # stops the DDL does not stop this.
     tables = list(analysis.creation_order(model))
-    variables = _variables(tables)
     names = sequences(model, keys)
-    bound = _bind(list(names.values()), set(variables.values()))
-    drawn = {
-        column: (name, variable)
-        for (column, name), variable in zip(names.items(), bound, strict=True)
-    }
-    vocabulary = model.vocabulary
-    blocks = [_table(t, variables[t], rule, vocabulary, drawn) for t in tables]
-    # Said in the header, because it is the one choice that costs the module
-    # an engine: SQLAlchemy cannot create a table whose default is a
-    # sequence on an engine without them.
-    neutral = (
-        [
+    types = enum_types(model, enums)
+    lists = _code_lists(tables)
+    # Every name the module binds, claimed in one order — the module's own,
+    # then tables and enum classes, then sequences and enum types — so what
+    # every module of a model binds depends on nothing the run chose about
+    # keys or enums. `enum` and the helper are claimed wherever the model
+    # has a code list, for the same reason.
+    helper = bool(types) and rule.checks
+    taken = set(BOUND)
+    if lists:
+        taken |= {"enum", WITHOUT_NATIVE_ENUMS}
+    variables = dict(
+        zip(tables, _bind([t.physical for t in tables], taken), strict=True)
+    )
+    classes = _bind([e.name for e in lists], taken)
+    sequenced = _bind(list(names.values()), taken)
+    native = [e.name for e in lists if e.name in types]
+    typed = _bind([types[n] for n in native], taken)
+    run = _Run(
+        rule=rule,
+        vocabulary=model.vocabulary,
+        drawn={
+            column: (name, variable)
+            for (column, name), variable in zip(
+                names.items(), sequenced, strict=True
+            )
+        },
+        classes={e.name: c for e, c in zip(lists, classes, strict=True)},
+        typed=dict(zip(native, typed, strict=True)),
+    )
+    blocks = [_without_native_enums()] if helper else []
+    blocks += [_enum_class(e, c) for e, c in zip(lists, classes, strict=True)]
+    blocks += [
+        _enum_type(types[e.name], run.typed[e.name], c)
+        for e, c in zip(lists, classes, strict=True)
+        if e.name in types
+    ]
+    blocks += [_table(t, variables[t], run) for t in tables]
+    # Said in the header, because each is a choice that costs the module an
+    # engine, or the check it would otherwise have.
+    neutral = []
+    if run.drawn:
+        neutral += [
             "",
             "Each surrogate key draws from a sequence of its own, so an",
             "engine without sequences — SQLite, MySQL — cannot create these",
             "tables; generate with --surrogate-keys loader for one.",
         ]
-        if drawn
-        else []
-    )
+    if types:
+        neutral += [
+            "",
+            "Each code list is a type of its own, an sa.Enum, on an engine",
+            "that has one — PostgreSQL, DuckDB — and text with a CHECK on",
+            "one that does not.",
+        ]
     header = [
         '"""Generated by varda. Do not edit.',
         "",
         f"Source: {model.source.name}",
         f"Constraints: {level}",
         f"Surrogate keys: {keys}",
+        f"Enums: {enums}",
         "",
         "Database-neutral: the types are SQLAlchemy's generic ones and no",
         "dialect is named, so one module serves every engine. Where an",
@@ -703,13 +765,112 @@ def generate(
         *neutral,
         '"""',
         "",
+        *(["import enum", ""] if lists else []),
         "import sqlalchemy as sa",
         "",
         f"metadata = sa.MetaData(schema={_quote(schema)})",
         "",
         "",
+        # A class or a function takes two blank lines before it, where an
+        # assignment takes one.
+        *([""] if lists else []),
     ]
     return "\n".join(header) + "\n\n\n".join(blocks) + "\n"
+
+
+def _code_lists(tables: list[Table]) -> list[Enumeration]:
+    """Every enum a column holds codes of, once, in the order tables come."""
+    seen: dict[str, Enumeration] = {}
+    for table in tables:
+        for column in table.columns:
+            enum = column.enum
+            if enum is not None and enum.codes and enum.name not in seen:
+                seen[enum.name] = enum
+    return list(seen.values())
+
+
+def _members(codes: tuple[str, ...]) -> list[tuple[str, str]]:
+    """Name each code as a member of its Python enum, in order.
+
+    The code itself wherever Python takes it as a member name, which is a
+    code like `SEA`. Otherwise `V_` and the code with anything but an ASCII
+    letter, digit or `_` made `_`: `road freight` is `V_road_freight` and
+    `01` is `V_01`. Not a leading `_` either way, because an `Enum`
+    reserves `_name_` and makes `__name__` a plain attribute rather than a
+    member, and not `mro`, which it refuses. ASCII, because Python
+    normalizes the names it reads, and `ﬁ` and `fi` are then one member.
+    Two codes that come to one name are told apart by `_2`, `_3`, in the
+    order the schema wrote them.
+    """
+    out: list[tuple[str, str]] = []
+    taken: set[str] = set()
+    for code in codes:
+        plain = (
+            code.isascii()
+            and code.isidentifier()
+            and not keyword.iskeyword(code)
+            and not code.startswith("_")
+            and code != "mro"
+        )
+        base = code if plain else "V_" + re.sub(r"[^0-9A-Za-z_]", "_", code)
+        name, n = base, 2
+        while name in taken:
+            name, n = f"{base}_{n}", n + 1
+        taken.add(name)
+        out.append((name, code))
+    return out
+
+
+def _enum_class(enum: Enumeration, variable: str) -> str:
+    """Render one code list as a Python enum, its values the codes.
+
+    A `StrEnum`, so a member is the code: a loader inserts
+    `TransportMode.SEA` into a text column as it would `"SEA"`, and reads
+    the code back as a string. Under `--enums check` the column is not
+    typed by it, because a row holding a code the list no longer has — one
+    an ontology release retired, which `binding_assertions.sql` counts —
+    would stop the read.
+    """
+    lines = [f"class {variable}(enum.StrEnum):"]
+    for name, code in _members(enum.codes):
+        head = f"    {name} = "
+        lines.append(f"{head}{_string(code, len(head), 4)}")
+    return "\n".join(lines)
+
+
+def _enum_type(name: str, variable: str, cls: str) -> str:
+    """Render one code list as the `sa.Enum` its columns are typed by.
+
+    Its values are the codes, which `values_callable` says: without it
+    SQLAlchemy stores each member's name, `V_road_freight` rather than
+    `road freight`. One shared by every column holding the list, attached
+    to the metadata so `create_all` creates the type once. No constraint of
+    its own, because SQLAlchemy names it after the type and two tables
+    holding one list would then collide on SQL Server; the table's own
+    `CHECK` stands in where the engine has no enum type.
+    """
+    return "\n".join(
+        [
+            f"{variable} = sa.Enum(",
+            f"    {cls},",
+            f"    name={_quote(name)},",
+            "    metadata=metadata,",
+            "    create_constraint=False,",
+            "    values_callable=lambda codes: [code.value for code in codes],",
+            ")",
+        ]
+    )
+
+
+def _without_native_enums() -> str:
+    """Render the test a code list's `CHECK` is emitted under."""
+    return "\n".join(
+        [
+            f"def {WITHOUT_NATIVE_ENUMS}(*_, dialect, **__):",
+            '    """Emit a code list\'s CHECK only where an enum is text."""',
+            "    return not dialect.supports_native_enum",
+        ]
+    )
 
 
 def run(ctx: Context) -> dict[str, str]:
@@ -722,6 +883,10 @@ def run(ctx: Context) -> dict[str, str]:
     opts = ctx.options
     return {
         "python/mart.py": generate(
-            ctx.model, opts.schema, opts.constraints, opts.surrogate_keys
+            ctx.model,
+            opts.schema,
+            opts.constraints,
+            opts.surrogate_keys,
+            opts.enums,
         )
     }

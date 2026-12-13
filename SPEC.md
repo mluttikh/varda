@@ -41,29 +41,29 @@ reason the core can stay small enough to be correct.
 | `snapshot.py` | ~790 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
 | `analysis.py` | ~375 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
 | `_linkml.py` | ~610 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
-| `ext.py` | ~530 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
+| `ext.py` | ~535 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions and malformed generator settings are refused. |
 | `api.py` | ~410 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
 | `rules.py` | ~2955 | The 78 core rules. |
-| `gen_sql.py` | ~725 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, and who assigns a surrogate key. |
+| `gen_sql.py` | ~870 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~255 | Markdown reference. |
-| `gen_sqlalchemy.py` | ~735 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
+| `gen_sqlalchemy.py` | ~890 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
 | `gen_assertions.py` | ~215 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_bindings.py` | ~275 | The binding manifest, `bindings.json`: what each table and column means, for the ontology's side to read. |
 | `gen_comments.py` | ~335 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned ontology. |
-| `gen_binding_assertions.py` | ~320 | `sql/binding_assertions.sql`: rows holding a code the ontology retired, and comments the database holds differently from `comments.sql`. |
+| `gen_binding_assertions.py` | ~340 | `sql/binding_assertions.sql`: rows holding a code the ontology retired, and comments the database holds differently from `comments.sql`. |
 | `gen_expectations.py` | ~380 | Renders every active extension's claims, Varda's included, as queries over the data. |
 | `generators.py` | ~95 | Varda's generators, registered through the public interface. |
 | `bind.py` | ~1120 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
-| `cli.py` | ~960 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
+| `cli.py` | ~975 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**14,333 lines of source**: 8,768 of code, 2,670 of docstrings, 885 of
-comment, 2,010 blank. The prose share is deliberate and is house style —
+**14,685 lines of source**: 8,992 of code, 2,726 of docstrings, 922 of
+comment, 2,045 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 662 tests in 12,100 lines.
+importable is kept to what is meant to be imported. And 679 tests in 12,446 lines.
 
 ### The five seams
 
@@ -695,6 +695,37 @@ sequences, such as SQLite, cannot create its tables in this mode.
 *`test_the_module_draws_keys_on_a_database_it_did_not_create`*,
 *`test_a_sequence_assigns_a_key_the_load_leaves_out`*,
 *`test_the_module_and_the_ddl_build_the_same_database`*
+
+**Unreleased — how a code list is stored.** `--enums check|native`, read
+by `sql`, `sqlalchemy` and `binding_assertions` from `Options.enums`.
+`check` stays the default and changes nothing in the DDL. `native` makes
+each code list a type on PostgreSQL and DuckDB, `CREATE TYPE "mart"."<enum
+name made physical>" AS ENUM (…)` ahead of the tables, the column typed by
+it and no `CHECK`, at every level, because a type is not a claim a level
+may drop. Snowflake and SQL Server have no enum type: they keep `check`'s
+DDL, and the header says so. A type named as a table, or two enums that
+come to one type name, stop generation. The module now has a `StrEnum` for
+every code list, in either mode, whose values are the codes. Its members
+are named as the codes where Python allows, and otherwise as names spelled
+from them. Under `native` a column is typed by `sa.Enum(<class>,
+name=…, metadata=metadata, values_callable=…, create_constraint=False)`,
+so it reads back as a member. Without `values_callable`, SQLAlchemy stores
+member names. Its own constraint would be named after the type and collide
+on SQL Server. The table's `CheckConstraint` is kept, guarded by
+`ddl_if`, for an engine that stores the enum as text. Under `check` the
+column stays text, so a row holding a retired code still reads, and a new
+column key in the `info` contract, `codes`, names the class.
+`codes_unenforced` leaves out a column held by a type.
+`binding_assertions.sql` compares a native column as text, because
+PostgreSQL refuses an enum compared with a code its type lacks. The design
+note sets out why `check` is the default: PostgreSQL never drops an enum
+value, and DuckDB cannot alter a type — nor drop or add a `CHECK`. A code
+list's `CheckConstraint` is now laid out as `ruff format` writes it, which
+it was not: no example model held one, and now a test formats one.
+*`test_the_module_and_the_ddl_build_the_same_code_lists`*,
+*`test_native_enums_adopt_a_database_that_has_the_types`*,
+*`test_the_module_has_each_code_list_as_an_enum_class`*,
+*`test_a_retired_code_is_counted_in_an_enum_type`*
 
 ### Next, in the order it is worth doing
 

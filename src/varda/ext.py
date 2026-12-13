@@ -363,11 +363,12 @@ class Report:
 class Options:
     """How a run asks for its artifacts, as opposed to what they are of.
 
-    ``dialect``, ``constraints`` and ``surrogate_keys`` are names rather
-    than types, so that this module stays free of SQL: the SQL generator
-    owns the dialects, the levels and the key modes and looks these up, an
-    extension's own SQL generator may know engines the core does not, and a
-    generator emitting something other than DDL is free to ignore all three.
+    ``dialect``, ``constraints``, ``surrogate_keys`` and ``enums`` are
+    names rather than types, so that this module stays free of SQL: the SQL
+    generator owns the dialects, the levels and the modes and looks these
+    up, an extension's own SQL generator may know engines the core does
+    not, and a generator emitting something other than DDL is free to
+    ignore them all.
     """
 
     schema: str = "mart"
@@ -379,6 +380,9 @@ class Options:
     #: Who assigns a surrogate key's value — `loader`, or `sequence` for a
     #: database sequence the key draws from by default.
     surrogate_keys: str = "loader"
+    #: How an enum column's code list is stored — `check`, text with a
+    #: `CHECK`, or `native`, a type of its own where the engine has one.
+    enums: str = "check"
 
 
 #: A value a generator's setting may hold: what a TOML scalar reads as.

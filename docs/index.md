@@ -118,7 +118,11 @@ dates.
 in an ontology, `varda bind enums` writes them into the model as an enum, from
 the ontology's pinned digest: one value per code, its meaning the term, with
 retired terms left out. `varda verify` fails when a newer digest is pinned
-and the list wasn't updated. See [Binding to an ontology](binding.md).
+and the list wasn't updated. See [Binding to an ontology](binding.md). A
+code list is stored as text with a `CHECK` by default, or as an enum type
+of its own with `--enums native` on PostgreSQL and DuckDB — see
+[Design notes](design.md#why-a-code-list-is-text-by-default-and-a-type-on-request).
+The SQLAlchemy module has a Python enum for each list either way.
 
 Anything specific to how *your* organization works — cost centers, retention,
 data classification, ownership — belongs in an

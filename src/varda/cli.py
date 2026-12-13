@@ -48,6 +48,11 @@ def _key_modes() -> str:
     return ", ".join(gen_sql.KEY_MODES)
 
 
+def _enum_modes() -> str:
+    """Name the enum storage modes, for the flag's help text."""
+    return ", ".join(gen_sql.ENUM_MODES)
+
+
 def _registry(
     args: argparse.Namespace, start: pathlib.Path | None = None
 ) -> Registry:
@@ -175,6 +180,7 @@ def _generation(args: argparse.Namespace) -> api.Generation | int:
         dialect=args.dialect,
         constraints=args.constraints,
         surrogate_keys=args.surrogate_keys,
+        enums=args.enums,
     )
     try:
         generation = api.generate(
@@ -708,6 +714,16 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
         help=(
             f"who assigns a surrogate key's value ({_key_modes()}); "
             f"sequence gives each one a database sequence as its default"
+        ),
+    )
+    # Not `choices`, for the same reason.
+    parser.add_argument(
+        "--enums",
+        default=gen_sql.DEFAULT_ENUMS,
+        metavar="MODE",
+        help=(
+            f"how an enum column's code list is stored ({_enum_modes()}); "
+            f"native makes each one a type where the engine has one"
         ),
     )
     parser.add_argument(

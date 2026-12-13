@@ -725,6 +725,72 @@ The module stops being database-neutral in this mode, and its header says
 so: SQLAlchemy cannot create a table whose default is a sequence on an
 engine without sequences, such as SQLite.
 
+## Why a code list is text by default, and a type on request
+
+A column ranged on an enum holds one of its codes. There are two honest
+ways to store that, and `--enums` chooses between them.
+
+`check`, the default, stores the code as text as wide as the longest one.
+Under `enforced`, a `CHECK` lists the codes, and `assertions.sql` queries
+for any value outside the list at every level. It runs on every engine.
+The list is a constraint, so `asserted` and `none` can leave it to the
+loader, like any other claim.
+
+`native` makes each code list a type of its own, `CREATE TYPE … AS ENUM`,
+on PostgreSQL and DuckDB. Snowflake and SQL Server have no such type and
+store the list as `check` does, and the file says so. A type is what the
+column is, not a claim about it, so it holds at every level, as
+`VARCHAR(20)` does. A warehouse that already stores its codes as types
+needs this, or the generated DDL is a migration from `ENUM` to `VARCHAR`.
+
+`check` is the default because a code list changes. When an ontology
+release retires a term, `bind enums` drops its code, and the rows already
+loaded keep it until someone remaps them. Each engine makes this harder
+for a type in its own way:
+
+- PostgreSQL can add a value to an enum but can never remove one.
+- DuckDB cannot alter an enum at all. A new list means a new type and every
+  column holding it rewritten.
+- A query comparing a PostgreSQL enum with a code its type does not hold
+  is refused rather than answered. So `binding_assertions.sql` compares a
+  native column as text.
+
+DuckDB's `CHECK` is no easier to change, though. It can be neither dropped
+nor added once the table exists. A list that an ontology owns is easiest
+to follow under `check` at `asserted`, where the list is a query and not
+part of the table.
+
+**A name derived, not configured.** The type is the enum's name made
+physical, the way a table's name is: `TransportMode` is
+`transport_mode`. A database already holding types named that way meets
+them, and `create_all` leaves them as it found them. A type whose name a
+table already has stops generation, because PostgreSQL gives every table a
+type of its own name. Two enums whose names make one type name stop it too.
+A database whose type is named otherwise is best met by naming the enum
+after it.
+
+It is a flag rather than a generator's setting, for the reason
+`--surrogate-keys` is. The DDL and the module must agree on it, and so
+must `binding_assertions.sql`, which compares the codes the DDL stores.
+
+**The Python enum is generated either way.** The module has a `StrEnum`
+for each code list, its values the codes. A member is the code, so a
+loader can write `TransportMode.SEA` wherever it would write `"SEA"`.
+Under `native` the column's `sa.Enum` is built from it, and a row reads
+back as a member. Under `check` the column stays text and
+`info["codes"]` names the class. A column typed by the class would refuse
+to read a row holding a retired code, and those rows are exactly the ones
+`binding_assertions.sql` exists to find.
+
+Two details of the `sa.Enum` were each a bug before they were a line.
+`values_callable` makes it store the codes: without it, SQLAlchemy stores
+each member's name, so `road freight` would be stored as `V_road_freight`.
+`create_constraint=False` stops it adding a `CHECK` of its own on an
+engine with no enum type. That `CHECK` is named after the type, so two
+tables holding one list would collide on SQL Server. The table's own
+`CheckConstraint` takes its place there, emitted only where the engine
+stores the enum as text.
+
 ## Why the SQLAlchemy generator is Core and not the ORM
 
 A star schema has no object graph to map. Its rows arrive in bulk and are
