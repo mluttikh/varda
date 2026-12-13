@@ -62,7 +62,7 @@ reason the core can stay small enough to be correct.
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
 | `cli.py` | ~945 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**13,939 lines of source**: 8,536 of code, 2,589 of docstrings, 840 of
+**13,954 lines of source**: 8,544 of code, 2,596 of docstrings, 840 of
 comment, 1,974 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 636 tests in 11,547 lines.
+importable is kept to what is meant to be imported. And 639 tests in 11,634 lines.
 
 ### The five seams
 
@@ -344,8 +344,9 @@ an extension wanting `cost_center` on every table wrote the declaration and
 a rule saying it again. V006 reports a required annotation, or a required
 field of a structured one, that is missing or blank; V007 a value its range
 does not admit — a whole number, true or false, a number, a mapping where
-one is declared, one value where a list is not. Enums stay V002's and the
-type facets V803's, and every case a dedicated rule already reports is
+one is declared, one value where a list is not. Enums stay V002's, which
+reads a `multivalued` one value by value and a list where one is declared
+as a list, and the type facets V803's, and every case a dedicated rule already reports is
 skipped, named in `REPORTED_ELSEWHERE` and provoked by a test, so one
 mistake is one finding. A scalar where `multivalued` allows a list is one
 value of it, as `grain: order_id` always was. A profile class may name the
