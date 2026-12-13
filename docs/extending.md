@@ -314,7 +314,8 @@ extension adding annotations only — most of them — declares no types schema
 and is not importable at all.
 
 `ctx` is a closed record — the model, and the `Options` the invocation chose:
-`ctx.options.schema`, `ctx.options.dialect`, `ctx.options.constraints`, one
+`ctx.options.schema`, empty when the run names none, `ctx.options.dialect`,
+`ctx.options.constraints`, one
 of `enforced`, `asserted` or `none`, `ctx.options.surrogate_keys`,
 `loader` or `sequence`, and `ctx.options.enums`, `check` or `native`. All
 are plain strings rather than resolved objects,

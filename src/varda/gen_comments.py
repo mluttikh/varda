@@ -29,7 +29,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from . import analysis
-from .gen_sql import DEFAULT_DIALECT, dialect, literal, quoted
+from .gen_sql import (
+    DEFAULT_DIALECT,
+    dialect,
+    literal,
+    qualified,
+    quoted,
+)
 from .snapshot import Additivity, UnboundReason
 
 if TYPE_CHECKING:
@@ -129,6 +135,8 @@ def generate(
     said = comments(
         model, schema=schema, dialect_name=dialect_name, language=language
     )
+    if not schema and sql.name == "sqlserver" and said:
+        lines += ["", "DECLARE @schema sysname = SCHEMA_NAME();"]
     current = None
     for table, column, text in said:
         if table != current:
@@ -181,7 +189,7 @@ class _Words:
         joined = analysis.reference(column)
         if joined is not None:
             parts.append(
-                f"Joins {schema}.{joined.table.physical} on "
+                f"Joins {analysis.dotted(schema, joined.table.physical)} on "
                 f"{joined.key.physical}, many rows to one."
             )
         return _join(parts)
@@ -287,7 +295,7 @@ def _set(
     """Render the statement setting one comment."""
     if engine == "sqlserver":
         return _described(schema, table, column, text)
-    target = f"{quoted(schema)}.{quoted(table)}"
+    target = qualified(schema, table)
     if column is None:
         return [f"COMMENT ON TABLE {target} IS {literal(text)};"]
     return [f"COMMENT ON COLUMN {target}.{quoted(column)} IS {literal(text)};"]
@@ -303,9 +311,16 @@ def _described(
     twice, it gives the same database as run once.
     """
     text = _held("sqlserver", text)
-    obj = "N" + literal(f"{_bracketed(schema)}.{_bracketed(table)}")
+    obj = "N" + literal(
+        f"{_bracketed(schema)}.{_bracketed(table)}"
+        if schema
+        else _bracketed(table)
+    )
+    # The procedure takes a name or a variable and not a call, so without
+    # a schema the file declares the default one at its top, as `@schema`.
+    owner = f"N{literal(schema)}" if schema else "@schema"
     levels = (
-        f"@level0type = N'SCHEMA', @level0name = N{literal(schema)}, "
+        f"@level0type = N'SCHEMA', @level0name = {owner}, "
         f"@level1type = N'TABLE', @level1name = N{literal(table)}"
     )
     minor = "0"
