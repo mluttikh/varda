@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 from .snapshot import ColumnRole, ReferencedKey, SlowlyChangingType
 
 if TYPE_CHECKING:
-    from .snapshot import Column, Hierarchy, Level, Model, Table
+    from .snapshot import Column, Hierarchy, Level, Model, Ref, Table
 
 _BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
@@ -47,6 +47,18 @@ def physical_name(logical: str) -> str:
     one more thing a reader has to know to predict the output.
     """
     return _BOUNDARY.sub("_", logical).lower()
+
+
+def physical(ref: Ref[Column] | Ref[Table] | None) -> str | None:
+    """Name what a reference resolved to as the database knows it.
+
+    The name the model wrote where it resolves to nothing — a model that
+    reaches a generator so only under ``--force`` — so a consumer still
+    reads what was claimed, rather than a gap where the claim was.
+    """
+    if ref is None:
+        return None
+    return ref.target.physical if ref.target is not None else ref.name
 
 
 @dataclass(frozen=True)

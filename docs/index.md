@@ -92,9 +92,10 @@ out, so output can be committed and diffed.
 
 **The annotations reach runtime.** `sqlalchemy` emits SQLAlchemy Core tables
 — a `MetaData` and one `sa.Table`, no ORM — carrying every annotation on the
-`info` mapping. A consumer can read `SEMI_ADDITIVE over date_key` off a
-column and refuse the sum while the query is still being built, with no Varda
-installed. It names no database — generic types, one module for every engine
+`info` mapping, an extension's included. A consumer can read `SEMI_ADDITIVE
+over date_key` off a column and refuse the sum while the query is still being
+built, with no Varda installed, and [what `info` holds](sqlalchemy-info.md) is
+a written contract rather than a guess. It names no database — generic types, one module for every engine
 — while the DDL goes on naming one at a time, and the two are checked against
 each other by building both in a real database and comparing catalogs.
 

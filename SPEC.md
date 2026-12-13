@@ -39,7 +39,7 @@ reason the core can stay small enough to be correct.
 | Module | Lines | Responsibility |
 | --- | --- | --- |
 | `snapshot.py` | ~790 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
-| `analysis.py` | ~355 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
+| `analysis.py` | ~375 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
 | `_linkml.py` | ~610 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
 | `ext.py` | ~525 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
@@ -48,7 +48,7 @@ reason the core can stay small enough to be correct.
 | `rules.py` | ~2955 | The 78 core rules. |
 | `gen_sql.py` | ~620 | SQL DDL, the dialects it is spelled in, and how much of it the database is asked to police. |
 | `gen_docs.py` | ~255 | Markdown reference. |
-| `gen_sqlalchemy.py` | ~485 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime. |
+| `gen_sqlalchemy.py` | ~630 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
 | `gen_assertions.py` | ~215 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_bindings.py` | ~275 | The binding manifest, `bindings.json`: what each table and column means, for the ontology's side to read. |
@@ -62,8 +62,8 @@ reason the core can stay small enough to be correct.
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
 | `cli.py` | ~945 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**14,005 lines of source**: 8,574 of code, 2,611 of docstrings, 840 of
-comment, 1,980 blank. The prose share is deliberate and is house style —
+**14,121 lines of source**: 8,637 of code, 2,645 of docstrings, 845 of
+comment, 1,994 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 640 tests in 11,676 lines.
+importable is kept to what is meant to be imported. And 647 tests in 11,868 lines.
 
 ### The five seams
 
@@ -653,6 +653,27 @@ with its bindings removed, 28 of its 29 proposals are the bindings it had.
 *`test_suggest_proposes_by_join_by_name_and_with_a_reason`*,
 *`test_suggest_writes_only_what_is_accepted`*
 
+**Unreleased — the `info` contract.** `docs/sqlalchemy-info.md` names every
+key the SQLAlchemy module writes, and a test holds it to `TABLE_INFO` and
+`COLUMN_INFO`, so reading `info` is a contract rather than a guess. Three
+changes made it one worth writing down. Every active extension's declared
+annotations are copied, under `info["extensions"][prefix]` rather than at
+the top level, where a prefix such as `unit` would overwrite Varda's own
+key; an extension could add a generator but not write into this module, a
+privilege the core held alone (I3). Every table and column a value names is
+physical, as the `sa.Table` a consumer holds is — `grain` named model
+columns beside `unique_unenforced`'s physical ones — except `references`,
+the model's class, now with `referenced_table` and `referenced_column`
+beside it, which without a `ForeignKey` are the only way to the join. And
+`unique_keys` replaces `unique_unenforced` at every level, since under
+`none` the claims were said nowhere in the module; `codes_unenforced` is
+written under `none` as well as `asserted`. Breaking for a consumer of the
+two renamed keys. An unquoted YAML date is written as ISO text rather than
+as a call to `datetime` the module does not import.
+*`test_the_info_contract_is_written_down`*,
+*`test_an_extensions_annotations_reach_info`*,
+*`test_info_names_what_the_database_holds`*
+
 ### Next, in the order it is worth doing
 
 **Finish the drift gate when something needs it.** `verify` compares text,
@@ -682,12 +703,12 @@ for one table or column rather than a whole rule; and dialects an extension
 registers rather than names.
 
 **Finish the SQLAlchemy generator.** The generator and its equivalence check
-have shipped; two things from `design/sqlalchemy-generator.md` have not.
-Document what `info` keys a consumer may rely on, so reading them is a
-contract rather than a guess. And decide on a constraint naming convention,
-which Alembic needs to alter or drop a constraint and which costs the
-byte-level agreement between the module and `sql/mart.sql` — then run Alembic
-autogenerate against a live database before any documentation says it works.
+have shipped, and so has the `info` contract; one thing from
+`design/sqlalchemy-generator.md` has not. Decide on a constraint naming
+convention, which Alembic needs to alter or drop a constraint and which
+costs the byte-level agreement between the module and `sql/mart.sql` — then
+run Alembic autogenerate against a live database before any documentation
+says it works.
 
 **More generators on demand.** An ERD is the next most asked for, and is
 mechanical against `snapshot.py` — and it is where the relationships go that

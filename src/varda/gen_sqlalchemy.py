@@ -17,7 +17,9 @@ installed. Until now `varda:additivity` and `varda:semi_additive_over` reached
 no machine-readable output at all: `rules.py` calls an unclassified measure
 the most expensive error a dimensional model produces, checks it, and then
 the DDL gives the semi-additive balance and the additive quantity the same
-`NUMERIC` and records the difference nowhere.
+`NUMERIC` and records the difference nowhere. What ``info`` holds is a
+contract, written down in `docs/sqlalchemy-info.md` and held to
+:data:`TABLE_INFO` and :data:`COLUMN_INFO` by a test.
 
 ``comment`` becomes a real ``COMMENT ON TABLE`` / ``COMMENT ON COLUMN`` when
 the metadata is created, which is where `information_schema` and every BI
@@ -31,10 +33,12 @@ reformats on its reader's first commit produces a diff nobody asked for.
 
 from __future__ import annotations
 
+import datetime as dt
 import keyword
+import math
 import re
 import textwrap
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import analysis
 from .gen_sql import DEFAULT_LEVEL, Dialect, GenerationError, enforcement
@@ -43,7 +47,8 @@ from .snapshot import ColumnRole, HierarchyKind
 if TYPE_CHECKING:
     from .ext import Context
     from .gen_sql import Enforcement
-    from .snapshot import Column, Hierarchy, Model, Table
+    from .snapshot import Column, Hierarchy, Level, Model, Table
+    from .vocabulary import Target, Vocabulary
 
 #: LinkML range to the SQLAlchemy type that renders it. The keys are
 #: :data:`varda.gen_sql.TYPES`'s keys and a test says so, because two lists of
@@ -95,38 +100,66 @@ LINE_LIMIT = 80
 #: the `MetaData` every later table is attached to.
 BOUND = frozenset({"sa", "metadata"})
 
-#: Annotations copied onto ``sa.Column(info=...)``, in this order.
+#: What a table's ``info`` holds, in this order. The contract a consumer
+#: reads, written down in `docs/sqlalchemy-info.md` and held to this list by
+#: a test, so a key added here and not there fails rather than drifts.
+TABLE_INFO = (
+    "role",
+    "grain",
+    "unique_keys",
+    "codes_unenforced",
+    "grain_statement",
+    "scd",
+    "fact_type",
+    "hierarchies",
+    "extensions",
+)
+
+#: What a column's ``info`` holds, in this order; the same contract.
 COLUMN_INFO = (
     "role",
     "references",
+    "referenced_table",
+    "referenced_column",
     "lands_on",
     "previous_of",
     "additivity",
     "semi_additive_over",
     "semi_additive_aggregate",
     "unit",
+    "extensions",
 )
 
 
-def _column_info(column: Column) -> list[tuple[str, object]]:
-    """Read the values :data:`COLUMN_INFO` names, as the model wrote them.
+def _column_info(
+    column: Column, vocabulary: Vocabulary
+) -> list[tuple[str, object]]:
+    """Read the values :data:`COLUMN_INFO` names.
 
-    A reference is copied as the name written rather than as what it
-    resolved to: the module records the model's claim, and a consumer
-    joining on it reads the same name the model does.
+    Every column a value names is named physically, as the ``sa.Column``
+    a consumer holds is. The one model name is ``references``, kept as the
+    model wrote it, with the physical table and the key column it joins to
+    beside it: without a ``ForeignKey``, which the weaker levels drop, those
+    two are the only way to the join.
     """
+    found = analysis.reference(column)
     values: dict[str, object] = {
         "role": column.role,
         "references": _name(column.references),
+        "referenced_table": found.table.physical if found else None,
+        "referenced_column": found.key.physical if found else None,
         "lands_on": column.lands_on,
-        "previous_of": _name(column.previous_of),
+        "previous_of": analysis.physical(column.previous_of),
         "additivity": column.additivity,
         # Always a list, one name or several, so a consumer reads one type.
         "semi_additive_over": [
-            ref.name for ref in column.semi_additive_keys if ref.name
+            analysis.physical(ref)
+            for ref in column.semi_additive_keys
+            if ref.name
         ],
         "semi_additive_aggregate": column.semi_additive_aggregate,
         "unit": column.unit,
+        "extensions": _extensions(column, "column", vocabulary),
     }
     return [(key, values[key]) for key in COLUMN_INFO]
 
@@ -134,6 +167,62 @@ def _column_info(column: Column) -> list[tuple[str, object]]:
 def _name(ref: object) -> str | None:
     """Render a reference as the name written, or nothing."""
     return None if ref is None else str(ref)
+
+
+def _extensions(
+    element: Table | Column, target: Target, vocabulary: Vocabulary
+) -> dict[str, dict[str, object]]:
+    """Gather every active extension's annotations, one mapping a prefix.
+
+    Under ``extensions`` and then the prefix, rather than the prefix at the
+    top level: Varda's own keys are there, and `unit` or `role` is as good
+    a prefix as any, so a top-level prefix would be one extension away
+    from overwriting a key every consumer reads. A prefix is one party's
+    (I1), and this keeps it one party's here too.
+
+    Only what an active profile declares. An annotation under a prefix no
+    installed extension owns is V003's warning, and copying it would
+    publish as contract what nothing here has checked. Prefixes and their
+    annotations are sorted, so the module changes when the model says
+    something different and not when it is reordered.
+    """
+    declared = vocabulary.declared(target)
+    out: dict[str, dict[str, object]] = {}
+    for tag in sorted(element.annotations):
+        prefix, _, name = tag.partition(":")
+        if prefix == "varda" or tag not in declared:
+            continue
+        value = _data(element.annotations[tag], f"{element}: {tag}")
+        if value in (None, [], {}, ""):
+            continue
+        out.setdefault(prefix, {})[name] = value
+    return out
+
+
+def _data(value: Any, where: str) -> object:
+    """Make an annotation's value something the module can write as a literal.
+
+    YAML reads an unquoted `2024-01-01` as a date, and its `repr` is a call
+    to a module the emitted file does not import, so it failed on import;
+    a date, a time or a timestamp is written as ISO 8601 text instead. A
+    number that is not finite has no literal at all, and anything else
+    YAML can produce is plain already.
+    """
+    if isinstance(value, (dt.date, dt.time)):
+        return value.isoformat()
+    if isinstance(value, float) and not math.isfinite(value):
+        msg = f"{where}: {value!r} has no literal the module can hold"
+        raise GenerationError(msg)
+    if isinstance(value, dict):
+        return {str(k): _data(v, where) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_data(v, where) for v in value]
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    msg = (
+        f"{where}: a {type(value).__name__} has no literal the module can hold"
+    )
+    raise GenerationError(msg)
 
 
 def sa_type(column: Column) -> str:
@@ -214,7 +303,7 @@ def _mapping(pairs: list[tuple[str, object]], indent: int) -> str:
     `ruff format` leave a collection alone — the alternative is matching its
     rules for when a line fits, which is a second formatter to maintain.
     """
-    kept = [(k, v) for k, v in pairs if v not in (None, (), [], "")]
+    kept = [(k, v) for k, v in pairs if v not in (None, (), [], {}, "")]
     if not kept:
         return ""
     pad = " " * indent
@@ -319,7 +408,10 @@ def _hierarchy(hierarchy: Hierarchy) -> dict[str, object]:
     """Render one drill path as the fields its kind uses, by name.
 
     Each kind its own fields and no other's, as the profile declares them,
-    so a consumer dispatches on `kind` and reads what it finds.
+    so a consumer dispatches on `kind` and reads what it finds. Every table
+    and column is named physically; a level reached through a foreign key
+    keeps its two-part shape, `country_key.country_name`, in physical
+    names.
     """
     out: dict[str, object] = {
         "name": hierarchy.name,
@@ -327,20 +419,32 @@ def _hierarchy(hierarchy: Hierarchy) -> dict[str, object]:
     }
     match hierarchy.kind:
         case HierarchyKind.PARENT_CHILD:
-            out["parent"] = _name(hierarchy.parent)
+            out["parent"] = analysis.physical(hierarchy.parent)
         case HierarchyKind.BRIDGED:
-            out["bridge"] = _name(hierarchy.bridge)
-            out["ancestor"] = _name(hierarchy.ancestor)
-            out["descendant"] = _name(hierarchy.descendant)
-            out["depth"] = _name(hierarchy.depth)
+            out["bridge"] = analysis.physical(hierarchy.bridge)
+            out["ancestor"] = analysis.physical(hierarchy.ancestor)
+            out["descendant"] = analysis.physical(hierarchy.descendant)
+            out["depth"] = analysis.physical(hierarchy.depth)
         case _:
-            out["levels"] = list(hierarchy.specs)
+            out["levels"] = [_level(level) for level in hierarchy.levels]
             out["strict"] = hierarchy.strict
             out["complete"] = hierarchy.complete
     return out
 
 
-def _column(column: Column, rule: Enforcement) -> str:
+def _level(level: Level) -> str:
+    """Name one level physically: its column, or `fk_column.column`.
+
+    As written where it names nothing, which only ``--force`` lets through.
+    """
+    if level.column is None:
+        return level.spec
+    if level.via is None:
+        return level.column.physical
+    return f"{level.via.physical}.{level.column.physical}"
+
+
+def _column(column: Column, rule: Enforcement, vocabulary: Vocabulary) -> str:
     """Render one ``sa.Column``, one argument per line."""
     lines = [
         "    sa.Column(",
@@ -368,7 +472,7 @@ def _column(column: Column, rule: Enforcement) -> str:
         lines.append(f"        nullable={not (surrogate or column.required)},")
     if column.description:
         lines.append(f"        comment={_text(column.description, 8)},")
-    info = _mapping(_column_info(column), 8)
+    info = _mapping(_column_info(column, vocabulary), 8)
     if info:
         lines.append(info)
     lines.append("    ),")
@@ -418,14 +522,16 @@ def _variables(tables: list[Table]) -> dict[Table, str]:
     return out
 
 
-def _table(table: Table, variable: str, rule: Enforcement) -> str:
+def _table(
+    table: Table, variable: str, rule: Enforcement, vocabulary: Vocabulary
+) -> str:
     """Render one ``sa.Table``, bound to ``variable``."""
     lines = [
         f"{variable} = sa.Table(",
         f"    {_quote(table.physical)},",
         "    metadata,",
     ]
-    lines += [_column(c, rule) for c in table.columns]
+    lines += [_column(c, rule, vocabulary) for c in table.columns]
     claims = analysis.unique_claims(table)
     if rule.unique:
         for claim in claims:
@@ -453,27 +559,24 @@ def _table(table: Table, variable: str, rule: Enforcement) -> str:
             )
     if table.description:
         lines.append(f"    comment={_text(table.description, 4)},")
-    # What the level dropped, said in the one place this module can say it.
-    # The DDL writes the same claims into a comment block; here they are
-    # data, so a consumer can still read what the loader is trusted to hold.
-    dropped: list[list[str]] = []
-    unchecked: list[str] = []
-    if rule.documented:
-        dropped = [[c.physical for c in claim] for claim in claims]
-        unchecked = [c.physical for c in coded]
-    info = _mapping(
-        [
-            ("role", table.role),
-            ("grain", [ref.name for ref in table.grain]),
-            ("unique_unenforced", dropped),
-            ("codes_unenforced", unchecked),
-            ("grain_statement", table.grain_statement),
-            ("scd", table.scd),
-            ("fact_type", table.fact_type),
-            ("hierarchies", _hierarchies(table)),
-        ],
-        4,
-    )
+    # Every claim at every level, so a consumer reads one key whatever the
+    # constraints were: under `enforced` they are also `UniqueConstraint`s,
+    # and under `none` this is the only place left that says them. A code
+    # list is named wherever the module does not check it, which was only
+    # under `asserted` — under `none` it went unsaid.
+    unchecked = [] if rule.checks else [c.physical for c in coded]
+    values: dict[str, object] = {
+        "role": table.role,
+        "grain": [analysis.physical(ref) for ref in table.grain],
+        "unique_keys": [[c.physical for c in claim] for claim in claims],
+        "codes_unenforced": unchecked,
+        "grain_statement": table.grain_statement,
+        "scd": table.scd,
+        "fact_type": table.fact_type,
+        "hierarchies": _hierarchies(table),
+        "extensions": _extensions(table, "table", vocabulary),
+    }
+    info = _mapping([(key, values[key]) for key in TABLE_INFO], 4)
     if info:
         lines.append(info)
     lines.append(")")
@@ -499,7 +602,8 @@ def generate(
     # stops the DDL does not stop this.
     tables = list(analysis.creation_order(model))
     variables = _variables(tables)
-    blocks = [_table(t, variables[t], rule) for t in tables]
+    vocabulary = model.vocabulary
+    blocks = [_table(t, variables[t], rule, vocabulary) for t in tables]
     header = [
         '"""Generated by varda. Do not edit.',
         "",

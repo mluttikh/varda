@@ -94,6 +94,12 @@ That is Varda's own validator policing *your* vocabulary — which is what
 makes writing an extension worth doing rather than just agreeing on a
 convention in a wiki.
 
+It reaches runtime too. The `sqlalchemy` generator copies every annotation an
+active profile declares into the `info` of its table or column, under
+`extensions` and then the prefix, so code holding `python/mart.py` reads
+`table.info["extensions"]["acme"]["cost_center"]` with no Varda installed.
+[The `info` contract](sqlalchemy-info.md) lists every key.
+
 ## Adding rules
 
 An extension with code behind it imports `varda.ext` and nothing else. Every
