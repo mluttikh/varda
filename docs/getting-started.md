@@ -202,6 +202,50 @@ Varda refuses an `[output]` that cannot work before it generates anything:
 A move onto a file still under `--out` is refused when the run starts, and
 nothing is written.
 
+## Share tables between models
+
+Several marts often use the same conformed dimensions, such as a date or a
+customer. Declare them once in a schema of their own, and import it by name.
+When it ships in a Python package, `[importmap]` finds it where the package
+is installed:
+
+```toml title="varda.toml"
+[importmap]
+core = "pkg:core_models/linkml/core"
+```
+
+```yaml title="mart.yaml"
+imports:
+  - linkml:types
+  - core
+```
+
+`pkg:` names a package and a path inside it. The YAML must be installed
+with the package, as package data. A value without `pkg:` is a path
+relative to `varda.toml`, such as `"../shared/core"`. Either may leave off
+`.yaml`. `varda importmap --json` includes these names, for LinkML's own
+generators.
+
+The imported tables are the model's tables: every rule checks them, and a
+finding about one says which file declared it. By default every run
+creates them too, in its own schema. When they already exist somewhere
+else, say where with `--imported-in`, as a schema or a database and a
+schema. Here, one DuckDB file holds the conformed dimensions, and another
+mart attaches it as `core`:
+
+```console
+$ varda generate mart.yaml --dialect duckdb --imported-in core.main
+```
+
+The run then creates only the mart's own tables. A foreign key into an
+imported table becomes a comment rather than a `FOREIGN KEY`, because no
+database enforces a key into another one. `sql/assertions.sql` checks it
+instead, joining `"core"."main"."dim_date"`. The SQLAlchemy module leaves
+the imported tables out of its `metadata`, and the key column's
+`info["referenced_in"]` says where the join goes. Comments, expectations
+and the bindings manifest cover only the mart's own tables, and name an
+imported one where it is. Pass the same flag to `verify`.
+
 ## Add a drill path
 
 A dimension can say how it is drilled. Add this to `DimCustomer`, coarsest

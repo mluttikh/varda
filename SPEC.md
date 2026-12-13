@@ -39,31 +39,31 @@ reason the core can stay small enough to be correct.
 | Module | Lines | Responsibility |
 | --- | --- | --- |
 | `snapshot.py` | ~870 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
-| `analysis.py` | ~385 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
+| `analysis.py` | ~430 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
 | `_linkml.py` | ~650 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
-| `ext.py` | ~535 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
+| `ext.py` | ~545 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
-| `registry.py` | ~965 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
+| `registry.py` | ~1095 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
 | `api.py` | ~470 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
 | `rules.py` | ~2990 | The 78 core rules. |
-| `gen_sql.py` | ~885 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
+| `gen_sql.py` | ~945 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~255 | Markdown reference. |
-| `gen_sqlalchemy.py` | ~890 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
-| `gen_assertions.py` | ~215 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
+| `gen_sqlalchemy.py` | ~910 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
+| `gen_assertions.py` | ~230 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
-| `gen_bindings.py` | ~275 | The binding manifest, `bindings.json`: what each table and column means, for the ontology's side to read. |
-| `gen_comments.py` | ~350 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned ontology. |
-| `gen_binding_assertions.py` | ~360 | `sql/binding_assertions.sql`: rows holding a code the ontology retired, and comments the database holds differently from `comments.sql`. |
-| `gen_expectations.py` | ~380 | Renders every active extension's claims, Varda's included, as queries over the data. |
+| `gen_bindings.py` | ~290 | The binding manifest, `bindings.json`: what each table and column means, for the ontology's side to read. |
+| `gen_comments.py` | ~360 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned ontology. |
+| `gen_binding_assertions.py` | ~365 | `sql/binding_assertions.sql`: rows holding a code the ontology retired, and comments the database holds differently from `comments.sql`. |
+| `gen_expectations.py` | ~395 | Renders every active extension's claims, Varda's included, as queries over the data. |
 | `generators.py` | ~95 | Varda's generators, registered through the public interface. |
 | `bind.py` | ~1120 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
-| `cli.py` | ~995 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
+| `cli.py` | ~1005 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**15,068 lines of source**: 9,215 of code, 2,802 of docstrings, 957 of
-comment, 2,094 blank. The prose share is deliberate and is house style —
+**15,410 lines of source**: 9,411 of code, 2,892 of docstrings, 972 of
+comment, 2,135 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 711 tests in 12,999 lines.
+importable is kept to what is meant to be imported. And 732 tests in 13,298 lines.
 
 ### The five seams
 
@@ -805,6 +805,36 @@ spelling. An extension can now declare that and generate it.
 *`test_an_enum_and_its_values_carry_their_annotations`*,
 *`test_annotations_on_an_enum_are_checked_as_a_tables_are`*,
 *`test_an_imported_enums_findings_name_its_file`*
+
+**Unreleased — shared models: `[importmap]` and `--imported-in`.** Marts
+that share conformed dimensions declared once in a Python package had no
+way to import them: a relative path into site-packages differs on every
+machine, and the import map held only extension `types`. `[importmap]` in
+`varda.toml` names a schema a model imports by name, either
+`pkg:<package>/<path>`, found where the package is installed without
+importing it, or a path relative to `varda.toml`. It refuses LinkML's and
+an extension's prefix as a name, an absolute path, a package that is not
+installed and a schema that is not there. `Extension.types` still refuses
+classes: a shared model is the project's choice, not an extension's.
+Every run created the imported tables in its own schema, which is wrong
+when one mart's database already holds them and the others attach it.
+`--imported-in WHERE`, on `generate` and `verify`, names where they
+already are, a schema or `database.schema`. It is one run-wide option,
+`Options.imported`, not a setting per generator, so the DDL and the
+module still describe one database. Every generator then leaves those
+tables out: no `CREATE TABLE`, sequence, enum type, comment, claim or
+manifest entry for them. Each names an imported table where it is. A
+reference into one is never a `FOREIGN KEY` or `sa.ForeignKey`: across
+databases no engine enforces it, so the DDL says so in a comment, and the
+assertions check it against `"core"."main"."dim_date"`. The module's
+`info` gains `referenced_in`. `analysis.Placement`, also
+`Options.placement`, answers which tables a run creates and where each
+is, for an extension's generator too.
+*`test_a_run_told_where_imported_tables_are_creates_only_its_own`*,
+*`test_the_module_holds_only_the_tables_the_run_creates`*,
+*`test_every_generator_leaves_an_imported_table_to_whoever_creates_it`*,
+*`test_a_model_imports_a_schema_an_installed_package_ships`*,
+*`test_an_importmap_entry_that_finds_nothing_is_refused`*
 
 ### Next, in the order it is worth doing
 

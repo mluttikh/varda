@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING
 from .snapshot import ColumnRole, ReferencedKey, SlowlyChangingType
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from .snapshot import Column, Hierarchy, Level, Model, Ref, Table
 
 _BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
@@ -383,3 +385,48 @@ def dotted(schema: str, name: str) -> str:
     :func:`varda.gen_sql.qualified`.
     """
     return f"{schema}.{name}" if schema else name
+
+
+@dataclass(frozen=True)
+class Placement:
+    """Where a run's tables are, and which of them it creates.
+
+    Every table is in ``schema`` and created by the run, unless ``imported``
+    names where the imported ones already are: a schema, or a database and
+    a schema, `core.main`, for a conformed dimension one mart's database
+    holds and another refers to. Then the run creates, checks and comments
+    on its own tables only, and names an imported one where it is.
+    """
+
+    schema: str = "mart"
+    #: Where imported tables already are, or ``None`` when the run creates
+    #: them beside its own, in ``schema``.
+    imported: str | None = None
+
+    def creates(self, table: Table) -> bool:
+        """Flag whether the run creates a table, rather than refers to it."""
+        return self.imported is None or not table.is_imported
+
+    def tables(self, tables: Iterable[Table]) -> tuple[Table, ...]:
+        """Keep the tables the run creates, in the order given."""
+        return tuple(t for t in tables if self.creates(t))
+
+    def path(self, table: Table) -> tuple[str, ...]:
+        """Name a table as the parts of its qualified name, last its own.
+
+        A database and a schema are two parts, `core.main`, and no schema
+        is none, so a table this run creates under `--schema ""` is its
+        name alone.
+        """
+        where = self.schema if self.creates(table) else self.imported or ""
+        return (
+            (*where.split("."), table.physical) if where else (table.physical,)
+        )
+
+    def dotted(self, table: Table) -> str:
+        """Name a table as prose and JSON write it, unquoted."""
+        return ".".join(self.path(table))
+
+    def elsewhere(self, table: Table) -> str | None:
+        """Say where a table the run does not create is, or ``None``."""
+        return None if self.creates(table) else self.imported

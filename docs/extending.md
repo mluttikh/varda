@@ -355,7 +355,11 @@ and is not importable at all.
 `ctx.options.schema`, empty when the run names none, `ctx.options.dialect`,
 `ctx.options.constraints`, one
 of `enforced`, `asserted` or `none`, `ctx.options.surrogate_keys`,
-`loader` or `sequence`, and `ctx.options.enums`, `check` or `native`. All
+`loader` or `sequence`, `ctx.options.enums`, `check` or `native`, and
+`ctx.options.imported`, where the model's imported tables already are, or
+`None` when the run creates them. `ctx.options.placement` answers the two
+questions that last one raises: `creates(table)`, and `dotted(table)` for
+where a table is. All but `placement`
 are plain strings rather than resolved objects,
 so a generator emitting something other than SQL can ignore them and one
 emitting SQL for an engine the core has never heard of is not limited to the

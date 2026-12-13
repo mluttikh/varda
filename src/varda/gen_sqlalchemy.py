@@ -136,6 +136,7 @@ COLUMN_INFO = (
     "references",
     "referenced_table",
     "referenced_column",
+    "referenced_in",
     "lands_on",
     "previous_of",
     "additivity",
@@ -147,16 +148,16 @@ COLUMN_INFO = (
 )
 
 
-def _column_info(
-    column: Column, vocabulary: Vocabulary, classes: Mapping[str, str]
-) -> list[tuple[str, object]]:
+def _column_info(column: Column, run: _Run) -> list[tuple[str, object]]:
     """Read the values :data:`COLUMN_INFO` names.
 
     Every column a value names is named physically, as the ``sa.Column``
     a consumer holds is. The one model name is ``references``, kept as the
     model wrote it, with the physical table and the key column it joins to
     beside it: without a ``ForeignKey``, which the weaker levels drop, those
-    two are the only way to the join.
+    two are the only way to the join. ``referenced_in`` says where that
+    table is when the module does not hold it, an imported table the run
+    names as elsewhere; then there is no ``ForeignKey`` at any level.
 
     ``codes`` names the module's enum class holding the column's codes, by
     the variable it is bound to, which is the enum's name in the schema
@@ -169,6 +170,7 @@ def _column_info(
         "references": _name(column.references),
         "referenced_table": found.table.physical if found else None,
         "referenced_column": found.key.physical if found else None,
+        "referenced_in": run.place.elsewhere(found.table) if found else None,
         "lands_on": column.lands_on,
         "previous_of": analysis.physical(column.previous_of),
         "additivity": column.additivity,
@@ -180,8 +182,8 @@ def _column_info(
         ],
         "semi_additive_aggregate": column.semi_additive_aggregate,
         "unit": column.unit,
-        "codes": classes.get(column.enum.name) if column.enum else None,
-        "extensions": _extensions(column, "column", vocabulary),
+        "codes": run.classes.get(column.enum.name) if column.enum else None,
+        "extensions": _extensions(column, "column", run.vocabulary),
     }
     return [(key, values[key]) for key in COLUMN_INFO]
 
@@ -483,6 +485,8 @@ class _Run:
     classes: Mapping[str, str]
     #: Each enum's `sa.Enum` variable, by enum name, under `--enums native`.
     typed: Mapping[str, str]
+    #: Which tables the module holds, and where the others are.
+    place: analysis.Placement
 
 
 def _column(column: Column, run: _Run) -> str:
@@ -508,7 +512,12 @@ def _column(column: Column, run: _Run) -> str:
         # from this module and a loader that never goes through SQLAlchemy.
         lines.append(f"        {sequence},")
     found = analysis.reference(column)
-    if rule.references and found is not None and found.enforceable:
+    if (
+        rule.references
+        and found is not None
+        and found.enforceable
+        and run.place.creates(found.table)
+    ):
         ref = _quote(f"{found.table.physical}.{found.key.physical}")
         lines.append(f"        sa.ForeignKey({ref}),")
     if column.role == ColumnRole.SURROGATE_KEY and rule.keys:
@@ -530,7 +539,7 @@ def _column(column: Column, run: _Run) -> str:
         lines.append(f"        server_default={sequence}.next_value(),")
     if column.description:
         lines.append(f"        comment={_text(column.description, 8)},")
-    info = _mapping(_column_info(column, run.vocabulary, run.classes), 8)
+    info = _mapping(_column_info(column, run), 8)
     if info:
         lines.append(info)
     lines.append("    ),")
@@ -673,14 +682,21 @@ def _table(table: Table, variable: str, run: _Run) -> str:
     return "\n".join(lines)
 
 
-def generate(
+def generate(  # noqa: PLR0913 — one keyword per option, all optional
     model: Model,
     schema: str = "mart",
     level: str = DEFAULT_LEVEL,
     keys: str = DEFAULT_KEYS,
     enums: str = DEFAULT_ENUMS,
+    *,
+    imported: str | None = None,
 ) -> str:
-    """Render the whole model as one SQLAlchemy Core module."""
+    """Render the whole model as one SQLAlchemy Core module.
+
+    Of the tables the run creates: one ``imported`` names as elsewhere is
+    not in ``metadata``, so ``create_all`` does not create it either.
+    """
+    place = analysis.Placement(schema, imported)
     # A dialect with no way to mark a constraint unenforced, which is the
     # truth about this layer: SQLAlchemy has no `RELY`. So `asserted` reads
     # here the way it reads on an engine that enforces — the primary keys
@@ -692,9 +708,9 @@ def generate(
     # here needs it: SQLAlchemy resolves a `ForeignKey` string lazily and
     # `metadata.sorted_tables` orders `create_all` itself, so a cycle that
     # stops the DDL does not stop this.
-    tables = list(analysis.creation_order(model))
-    names = sequences(model, keys)
-    types = enum_types(model, enums)
+    tables = list(place.tables(analysis.creation_order(model)))
+    names = sequences(model, keys, place)
+    types = enum_types(model, enums, place)
     lists = _code_lists(tables)
     # Every name the module binds, claimed in one order — the module's own,
     # then tables and enum classes, then sequences and enum types — so what
@@ -723,6 +739,7 @@ def generate(
         },
         classes={e.name: c for e, c in zip(lists, classes, strict=True)},
         typed=dict(zip(native, typed, strict=True)),
+        place=place,
     )
     blocks = [_without_native_enums()] if helper else []
     blocks += [_enum_class(e, c) for e, c in zip(lists, classes, strict=True)]
@@ -890,5 +907,6 @@ def run(ctx: Context) -> dict[str, str]:
             opts.constraints,
             opts.surrogate_keys,
             opts.enums,
+            imported=opts.imported,
         )
     }

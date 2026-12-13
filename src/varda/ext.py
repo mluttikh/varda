@@ -385,6 +385,16 @@ class Options:
     #: How an enum column's code list is stored — `check`, text with a
     #: `CHECK`, or `native`, a type of its own where the engine has one.
     enums: str = "check"
+    #: Where the tables a model imports already are — a schema, or a
+    #: database and a schema, `core.main` — or ``None`` for beside the
+    #: model's own, in ``schema``. Named, the run creates only the model's
+    #: own tables and refers to an imported one where it is.
+    imported: str | None = None
+
+    @property
+    def placement(self) -> analysis.Placement:
+        """Say where each table is, and which ones the run creates."""
+        return analysis.Placement(self.schema, self.imported)
 
 
 #: A value a generator's setting may hold: what a TOML scalar reads as.

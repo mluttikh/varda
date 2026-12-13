@@ -317,6 +317,23 @@ repository has to fix. It is on `generate` as well as `check`, because the
 two commands promise not to disagree about whether a model is fit to generate
 from, and the imported tables are emitted either way.
 
+Whether a run *creates* an imported table is a separate question, and
+`--imported-in` is how a run answers it. By default it does, beside the
+model's own tables. Conformed dimensions that one mart's database holds
+and the others attach are already there, and creating them again in every
+mart is wrong. So `--imported-in core.main` names where they are, and every
+generator follows: none creates, comments on or checks a table the run does
+not create, and each names it where it is.
+
+It is one run-wide option, not a setting per generator. The DDL and the
+SQLAlchemy module are tested to describe the same database, so if one
+generator skipped a table the others kept, they would describe two.
+
+A reference into such a table is never a `FOREIGN KEY`, at any level. In
+another database no engine can enforce one. Even within one database, the
+table belongs to another deployment, which may drop and recreate it. The
+reference stays in the model and in `info`, and the assertions check it.
+
 One rule moved to make that safe. `V801` names the class a colliding physical
 name is reported against, and it named the first in sorted order — which for
 an imported class files the fault under the schema that was there first, and

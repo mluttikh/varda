@@ -75,6 +75,7 @@ def run(ctx: Context) -> dict[str, str]:
             ctx.model,
             schema=ctx.options.schema,
             dialect_name=ctx.options.dialect,
+            imported=ctx.options.imported,
         )
     }
 
@@ -91,22 +92,26 @@ def comments(
     schema: str = "mart",
     dialect_name: str = DEFAULT_DIALECT,
     language: str | None = None,
+    imported: str | None = None,
 ) -> list[tuple[str, str | None, str]]:
     """List every comment the model gives: table, column (or ``None``), text.
 
     The text as the database will hold it, so on SQL Server cut to its
     limit. ``binding_assertions.sql`` reads the same list, to say which
-    comments the database holds differently.
+    comments the database holds differently. Of the tables the run creates
+    only: one ``imported`` names as elsewhere is the creating run's to
+    comment on.
     """
     sql = dialect(dialect_name)
+    place = analysis.Placement(schema, imported)
     words = _Words(model, language or language_of(model))
     out: list[tuple[str, str | None, str]] = []
-    for table in analysis.creation_order(model):
+    for table in place.tables(analysis.creation_order(model)):
         text = words.table(table)
         if text:
             out.append((table.physical, None, _held(sql.name, text)))
         for column in table.columns:
-            text = words.column(column, schema)
+            text = words.column(column, place)
             if text:
                 out.append(
                     (table.physical, column.physical, _held(sql.name, text))
@@ -120,6 +125,7 @@ def generate(
     schema: str = "mart",
     dialect_name: str = DEFAULT_DIALECT,
     language: str | None = None,
+    imported: str | None = None,
 ) -> str:
     """Render every comment the model gives as one runnable script."""
     sql = dialect(dialect_name)
@@ -133,7 +139,11 @@ def generate(
         [f"-- Ontology: {d.label}" for d in pinned.digests] if pinned else []
     )
     said = comments(
-        model, schema=schema, dialect_name=dialect_name, language=language
+        model,
+        schema=schema,
+        dialect_name=dialect_name,
+        language=language,
+        imported=imported,
     )
     if not schema and sql.name == "sqlserver" and said:
         lines += ["", "DECLARE @schema sysname = SCHEMA_NAME();"]
@@ -173,7 +183,7 @@ class _Words:
             parts.append("Its term is not in the ontology yet.")
         return _join(parts)
 
-    def column(self, column: Column, schema: str) -> str:
+    def column(self, column: Column, place: analysis.Placement) -> str:
         """Say what one column holds, means and joins."""
         parts = [column.description]
         if column.uri:
@@ -189,7 +199,7 @@ class _Words:
         joined = analysis.reference(column)
         if joined is not None:
             parts.append(
-                f"Joins {analysis.dotted(schema, joined.table.physical)} on "
+                f"Joins {place.dotted(joined.table)} on "
                 f"{joined.key.physical}, many rows to one."
             )
         return _join(parts)
