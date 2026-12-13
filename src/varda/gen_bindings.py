@@ -64,6 +64,7 @@ def run(ctx: Context) -> dict[str, str]:
             schema=ctx.options.schema,
             engine=ctx.options.dialect,
             settings=dict(ctx.settings),
+            imported=ctx.options.imported,
         )
     }
 
@@ -74,8 +75,16 @@ def generate(
     schema: str = "mart",
     engine: str = "postgres",
     settings: dict[str, Any] | None = None,
+    imported: str | None = None,
 ) -> str:
-    """Write the manifest for one model, as JSON text."""
+    """Write the manifest for one model, as JSON text.
+
+    Of the tables the run creates: one ``imported`` names as elsewhere is
+    in the manifest of the run that creates it, and named where it is by a
+    column joining it.
+    """
+    place = analysis.Placement(schema, imported)
+    created = place.tables(model.tables)
     given = settings or {}
     manifest = _compact(
         {
@@ -90,9 +99,9 @@ def generate(
                 "producer": "varda",
             },
             "ontologies": _ontologies(model),
-            "tables": [_table(model, schema, t) for t in model.tables],
+            "tables": [_table(model, place, t) for t in created],
             "code_lists": [_code_list(model, e) for e, _ in _lists(model)],
-            "wanted": _wanted(model, schema),
+            "wanted": _wanted(place, created),
         }
     )
     return json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
@@ -156,10 +165,12 @@ def _physical(table: Table, name: str) -> str:
     return found.physical if found is not None else name
 
 
-def _table(model: Model, schema: str, table: Table) -> dict[str, Any]:
+def _table(
+    model: Model, place: analysis.Placement, table: Table
+) -> dict[str, Any]:
     """Describe one table and its columns."""
     return {
-        "name": analysis.dotted(schema, table.physical),
+        "name": place.dotted(table),
         "model": table.name,
         "role": table.role.value.lower() if table.role else None,
         "title": table.title,
@@ -169,11 +180,13 @@ def _table(model: Model, schema: str, table: Table) -> dict[str, Any]:
         "is": _iri(model, table.uri),
         "about": _about(model, table.mappings),
         "unbound": _reason(table.unbound),
-        "columns": [_column(model, schema, c) for c in table.columns],
+        "columns": [_column(model, place, c) for c in table.columns],
     }
 
 
-def _column(model: Model, schema: str, column: Column) -> dict[str, Any]:
+def _column(
+    model: Model, place: analysis.Placement, column: Column
+) -> dict[str, Any]:
     """Describe one column: what it holds, means and joins."""
     joined = analysis.reference(column)
     return {
@@ -184,9 +197,7 @@ def _column(model: Model, schema: str, column: Column) -> dict[str, Any]:
         "role": column.role.value.lower() if column.role else None,
         "title": column.title,
         "description": column.description or None,
-        "joins": analysis.dotted(schema, joined.table.physical)
-        if joined
-        else None,
+        "joins": place.dotted(joined.table) if joined else None,
         "on": joined.key.physical if joined else None,
         "is": _iri(model, column.uri),
         "about": _about(model, column.mappings),
@@ -254,15 +265,17 @@ def _system(model: Model, enum: Enumeration) -> str | None:
     return next(iter(common)) if common and len(common) == 1 else None
 
 
-def _wanted(model: Model, schema: str) -> list[dict[str, str]]:
+def _wanted(
+    place: analysis.Placement, tables: tuple[Table, ...]
+) -> list[dict[str, str]]:
     """List what the data team asks the ontology for.
 
     Every table and column marked ``varda:unbound: PENDING``: meant to mean
     a term the ontology does not have yet. Its description is the request.
     """
     out: list[dict[str, str]] = []
-    for table in model.tables:
-        name = analysis.dotted(schema, table.physical)
+    for table in tables:
+        name = place.dotted(table)
         if table.unbound == UnboundReason.PENDING:
             out.append({"table": name, "description": table.description})
         for column in table.columns:

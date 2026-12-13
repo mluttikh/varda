@@ -59,6 +59,7 @@ Rules that hold for every key:
 | `references` | The model's class name of the table a foreign key points at, such as `"DimProduct"` | The model declares `varda:references` |
 | `referenced_table` | The physical name of that table, such as `"dim_product"` | The reference resolves to a table with the key it lands on |
 | `referenced_column` | The physical name of the key column in that table the join lands on | Same as `referenced_table` |
+| `referenced_in` | Where that table is when the module does not hold it: the schema, or the database and schema, such as `"core.main"` | The table is imported and the run was given `--imported-in` |
 | `lands_on` | Which key of that table the foreign key holds, a [`ReferencedKey`](reference/vocabulary.md#referencedkey) | The model declares `varda:lands_on` |
 | `previous_of` | The column this one holds the previous value of | The model declares `varda:previous_of` |
 | `additivity` | How the measure may be aggregated, an [`Additivity`](reference/vocabulary.md#additivity) | The model declares `varda:additivity` |
@@ -79,6 +80,15 @@ join = fact.join(target, key == target.c[key.info["referenced_column"]])
 
 Under `--schema ""` the module's `metadata` names no schema, and a table is
 keyed by its name alone: `metadata.tables["fct_inventory"]`.
+
+A table the model imports and the run was told is elsewhere, with
+`--imported-in core.main`, is not in `metadata` at all. Then no level
+declares a `ForeignKey` to it, and `referenced_in` says where the join goes:
+
+```python
+key = fact.c["date_key"]
+where = key.info.get("referenced_in")  # "core.main"
+```
 
 Each code list is a `StrEnum` of the module, named as the schema's enum
 wherever Python takes that name, its values the codes. Under `--enums

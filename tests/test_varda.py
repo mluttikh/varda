@@ -8792,6 +8792,299 @@ def test_generate_takes_the_same_scope_as_check(
 
 
 # ---------------------------------------------------------------------------
+# Imported tables that are already somewhere else
+# ---------------------------------------------------------------------------
+
+
+def _sale(target: str) -> dict[str, Any]:
+    """Build a fact whose one foreign key references ``target``."""
+    return {
+        "annotations": {
+            "varda:role": "FACT",
+            "varda:grain": ["d_key", "order_id"],
+            "varda:fact_type": "TRANSACTION",
+        },
+        "attributes": {
+            "d_key": {
+                "required": True,
+                "range": "integer",
+                "annotations": {
+                    "varda:role": "FOREIGN_KEY",
+                    "varda:references": target,
+                },
+            },
+            "order_id": {
+                "required": True,
+                "annotations": {"varda:role": "DEGENERATE_DIMENSION"},
+            },
+            "amount": {
+                "range": "decimal",
+                "annotations": {
+                    "varda:role": "MEASURE",
+                    "varda:additivity": "ADDITIVE",
+                },
+            },
+        },
+    }
+
+
+def _conformed(tmp_path: pathlib.Path) -> Model:
+    """Load a mart whose fact references a conformed, imported dimension.
+
+    Type 2, so the dimension carries claims of its own for the
+    expectations to leave out.
+    """
+    path = two_files(
+        tmp_path, {"FctSale": _sale("DimShared")}, {"DimShared": _customer()}
+    )
+    return _loaded(path)
+
+
+def test_a_run_told_where_imported_tables_are_creates_only_its_own(
+    tmp_path: pathlib.Path,
+) -> None:
+    """And references one where it is, checked by the assertions.
+
+    Two marts in two DuckDB files, one holding the conformed dimension and
+    the other attaching it, is the arrangement this is for. No engine
+    enforces a key into another database, so even `enforced` declares no
+    FOREIGN KEY there, and says why; the orphans query is the check.
+    """
+    model = _conformed(tmp_path)
+    ddl = generate_sql(model, "mart", "duckdb", imported="core.main")
+    assert 'CREATE TABLE "mart"."fct_sale"' in ddl
+    assert "dim_shared" not in ddl.split("CREATE TABLE")[1].split(");")[0]
+    assert "FOREIGN KEY (" not in ddl
+    assert "-- Imported tables: core.main, not created" in ddl
+    assert "d_key references core.main.dim_shared.d_key" in ddl
+
+    conn = duckdb.connect()
+    conn.execute("ATTACH ':memory:' AS core")
+    conn.execute(
+        "CREATE TABLE core.main.dim_shared (d_key INTEGER PRIMARY KEY)"
+    )
+    conn.execute("INSERT INTO core.main.dim_shared VALUES (1)")
+    conn.execute(ddl)
+    conn.execute(
+        "INSERT INTO mart.fct_sale (d_key, order_id) VALUES (1, 'a'), (9, 'b')"
+    )
+    script = generate_assertions(model, "mart", "core.main")
+    [orphans] = [q for q in script.split(";") if '"orphans"' in q]
+    assert 'LEFT JOIN "core"."main"."dim_shared"' in orphans
+    assert conn.execute(orphans).fetchall() == [(1,)]
+
+
+def test_without_where_imported_tables_are_they_are_created_as_before(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Beside the model's own, in its schema, with a real FOREIGN KEY.
+
+    The default, and the one that needs nothing else to run: a fact never
+    references a table its file does not create.
+    """
+    ddl = generate_sql(_conformed(tmp_path), "mart", "duckdb")
+    assert 'CREATE TABLE "mart"."dim_shared"' in ddl
+    assert 'REFERENCES "mart"."dim_shared"' in ddl
+    assert "Imported tables" not in ddl
+    executes(ddl)
+
+
+def test_the_module_holds_only_the_tables_the_run_creates(
+    tmp_path: pathlib.Path,
+) -> None:
+    """With no ForeignKey into the other, and `info` saying where it is.
+
+    A `ForeignKey` into a table no `MetaData` here holds stops
+    `create_all`, so there is none at any level, and `referenced_in` is the
+    way to the join.
+    """
+    model = _conformed(tmp_path)
+    source = gen_sqlalchemy.generate(model, imported="core.main")
+    module = _module(source, tmp_path, "conformed_mart")
+    assert sorted(module.metadata.tables) == ["mart.fct_sale"]
+    key = module.metadata.tables["mart.fct_sale"].c["d_key"]
+    assert not key.foreign_keys
+    assert key.info["referenced_table"] == "dim_shared"
+    assert key.info["referenced_in"] == "core.main"
+    module.metadata.create_all(
+        sa.create_mock_engine("duckdb://", lambda *_, **__: None),
+        checkfirst=False,
+    )
+    plain = gen_sqlalchemy.generate(model)
+    assert "referenced_in" not in plain
+    assert 'sa.ForeignKey("dim_shared.d_key")' in plain
+
+
+def test_every_generator_leaves_an_imported_table_to_whoever_creates_it(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Its claims, comments, sequences and code lists; and names it there.
+
+    Each is the creating run's to write and to check: a second copy, in a
+    database that does not hold the table, is a query that cannot run.
+    """
+    model = _conformed(tmp_path)
+    where = "core.main"
+    assert "dim_shared" in generate_expectations(model)
+    assert "dim_shared" not in generate_expectations(model, "mart", where)
+
+    said = gen_comments.comments(model, imported=where)
+    assert {t for t, _, _ in said} == {"fct_sale"}
+    assert any("Joins core.main.dim_shared on d_key" in s for *_, s in said)
+
+    manifest = json.loads(gen_bindings.generate(model, imported=where))
+    assert [t["name"] for t in manifest["tables"]] == ["mart.fct_sale"]
+    [key] = [
+        c for c in manifest["tables"][0]["columns"] if c["name"] == "d_key"
+    ]
+    assert key["joins"] == "core.main.dim_shared"
+
+    drawn = gen_sql.sequences(
+        model, "sequence", analysis.Placement("mart", where)
+    )
+    assert drawn == {}
+    assert gen_sql.sequences(model, "sequence")
+
+
+def test_imported_tables_may_be_in_the_default_schema(
+    tmp_path: pathlib.Path,
+) -> None:
+    """As `--schema ""` names it, and the tables are still not created."""
+    model = _conformed(tmp_path)
+    ddl = generate_sql(model, "mart", "duckdb", imported="")
+    assert "-- Imported tables: default schema, not created" in ddl
+    assert "dim_shared" not in ddl.split("-- d_key references")[0]
+    script = generate_assertions(model, "mart", "")
+    assert 'LEFT JOIN "dim_shared" AS "tgt"' in script
+
+
+def test_generate_and_verify_take_where_imported_tables_are(
+    tmp_path: pathlib.Path,
+) -> None:
+    """One flag, on both, so `verify` compares the run `generate` wrote."""
+    model = _conformed(tmp_path)
+    out = tmp_path / "out"
+    args = [str(model.source), "--out", str(out), "--imported-in", "core.main"]
+    assert cli.main(["generate", *args, "--only", "sql"]) == 0
+    ddl = (out / "sql" / "mart.sql").read_text(encoding="utf-8")
+    assert "-- Imported tables: core.main, not created" in ddl
+    assert cli.main(["verify", *args, "--only", "sql"]) == 0
+    assert cli.main(["verify", *args[:3], "--only", "sql"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# [importmap] — schemas a model imports by name
+# ---------------------------------------------------------------------------
+
+
+def _package(root: pathlib.Path) -> None:
+    """Install a package shipping a shared schema, on ``root``."""
+    data = root / "core_models" / "linkml"
+    data.mkdir(parents=True)
+    (root / "core_models" / "__init__.py").write_text(
+        "raise RuntimeError('imported')\n", encoding="utf-8"
+    )
+    (data / "core.yaml").write_text(
+        _schema("core", {"DimShared": dimension()}, []), encoding="utf-8"
+    )
+
+
+def _importing(tmp_path: pathlib.Path, entry: str) -> pathlib.Path:
+    """Write a mart importing `core`, and a varda.toml naming it ``entry``."""
+    project = tmp_path / "mart"
+    project.mkdir()
+    (project / "varda.toml").write_text(
+        f'[importmap]\ncore = "{entry}"\n', encoding="utf-8"
+    )
+    path = project / "mart.yaml"
+    path.write_text(
+        _schema("mart", {"FctSale": _sale("DimShared")}, ["core"]),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _with_config(path: pathlib.Path) -> Model:
+    """Load a model under Varda and the varda.toml beside it, nothing else."""
+    config = Config.load(path.parent / "varda.toml")
+    return api.load(path, Registry.of(config=config))
+
+
+def test_a_model_imports_a_schema_an_installed_package_ships(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Found where the package is, without running it.
+
+    Its `__init__` raises, so finding it by importing it would fail here.
+    The tables are the model's, reported as imported from the file.
+    """
+    site = tmp_path / "site"
+    _package(site)
+    monkeypatch.syspath_prepend(str(site))
+    path = _importing(tmp_path, "pkg:core_models/linkml/core")
+    model = _with_config(path)
+    shared = model.table("DimShared")
+    assert shared is not None
+    assert shared.origin == "core.yaml"
+    assert model.registry.importmap["core"] == str(
+        site / "core_models" / "linkml" / "core"
+    )
+
+
+def test_a_model_imports_a_schema_by_a_path_relative_to_the_config(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With `.yaml` or without it, and `varda importmap` lists it."""
+    _package(tmp_path)
+    path = _importing(tmp_path, "../core_models/linkml/core.yaml")
+    assert _with_config(path).table("DimShared") is not None
+    config = str(path.parent / "varda.toml")
+    assert cli.main(["--config", config, "importmap", "--json"]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert listed["core"].endswith("core_models/linkml/core")
+
+
+@pytest.mark.parametrize(
+    ("entry", "said"),
+    [
+        ("pkg:no_such_package_here/core", "which is not installed"),
+        ("pkg:json", "but no schema in it"),
+        ("pkg:json/core", "and there is no"),
+        ("../nowhere/core", "and there is no"),
+        ("/srv/models/core", "an absolute path"),
+        ("~/models/core", "an absolute path"),
+    ],
+)
+def test_an_importmap_entry_that_finds_nothing_is_refused(
+    tmp_path: pathlib.Path, entry: str, said: str
+) -> None:
+    """When the file is read, by every command, naming what is missing."""
+    path = _importing(tmp_path, entry)
+    with pytest.raises(ExtensionError, match=re.escape(said)):
+        _with_config(path)
+
+
+@pytest.mark.parametrize(
+    ("toml", "said"),
+    [
+        ('importmap = "core"', "names schemas a model may import"),
+        ('[importmap]\nvarda = "x"', "LinkML's or an extension's prefix"),
+        ('[importmap]\nlinkml = "x"', "LinkML's or an extension's prefix"),
+        ('[importmap]\n"a/b" = "x"', "is not a name a model can import"),
+        ("[importmap]\ncore = 1", "expected a path"),
+    ],
+)
+def test_an_importmap_that_names_nothing_importable_is_refused(
+    tmp_path: pathlib.Path, toml: str, said: str
+) -> None:
+    """A name taken, or one that is not one word, or no path at all."""
+    config = tmp_path / "varda.toml"
+    config.write_text(toml + "\n", encoding="utf-8")
+    with pytest.raises(ExtensionError, match=re.escape(said)):
+        Registry.of(config=Config.load(config))
+
+
+# ---------------------------------------------------------------------------
 # The interface — the snapshot, the registry, and Varda as a library
 # ---------------------------------------------------------------------------
 #

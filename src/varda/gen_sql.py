@@ -298,10 +298,13 @@ KEY_MODES = ("loader", "sequence")
 DEFAULT_KEYS = "loader"
 
 
-def sequences(model: Model, keys: str) -> dict[Column, str]:
+def sequences(
+    model: Model, keys: str, place: analysis.Placement | None = None
+) -> dict[Column, str]:
     """Name the sequence each surrogate key draws from, or none.
 
-    Empty under `loader`. Raises listing the modes for one Varda does not
+    Empty under `loader`, and none for a table ``place`` says the run does
+    not create. Raises listing the modes for one Varda does not
     know, and naming both when a sequence would take a name a table or
     another sequence already has: in PostgreSQL a sequence and a table
     share one namespace, so the DDL would stop at the second.
@@ -312,9 +315,10 @@ def sequences(model: Model, keys: str) -> dict[Column, str]:
         raise GenerationError(msg)
     if keys == "loader":
         return {}
-    taken = {t.physical: f"table {t.physical}" for t in model.tables}
+    created = (place or analysis.Placement()).tables(model.tables)
+    taken = {t.physical: f"table {t.physical}" for t in created}
     out: dict[Column, str] = {}
-    for table in model.tables:
+    for table in created:
         for column in table.columns:
             if column.role != ColumnRole.SURROGATE_KEY:
                 continue
@@ -351,15 +355,18 @@ ENUM_MODES = ("check", "native")
 DEFAULT_ENUMS = "check"
 
 
-def enum_types(model: Model, enums: str) -> dict[str, str]:
+def enum_types(
+    model: Model, enums: str, place: analysis.Placement | None = None
+) -> dict[str, str]:
     """Name the type each code list is stored as, by enum name, or none.
 
-    Empty under `check`. Under `native`, every enum a column holds codes
-    of, in the order the tables are created, named as a physical name is
-    derived: `TransportMode` is `transport_mode`. Raises listing the modes
-    for one Varda does not know, and naming both when a type would take a
-    table's name or another type's: PostgreSQL gives every table a type of
-    its own name, so the DDL would stop at the second.
+    Empty under `check`. Under `native`, every enum a column of a table the
+    run creates holds codes of, in the order the tables are created, named
+    as a physical name is derived: `TransportMode` is `transport_mode`.
+    Raises listing the modes for one Varda does not know, and naming both
+    when a type would take a table's name or another type's: PostgreSQL
+    gives every table a type of its own name, so the DDL would stop at the
+    second.
     """
     if enums not in ENUM_MODES:
         known = ", ".join(ENUM_MODES)
@@ -367,10 +374,13 @@ def enum_types(model: Model, enums: str) -> dict[str, str]:
         raise GenerationError(msg)
     if enums == "check":
         return {}
-    tables = {t.physical for t in model.tables}
+    created = (place or analysis.Placement()).tables(
+        analysis.creation_order(model)
+    )
+    tables = {t.physical for t in created}
     out: dict[str, str] = {}
     owners: dict[str, str] = {}
-    for table in analysis.creation_order(model):
+    for table in created:
         for column in table.columns:
             enum = column.enum
             if enum is None or not enum.codes or enum.name in out:
@@ -489,6 +499,17 @@ def qualified(schema: str, name: str) -> str:
     return f"{quoted(schema)}.{quoted(name)}" if schema else quoted(name)
 
 
+def located(place: analysis.Placement, table: Table) -> str:
+    """Render a table's name where it is: the run's schema, or elsewhere.
+
+    A table the run creates is in its schema, as :func:`qualified` names
+    it. An imported one the run does not create is where ``place`` says,
+    which may be a database and a schema, each part quoted on its own:
+    `"core"."main"."dim_date"`.
+    """
+    return ".".join(quoted(part) for part in place.path(table))
+
+
 def literal(text: str) -> str:
     """Render one value so SQL reads it as a string and nothing else.
 
@@ -517,7 +538,9 @@ def _comment(text: str, label: str = "") -> list[str]:
     return [f"-- {line}" for line in textwrap.wrap(body, width=77)]
 
 
-def _ordered(model: Model, *, references: bool) -> tuple[Table, ...]:
+def _ordered(
+    model: Model, place: analysis.Placement, *, references: bool
+) -> tuple[Table, ...]:
     """Order tables so every foreign key's target is already created.
 
     The order is :func:`varda.analysis.creation_order`, which runs whether or
@@ -530,16 +553,23 @@ def _ordered(model: Model, *, references: bool) -> tuple[Table, ...]:
     `--constraints asserted` or `none` the file declares no references, and
     a pair of dimensions pointing at each other — which V404 permits —
     generates.
+
+    A cycle through a table the run does not create is no cycle here: no
+    reference into that table is declared.
     """
     cycle = analysis.reference_cycle(model)
-    if references and cycle:
+    if (
+        references
+        and cycle
+        and all(place.creates(t) for t in model.tables if t.name in cycle)
+    ):
         names = ", ".join(cycle)
         msg = (
             f"foreign keys form a cycle among: {names}. "
             f"No CREATE TABLE order satisfies them."
         )
         raise GenerationError(msg)
-    return analysis.creation_order(model)
+    return place.tables(analysis.creation_order(model))
 
 
 def _column_line(
@@ -578,7 +608,9 @@ def _unique_line(columns: tuple[Column, ...], rule: Enforcement) -> str:
     return f"UNIQUE ({names}){rule.suffix}"
 
 
-def _reference_line(fk: Column, schema: str, rule: Enforcement) -> str | None:
+def _reference_line(
+    fk: Column, place: analysis.Placement, rule: Enforcement
+) -> str | None:
     """Render one foreign key, or nothing where there is no target to name.
 
     REFERENCES goes on its own line, always rather than only when the
@@ -588,11 +620,11 @@ def _reference_line(fk: Column, schema: str, rule: Enforcement) -> str | None:
     found = analysis.reference(fk)
     if found is None:
         return None  # V402, V403, V301 or V409 reports why
-    if not found.enforceable:
-        return None  # a durable key; _unenforceable says so beneath
+    if not found.enforceable or not place.creates(found.table):
+        return None  # a durable key, or elsewhere; _unenforceable says so
     return (
         f"FOREIGN KEY ({quoted(fk.physical)})\n"
-        f"        REFERENCES {qualified(schema, found.table.physical)} "
+        f"        REFERENCES {located(place, found.table)} "
         f"({quoted(found.key.physical)})"
         f"{rule.suffix}"
     )
@@ -632,7 +664,7 @@ def _coded(table: Table, natives: Mapping[str, str]) -> list[Column]:
 
 def _claims(
     table: Table,
-    schema: str,
+    place: analysis.Placement,
     rule: Enforcement,
     sql: Dialect,
     natives: Mapping[str, str],
@@ -651,7 +683,7 @@ def _claims(
         out += [
             line
             for fk in table.foreign_keys
-            if (line := _reference_line(fk, schema, rule)) is not None
+            if (line := _reference_line(fk, place, rule)) is not None
         ]
     if rule.checks and sql.checks:
         out += [_check_line(c) for c in _coded(table, natives)]
@@ -660,7 +692,7 @@ def _claims(
 
 def _dropped(
     table: Table,
-    schema: str,
+    place: analysis.Placement,
     rule: Enforcement,
     sql: Dialect,
     natives: Mapping[str, str],
@@ -675,7 +707,7 @@ def _dropped(
     if not rule.documented:
         return []
     plain = Enforcement(keys=True, unique=True, references=True)
-    claims = _claims(table, schema, plain, sql, natives)
+    claims = _claims(table, place, plain, sql, natives)
     if not claims:
         return []
     # Each claim in the shape it would have had, one comment line per line
@@ -687,21 +719,36 @@ def _dropped(
     ]
 
 
-def _unenforceable(table: Table, rule: Enforcement) -> list[str]:
+def _unenforceable(
+    table: Table, place: analysis.Placement, rule: Enforcement
+) -> list[str]:
     """Say, in the file, which references no constraint can state.
 
     A reference landing on a durable key names an entity rather than a row,
     and a type-2 dimension holds several rows for it, so there is nothing
-    unique for a `FOREIGN KEY` to point at at any level. Silent under `none`
-    with the rest; otherwise said, because a reference the model states and
-    the DDL omits without a word looks like one somebody forgot.
+    unique for a `FOREIGN KEY` to point at at any level. Nor can one name a
+    table this file does not create: it may be in another database, which
+    no engine reaches with a constraint, and even in one it is another
+    deployment's to drop and recreate. Silent under `none` with the rest;
+    otherwise said, because a reference the model states and the DDL omits
+    without a word looks like one somebody forgot.
     """
     if not rule.keys:
         return []
     out: list[str] = []
     for fk in table.foreign_keys:
         found = analysis.reference(fk)
-        if found is None or found.enforceable:
+        if found is None:
+            continue
+        if not place.creates(found.table):
+            out += _comment(
+                f"{fk.physical} references {place.dotted(found.table)}."
+                f"{found.key.physical}, which this file does not create, so "
+                "no FOREIGN KEY names it, and the assertions check it "
+                "instead."
+            )
+            continue
+        if found.enforceable:
             continue
         out += _comment(
             f"{fk.physical} references {found.table.physical}."
@@ -749,7 +796,7 @@ class _Storage:
 
 def _table(
     table: Table,
-    schema: str,
+    place: analysis.Placement,
     sql: Dialect,
     rule: Enforcement,
     storage: _Storage,
@@ -759,6 +806,7 @@ def _table(
     Preceded by the sequences its surrogate keys draw from, if any, which
     must exist before a default can name them.
     """
+    schema = place.schema
     lines: list[str] = []
     defaults: dict[Column, str] = {}
     for column in table.columns:
@@ -787,13 +835,13 @@ def _table(
     ]
     body += [
         f"    {claim}"
-        for claim in _claims(table, schema, rule, sql, storage.natives)
+        for claim in _claims(table, place, rule, sql, storage.natives)
     ]
 
     lines.append(",\n".join(body))
     lines.append(");")
-    lines += _dropped(table, schema, rule, sql, storage.natives)
-    lines += _unenforceable(table, rule)
+    lines += _dropped(table, place, rule, sql, storage.natives)
+    lines += _unenforceable(table, place, rule)
     lines += _unchecked(table, sql, rule, storage.natives)
     return "\n".join(lines)
 
@@ -821,12 +869,18 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
     *,
     keys: str = DEFAULT_KEYS,
     enums: str = DEFAULT_ENUMS,
+    imported: str | None = None,
 ) -> str:
-    """Render the whole model as one runnable DDL script."""
+    """Render the whole model as one runnable DDL script.
+
+    ``imported`` names where the model's imported tables already are, and
+    then they are not created here; see :class:`varda.analysis.Placement`.
+    """
+    place = analysis.Placement(schema, imported)
     sql = dialect(dialect_name)
     rule = enforcement(level, sql)
-    drawn = sequences(model, keys)
-    types = enum_types(model, enums)
+    drawn = sequences(model, keys, place)
+    types = enum_types(model, enums, place)
     natives = types if sql.native_enums else {}
     name = quoted(schema)
     header = [
@@ -839,6 +893,11 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
         f"-- Constraints: {level}",
         f"-- Surrogate keys: {keys}",
         f"-- Enums: {enums}",
+        *(
+            [f"-- Imported tables: {imported or 'default schema'}, not created"]
+            if imported is not None
+            else []
+        ),
         *(
             [f"-- {sql.name} has no enum type: code lists are as under check."]
             if types and not natives
@@ -858,7 +917,7 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
         "",
         "",
     ]
-    tables = _ordered(model, references=rule.references)
+    tables = _ordered(model, place, references=rule.references)
     codes = {
         c.enum.name: c.enum.codes
         for t in model.tables
@@ -867,7 +926,7 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
     }
     blocks = [_enum_type(n, schema, codes[e]) for e, n in natives.items()]
     storage = _Storage(drawn, natives)
-    blocks += [_table(t, schema, sql, rule, storage) for t in tables]
+    blocks += [_table(t, place, sql, rule, storage) for t in tables]
     return "\n".join(header) + "\n\n".join(blocks) + "\n"
 
 
@@ -882,5 +941,6 @@ def run(ctx: Context) -> dict[str, str]:
             opts.constraints,
             keys=opts.surrogate_keys,
             enums=opts.enums,
+            imported=opts.imported,
         )
     }

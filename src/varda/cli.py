@@ -184,6 +184,7 @@ def _generation(args: argparse.Namespace) -> api.Generation | int:
         constraints=args.constraints,
         surrogate_keys=args.surrogate_keys,
         enums=args.enums,
+        imported=args.imported_in,
     )
     try:
         generation = api.generate(
@@ -744,6 +745,14 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
         help=(
             f"how an enum column's code list is stored ({_enum_modes()}); "
             f"native makes each one a type where the engine has one"
+        ),
+    )
+    parser.add_argument(
+        "--imported-in",
+        metavar="WHERE",
+        help=(
+            "where the tables the model imports already are, a schema or "
+            "database.schema; they are then referred to there, not created"
         ),
     )
     parser.add_argument(

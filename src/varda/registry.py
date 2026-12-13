@@ -20,8 +20,10 @@ looks exactly like an extension whose rules all pass.
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 import os
 import pathlib
+import re
 import tomllib
 from dataclasses import dataclass, field
 from functools import cache, cached_property
@@ -91,6 +93,7 @@ CONFIG_KEYS = frozenset(
         "generator",
         "bind",
         "output",
+        "importmap",
     }
 )
 
@@ -239,6 +242,124 @@ class Output:
         )
 
 
+#: What ``[importmap]`` may name a schema: what a model writes after
+#: `imports: -`, one word, never a path.
+IMPORT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+
+#: How ``[importmap]`` names a schema inside an installed package.
+PACKAGED = "pkg:"
+
+
+@dataclass(frozen=True)
+class Imports:
+    """``[importmap]`` from ``varda.toml``: schemas a model imports by name.
+
+    For a schema shared between models, such as conformed dimensions one
+    package holds and several marts import. A relative path would do in one
+    repository, and does nowhere else: an installed package lives in a
+    different site-packages on every machine and in every environment. So
+    the project names it once, and a model writes `imports: - core`::
+
+        [importmap]
+        core = "pkg:core_models/linkml/core"
+        shared = "../shared/linkml/shared"
+
+    `pkg:` and a package, then a path inside it, finds the schema where the
+    package is installed, without importing it. Anything else is a path
+    relative to ``varda.toml``'s directory. `.yaml` may be left off, as a
+    LinkML import leaves it off. Each is resolved when the file is read, so
+    a package that is not installed stops every command, naming it.
+
+    The shared schema is imported, a union, as any import is: its tables are
+    this model's tables, checked by every rule, reported as imported, and
+    created by every run unless ``--imported-in`` says where they already
+    are.
+    """
+
+    #: Each name, and the schema it resolves to: an absolute path without
+    #: its suffix, as LinkML's import map takes one.
+    found: Mapping[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def read(cls, config: Config, extensions: Sequence[Extension]) -> Imports:
+        """Read ``[importmap]``, or refuse the file.
+
+        Refused for a name that is not one word, or is LinkML's or an
+        extension's prefix, which already mean something after `imports:`;
+        for an absolute path, which is wrong on every other machine; and
+        for a package that is not installed or a schema that is not there.
+        """
+        raw = config.data.get("importmap", {})
+        where = f"{config.where}: [importmap]"
+        if not isinstance(raw, dict):
+            msg = f"{where} names schemas a model may import"
+            raise ExtensionError(msg)
+        taken = {"linkml"} | {e.prefix for e in extensions}
+        base = config.path.parent if config.path else pathlib.Path()
+        found: dict[str, str] = {}
+        for name, value in sorted(raw.items()):
+            if not IMPORT_NAME.fullmatch(name):
+                msg = f"{where} {name!r} is not a name a model can import"
+                raise ExtensionError(msg)
+            if name in taken:
+                msg = (
+                    f"{where} {name!r} is already an import: LinkML's or an "
+                    "extension's prefix; name the schema something else"
+                )
+                raise ExtensionError(msg)
+            if not isinstance(value, str) or not value:
+                msg = f"{where} {name} is {value!r}; expected a path"
+                raise ExtensionError(msg)
+            found[name] = str(_imported(f"{where} {name}", value, base))
+        return cls(found=MappingProxyType(found))
+
+
+def _imported(where: str, value: str, base: pathlib.Path) -> pathlib.Path:
+    """Resolve one ``[importmap]`` entry to a schema, without its suffix."""
+    stem = value.removesuffix(".yaml")
+    if stem.startswith(PACKAGED):
+        package, _, inside = stem[len(PACKAGED) :].partition("/")
+        roots = _package_roots(where, package)
+        if not inside:
+            msg = f"{where} names package {package!r} but no schema in it"
+            raise ExtensionError(msg)
+        candidates = [pathlib.Path(r) / inside for r in roots]
+    elif pathlib.PurePath(stem).is_absolute() or stem.startswith("~"):
+        msg = (
+            f"{where} is {value!r}, an absolute path, which is wrong on "
+            f"every other machine; write it relative to varda.toml, or as "
+            f"{PACKAGED}<package>/<path>"
+        )
+        raise ExtensionError(msg)
+    else:
+        candidates = [base / stem]
+    for candidate in candidates:
+        if candidate.with_name(candidate.name + ".yaml").is_file():
+            return candidate.resolve()
+    shown = candidates[0].with_name(candidates[0].name + ".yaml")
+    msg = f"{where} is {value!r}, and there is no {shown}"
+    raise ExtensionError(msg)
+
+
+def _package_roots(where: str, package: str) -> list[str]:
+    """Find where an installed package is, without running its code.
+
+    A namespace package may be in several places, and each is searched.
+    """
+    try:
+        spec = importlib.util.find_spec(package)
+    except (ImportError, ValueError):
+        spec = None
+    roots = list(spec.submodule_search_locations or []) if spec else []
+    if not roots:
+        msg = (
+            f"{where} names package {package!r}, which is not installed "
+            "where Varda runs"
+        )
+        raise ExtensionError(msg)
+    return roots
+
+
 def _moves(where: str, gen: Generator, value: object) -> list[tuple[str, str]]:
     """Read one generator's entry as ``(artifact, target)`` pairs, checked."""
     if isinstance(value, str):
@@ -348,6 +469,10 @@ class Registry:
         #: ``[output]`` from ``varda.toml``: where an artifact is written
         #: instead of under ``--out``, checked now like the settings.
         self.output = Output.read(self.config, self.generators)
+        #: ``[importmap]`` from ``varda.toml``: the schemas a model imports
+        #: by name, resolved now so a package not installed stops every
+        #: command rather than the load that happens to need it.
+        self.imports = Imports.read(self.config, self.extensions)
         #: ``[bind]`` from ``varda.toml``, checked now so a mistake in it
         #: stops every command rather than the one that happens to read it;
         #: ``None`` when the file has no such table.
@@ -455,13 +580,16 @@ class Registry:
         Built from ``Extension.types``, never from ``Extension.profile``. A
         LinkML import is a union, so exposing a profile here would put its
         annotation classes into the importing schema, where every stock
-        generator that walks the class list emits them.
+        generator that walks the class list emits them. Then the schemas
+        ``[importmap]`` names, which may hold tables: a model asks for those
+        by name, and gets them because it asked.
         """
-        return {
+        types = {
             ext.prefix: str(ext.types.with_suffix(""))
             for ext in self.extensions
             if ext.types is not None
         }
+        return types | dict(self.imports.found)
 
     def rule(self, code: str) -> Rule | None:
         """Look one rule up by code."""
