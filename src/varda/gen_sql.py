@@ -291,7 +291,11 @@ def enforcement(level: str, sql: Dialect) -> Enforcement:
 #: here has sequences.
 #:
 #: Only a surrogate key. A durable key is shared by every version of a
-#: type-2 member, and a default would give each version its own.
+#: type-2 member, and a default would give each version its own. And only
+#: a whole number, an `integer` or a type declared in terms of one: a
+#: sequence yields nothing else. A `uuid` key given one is refused by
+#: PostgreSQL at `CREATE TABLE`, and accepted by DuckDB until the first row
+#: that leaves it out. Any other key stays the loader's, and the DDL says so.
 KEY_MODES = ("loader", "sequence")
 
 #: The mode assumed when none is named.
@@ -304,7 +308,8 @@ def sequences(
     """Name the sequence each surrogate key draws from, or none.
 
     Empty under `loader`, and none for a table ``place`` says the run does
-    not create. Raises listing the modes for one Varda does not
+    not create or for a key that is not a whole number; see
+    :func:`countable`. Raises listing the modes for one Varda does not
     know, and naming both when a sequence would take a name a table or
     another sequence already has: in PostgreSQL a sequence and a table
     share one namespace, so the DDL would stop at the second.
@@ -322,6 +327,8 @@ def sequences(
         for column in table.columns:
             if column.role != ColumnRole.SURROGATE_KEY:
                 continue
+            if not countable(column):
+                continue  # the loader's; the DDL says so beneath the table
             name = f"{table.physical}_{column.physical}_seq"
             if name in taken:
                 msg = (
@@ -332,6 +339,15 @@ def sequences(
             taken[name] = f"the sequence of {column}"
             out[column] = name
     return out
+
+
+def countable(column: Column) -> bool:
+    """Flag a column a sequence can fill: a whole number.
+
+    By its type chain, so a schema's own ``bigint: {typeof: integer}`` is
+    one, and `uuid`, which is ``typeof: string``, is not.
+    """
+    return "integer" in column.type_chain
 
 
 #: How an enum column's code list is stored, the default first.
@@ -792,6 +808,8 @@ class _Storage:
     drawn: Mapping[Column, str]
     #: Each enum's type, from :func:`enum_types`, where the dialect has one.
     natives: Mapping[str, str]
+    #: Who assigns a surrogate key's value, one of :data:`KEY_MODES`.
+    keys: str = DEFAULT_KEYS
 
 
 def _table(
@@ -843,7 +861,27 @@ def _table(
     lines += _dropped(table, place, rule, sql, storage.natives)
     lines += _unenforceable(table, place, rule)
     lines += _unchecked(table, sql, rule, storage.natives)
+    lines += _undrawn(table, storage)
     return "\n".join(lines)
+
+
+def _undrawn(table: Table, storage: _Storage) -> list[str]:
+    """Say, in the file, which surrogate keys draw from no sequence.
+
+    Under `--surrogate-keys sequence` only, where a key with no default
+    reads as one somebody forgot.
+    """
+    if storage.keys != "sequence":
+        return []
+    out: list[str] = []
+    for column in table.surrogate_keys:
+        if column in storage.drawn:
+            continue
+        out += _comment(
+            f"{column.physical} is a {column.range}, and a sequence yields "
+            "whole numbers, so the loader assigns it."
+        )
+    return out
 
 
 def _typed(
@@ -925,7 +963,7 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
         if c.enum is not None
     }
     blocks = [_enum_type(n, schema, codes[e]) for e, n in natives.items()]
-    storage = _Storage(drawn, natives)
+    storage = _Storage(drawn, natives, keys)
     blocks += [_table(t, place, sql, rule, storage) for t in tables]
     return "\n".join(header) + "\n\n".join(blocks) + "\n"
 

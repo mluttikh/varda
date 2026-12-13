@@ -46,7 +46,7 @@ reason the core can stay small enough to be correct.
 | `registry.py` | ~1095 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
 | `api.py` | ~470 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
 | `rules.py` | ~2990 | The 78 core rules. |
-| `gen_sql.py` | ~945 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
+| `gen_sql.py` | ~985 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~255 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~910 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
 | `gen_assertions.py` | ~230 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
@@ -62,8 +62,8 @@ reason the core can stay small enough to be correct.
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
 | `cli.py` | ~1005 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**15,410 lines of source**: 9,411 of code, 2,892 of docstrings, 972 of
-comment, 2,135 blank. The prose share is deliberate and is house style —
+**15,449 lines of source**: 9,430 of code, 2,901 of docstrings, 977 of
+comment, 2,141 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 732 tests in 13,298 lines.
+importable is kept to what is meant to be imported. And 734 tests in 13,361 lines.
 
 ### The five seams
 
@@ -835,6 +835,20 @@ is, for an extension's generator too.
 *`test_every_generator_leaves_an_imported_table_to_whoever_creates_it`*,
 *`test_a_model_imports_a_schema_an_installed_package_ships`*,
 *`test_an_importmap_entry_that_finds_nothing_is_refused`*
+
+**Unreleased — fix: only a whole-number surrogate key draws from a
+sequence.** `--surrogate-keys sequence` gave every surrogate key
+`DEFAULT nextval(...)`, a `uuid` key too. PostgreSQL refused that table at
+`CREATE TABLE`. DuckDB accepted it and failed the first insert that left
+the key out: `Unimplemented type for cast (BIGINT -> UUID)`. `varda check`
+said nothing, since a uuid surrogate key is legal. Now a key draws only
+when its type chain holds `integer`, so a schema's own
+`bigint: {typeof: integer}` still does. Any other key stays the loader's,
+and the DDL says so in a comment beneath the table. The SQLAlchemy module
+gives it no `sa.Sequence`, and its header says which keys draw.
+`gen_sql.countable` is the one test, for both generators.
+*`test_only_a_whole_number_key_draws_from_a_sequence`*,
+*`test_the_module_draws_only_a_whole_number_key`*
 
 ### Next, in the order it is worth doing
 

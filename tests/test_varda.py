@@ -7757,6 +7757,69 @@ def test_the_module_says_it_needs_sequences(tmp_path: pathlib.Path) -> None:
         module.metadata.create_all(sa.create_engine("sqlite://"))
 
 
+def _by_key_range(tmp_path: pathlib.Path, **ranges: str) -> Model:
+    """Load one dimension per surrogate key range, keyed `d_key`.
+
+    ``ranges`` maps a class name to its key's range; `bigint` is declared
+    here, ``typeof: integer``, as a schema declaring its own would.
+    """
+    model = build(
+        tmp_path,
+        {name: dimension() for name in ranges},
+        imports=["varda"],
+    )
+    schema = yaml.safe_load(model.source.read_text(encoding="utf-8"))
+    schema["types"] = {
+        "bigint": {"typeof": "integer", "uri": "xsd:long", "base": "int"}
+    }
+    for name, rng in ranges.items():
+        schema["classes"][name]["attributes"]["d_key"]["range"] = rng
+    model.source.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    return load(model.source)
+
+
+def test_only_a_whole_number_key_draws_from_a_sequence(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A uuid key's default was `nextval(...)`, which no engine fills.
+
+    PostgreSQL refused the table; DuckDB took it and failed the first row
+    that left the key out, `Unimplemented type for cast (BIGINT -> UUID)`;
+    `varda check` said nothing, since a uuid key is a legal one. It is the
+    loader's again, and the DDL says why. A schema's own type declared in
+    terms of `integer` still draws.
+    """
+    model = _by_key_range(
+        tmp_path, DimText="string", DimUuid="uuid", DimWide="bigint"
+    )
+    drawn = gen_sql.sequences(model, "sequence")
+    assert sorted(c.table.name for c in drawn) == ["DimWide"]
+    ddl = generate_sql(model, "mart", "duckdb", keys="sequence")
+    assert ddl.count("CREATE SEQUENCE") == 1
+    assert "-- d_key is a uuid, and a sequence yields whole numbers" in ddl
+    assert "-- d_key is a string, and a sequence yields whole" in ddl
+    con = duckdb.connect()
+    con.execute(ddl)
+    con.execute("insert into mart.dim_wide (d_id) values ('a')")
+    con.execute("insert into mart.dim_uuid (d_key, d_id) values (uuid(), 'a')")
+    assert con.execute("select d_key from mart.dim_wide").fetchall() == [(1,)]
+    assert "loader assigns" not in generate_sql(model, "mart", "duckdb")
+
+
+def test_the_module_draws_only_a_whole_number_key(
+    tmp_path: pathlib.Path,
+) -> None:
+    """As the DDL does, so the two describe one database."""
+    model = _by_key_range(tmp_path, DimUuid="uuid", DimWide="bigint")
+    source = gen_sqlalchemy.generate(model, keys="sequence")
+    assert source.count("sa.Sequence(") == 1
+    assert "Any other surrogate key is the loader's" in source
+    module = _module(source, tmp_path, "uuid_keys")
+    uuid_key = module.metadata.tables["mart.dim_uuid"].c["d_key"]
+    assert uuid_key.default is None
+    assert uuid_key.server_default is None
+
+
 def test_the_cli_asks_for_sequences(tmp_path: pathlib.Path) -> None:
     """One flag, read by both generators, so the two cannot disagree."""
     out = tmp_path / "out"

@@ -755,9 +755,10 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
     if run.drawn:
         neutral += [
             "",
-            "Each surrogate key draws from a sequence of its own, so an",
-            "engine without sequences — SQLite, MySQL — cannot create these",
-            "tables; generate with --surrogate-keys loader for one.",
+            "Each whole-number surrogate key draws from a sequence of its",
+            "own, so an engine without sequences — SQLite, MySQL — cannot",
+            "create these tables; generate with --surrogate-keys loader for",
+            "one. Any other surrogate key is the loader's to assign.",
         ]
     if types:
         neutral += [
