@@ -83,7 +83,15 @@ ENTRY_POINT_GROUP = "varda.extensions"
 #: than ignored: `exempts = [...]` written for `exempt` is a rule suppressed
 #: nowhere while reading exactly like a rule suppressed here.
 CONFIG_KEYS = frozenset(
-    {"extensions", "extension", "severity", "exempt", "generator", "bind"}
+    {
+        "extensions",
+        "extension",
+        "severity",
+        "exempt",
+        "generator",
+        "bind",
+        "output",
+    }
 )
 
 
@@ -151,6 +159,148 @@ class Config:
         return f"{CONFIG_NAME} ({self.path})"
 
 
+@dataclass(frozen=True)
+class Output:
+    """``[output]`` from ``varda.toml``: where a generator's output goes.
+
+    Keyed by generator, the name `--only` takes, and each value where that
+    generator's output goes, relative to the directory ``varda.toml`` is in
+    rather than to ``--out``, so `generate` and `verify` find it wherever
+    they are run from::
+
+        [output]
+        sqlalchemy = "src/warehouse/tables.py"
+
+    A path for a generator declaring one artifact, every core generator
+    among them: a file for a file, a directory, ending in `/`, for a
+    directory claim, which moves whole. A table for one declaring several,
+    mapping each artifact it declares to where it goes,
+    ``[output.<name>]``. Output not named stays under ``--out``.
+
+    Applied when a run is written and compared, never when it is produced:
+    a generator still returns the paths it declares, and an extension's
+    generator is moved exactly as the core's are.
+    """
+
+    #: The directory a moved path is relative to: ``varda.toml``'s.
+    base: pathlib.Path = field(default_factory=pathlib.Path)
+    #: Each artifact or directory claim moved, by its declared path, and
+    #: where to.
+    moved: Mapping[str, str] = field(default_factory=dict)
+
+    def place(self, rel: str, out: pathlib.Path) -> pathlib.Path:
+        """Say where one artifact, or a directory claim, is written."""
+        for key, target in self.moved.items():
+            if rel == key or (key.endswith("/") and rel.startswith(key)):
+                return self.base / (target + rel[len(key) :])
+        return out / rel
+
+    @classmethod
+    def read(cls, config: Config, generators: Sequence[Generator]) -> Output:
+        """Read ``[output]``, or refuse the file.
+
+        Refused for a name no generator is registered under, and for an
+        artifact the generator does not declare — either would move nothing
+        while reading exactly like a move that works — for a path where a
+        generator declares several artifacts, which one being unsaid, for a
+        path inside a directory claim, which is moved by moving the
+        directory, for a target that leaves the directory ``varda.toml`` is
+        in or is spelled more than one way, for a file moved to a directory
+        or the other way round, and for two moves that would overwrite one
+        another.
+        """
+        raw = config.data.get("output", {})
+        where = f"{config.where}: [output]"
+        if not isinstance(raw, dict):
+            msg = f"{where} names where each generator's output goes"
+            raise ExtensionError(msg)
+        by_name = {g.name: g for g in generators}
+        moved: dict[str, tuple[str, str]] = {}
+        for name, value in sorted(raw.items()):
+            gen = by_name.get(name)
+            if gen is None:
+                known = ", ".join(sorted(by_name)) or "none"
+                msg = f"{where} {name!r} is no generator; registered: {known}"
+                raise ExtensionError(msg)
+            for artifact, target in _moves(where, gen, value):
+                for prior, (other, there) in moved.items():
+                    if _overlaps(there, target):
+                        msg = (
+                            f"{where} moves {other}'s {prior!r} and "
+                            f"{name}'s {artifact!r} onto one another; one "
+                            "would silently overwrite the other"
+                        )
+                        raise ExtensionError(msg)
+                moved[artifact] = (name, target)
+        base = config.path.parent if config.path else pathlib.Path()
+        return cls(
+            base=base,
+            moved=MappingProxyType({a: t for a, (_, t) in moved.items()}),
+        )
+
+
+def _moves(where: str, gen: Generator, value: object) -> list[tuple[str, str]]:
+    """Read one generator's entry as ``(artifact, target)`` pairs, checked."""
+    if isinstance(value, str):
+        if len(gen.artifacts) != 1:
+            listed = ", ".join(repr(a) for a in gen.artifacts)
+            msg = (
+                f"{where} {gen.name} declares {len(gen.artifacts)} "
+                f"artifacts ({listed}); name where each goes in "
+                f"[output.{gen.name}]"
+            )
+            raise ExtensionError(msg)
+        pairs = [(gen.artifacts[0], value)]
+    elif isinstance(value, dict):
+        pairs = sorted(value.items())
+        where = f"{where[:-1]}.{gen.name}]"
+    else:
+        msg = f"{where} {gen.name} is {value!r}; expected a path or a table"
+        raise ExtensionError(msg)
+    for artifact, target in pairs:
+        _check_move(where, gen, artifact, target)
+    return pairs
+
+
+def _check_move(
+    where: str, gen: Generator, artifact: str, target: object
+) -> None:
+    """Refuse one move, saying why, or let it pass."""
+    if artifact not in gen.artifacts:
+        inside = [c for c in gen.directories if artifact.startswith(c)]
+        if inside:
+            msg = (
+                f"{where} {artifact!r} is inside directory {inside[0]!r}, "
+                f"which {gen.name} writes whole; move the directory instead"
+            )
+        else:
+            listed = ", ".join(repr(a) for a in gen.artifacts) or "none"
+            msg = (
+                f"{where} {gen.name} declares no {artifact!r}; it declares "
+                f"{listed}"
+            )
+        raise ExtensionError(msg)
+    if not isinstance(target, str):
+        msg = f"{where} {artifact} is {target!r}; expected a path"
+        raise ExtensionError(msg)
+    directory = artifact.endswith("/")
+    if directory != target.endswith("/"):
+        msg = (
+            f"{where} moves {artifact!r} to {target!r}; a directory moves to "
+            "a directory, ending in '/', and a file to a file"
+        )
+        raise ExtensionError(msg)
+    fault = (
+        "which leaves the directory varda.toml is in; a target is relative "
+        "and contains no '..'"
+        if _escapes(target)
+        else path_fault(target, claim=directory)
+    )
+    if fault is not None:
+        msg = f"{where} moves {artifact!r} to {target!r}, {fault}"
+        raise ExtensionError(msg)
+
+
 def find_config(start: pathlib.Path | None = None) -> pathlib.Path | None:
     """Locate ``varda.toml`` by searching upward from ``start``.
 
@@ -195,6 +345,9 @@ class Registry:
         self.config = config or Config()
         self.vocabulary = Vocabulary(self.extensions)
         self._settings = _check_settings(self.generators, self.config)
+        #: ``[output]`` from ``varda.toml``: where an artifact is written
+        #: instead of under ``--out``, checked now like the settings.
+        self.output = Output.read(self.config, self.generators)
         #: ``[bind]`` from ``varda.toml``, checked now so a mistake in it
         #: stops every command rather than the one that happens to read it;
         #: ``None`` when the file has no such table.

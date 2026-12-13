@@ -706,8 +706,8 @@ def _unenforceable(table: Table, rule: Enforcement) -> list[str]:
         out += _comment(
             f"{fk.physical} references {found.table.physical}."
             f"{found.key.physical}, a durable key: it names an entity "
-            "rather than one row, so no FOREIGN KEY can name it, and "
-            "assertions.sql checks it instead."
+            "rather than one row, so no FOREIGN KEY can name it, and the "
+            "assertions check it instead."
         )
     return out
 
@@ -732,7 +732,7 @@ def _unchecked(
     for column in _coded(table, natives):
         out += _comment(
             f"{column.physical} holds a code of {column.range}; {why}, so "
-            "assertions.sql checks it."
+            "the assertions check it."
         )
     return out
 
