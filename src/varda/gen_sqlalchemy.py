@@ -166,14 +166,24 @@ def _args(column: Column) -> str:
 
 
 def _quote(value: str) -> str:
-    """Render a string as a double-quoted literal.
+    """Render a string as the literal `ruff format` would leave alone.
 
-    Double quotes rather than :func:`repr`, which prefers single ones: the
-    emitted module has to be what `ruff format` would produce, and it would
-    rewrite every one of them.
+    Double quotes, unless the string holds more of them than of single
+    ones: that is the exception `ruff format` makes, and the one place
+    :func:`repr`'s choice and its own agree. Anything that is not printable
+    is escaped, because a newline written as itself ends the literal — a
+    `grain_statement` folded with `>` keeps the one at its end.
     """
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    quote = "'" if value.count('"') > value.count("'") else '"'
+    out = []
+    for char in value:
+        if char in ("\\", quote):
+            out.append(f"\\{char}")
+        elif char.isprintable():
+            out.append(char)
+        else:
+            out.append(char.encode("unicode_escape").decode("ascii"))
+    return f"{quote}{''.join(out)}{quote}"
 
 
 def _text(value: str, indent: int) -> str:
@@ -228,17 +238,58 @@ def _value(value: object, column: int, indent: int) -> str:
     input. The two hierarchies of a date dimension are what force it.
     """
     if isinstance(value, str):
-        return _quote(value)
+        return _string(value, column, indent)
     if not isinstance(value, (list, dict)):
         return repr(value)
     flat_parts, open_, close = _parts(value, column + 1, indent)
     flat = open_ + ", ".join(flat_parts) + close
-    if column + len(flat) + 1 <= LINE_LIMIT:
+    if "\n" not in flat and column + len(flat) + 1 <= LINE_LIMIT:
         return flat
     parts, _, _ = _parts(value, indent + 4, indent + 4)
     pad = " " * indent
     inner = "\n".join(f"{pad}    {part}," for part in parts)
     return f"{open_}\n{inner}\n{pad}{close}"
+
+
+def _string(value: str, column: int, indent: int) -> str:
+    """Render one string ``info`` holds, split where it will not fit.
+
+    Split into implicit concatenation inside parentheses, as
+    :func:`_text` splits a comment, but keeping every character: a
+    comment is prose for a person and its spacing is free, while ``info``
+    is data, and a consumer comparing a value with the model's must read
+    the same one. Split after whitespace where there is any, and inside a
+    word only where a single word is wider than the page.
+    """
+    quoted = _quote(value)
+    if column + len(quoted) + 1 <= LINE_LIMIT:
+        return quoted
+    pad = " " * (indent + 4)
+    parts = _split(value, max(LINE_LIMIT - len(pad), 20))
+    body = "\n".join(f"{pad}{_quote(part)}" for part in parts)
+    return f"(\n{body}\n{' ' * indent})"
+
+
+def _split(value: str, room: int) -> list[str]:
+    """Cut a string into parts whose literals are each ``room`` wide or less.
+
+    The parts join back to ``value`` exactly. Each word keeps the
+    whitespace after it, so a part ends in a space as a wrapped comment's
+    does.
+    """
+    parts: list[str] = []
+    for word in re.findall(r"\s+|\S+\s*", value):
+        rest = word
+        while rest:
+            if parts and len(_quote(parts[-1] + rest)) <= room:
+                parts[-1] += rest
+                break
+            cut = len(rest)
+            while cut > 1 and len(_quote(rest[:cut])) > room:
+                cut -= 1
+            parts.append(rest[:cut])
+            rest = rest[cut:]
+    return parts
 
 
 def _parts(
