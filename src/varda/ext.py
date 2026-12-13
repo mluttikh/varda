@@ -379,6 +379,11 @@ class Options:
     #: How much of the model the database is asked to police — one of
     #: `enforced`, `asserted`, `none`.
     constraints: str = "enforced"
+    #: Whether a bound's and a code list's `CHECK` is declared, apart from
+    #: ``constraints`` — `enforced` or `asserted` — or ``None`` for as the
+    #: level says: declared under `enforced` only. A `CHECK` needs no index
+    #: and no other constraint, so a run may keep it at a weaker level.
+    checks: str | None = None
     #: Who assigns a surrogate key's value — `loader`, or `sequence` for a
     #: database sequence the key draws from by default.
     surrogate_keys: str = "loader"

@@ -97,6 +97,15 @@ level, and the DDL says so in a comment where it declares no `CHECK`: under
 `asserted`, and on Snowflake, which has none. The module's `info` holds
 both bounds, and the docs page names them.
 
+`--checks` decides the `CHECK` apart from the level, for bounds and code
+lists alike. `--constraints asserted --checks enforced` keeps each `CHECK`
+while the keys are left to the loader. A `CHECK` needs no index, so it
+costs a bulk load little, unlike `UNIQUE` or `FOREIGN KEY`. The other way,
+`--checks asserted` under `enforced`, keeps the keys and makes each `CHECK`
+a query. That suits a code list an ontology changes on DuckDB, which can
+neither add nor drop a `CHECK` once the table exists. Left out, `--checks`
+follows the level: enforced only under `enforced`.
+
 A bound with more digits than a float keeps, such as
 `99999999999999.99`, should be quoted in the YAML so it stays exact.
 

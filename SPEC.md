@@ -41,12 +41,12 @@ reason the core can stay small enough to be correct.
 | `snapshot.py` | ~890 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
 | `analysis.py` | ~505 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
 | `_linkml.py` | ~730 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
-| `ext.py` | ~545 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
+| `ext.py` | ~550 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
 | `registry.py` | ~1165 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
 | `api.py` | ~470 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
 | `rules.py` | ~3110 | The 82 core rules. |
-| `gen_sql.py` | ~1020 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
+| `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~260 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
 | `gen_assertions.py` | ~260 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
@@ -60,10 +60,10 @@ reason the core can stay small enough to be correct.
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
-| `cli.py` | ~1020 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
+| `cli.py` | ~1035 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**15,940 lines of source**: 9,710 of code, 3,040 of docstrings, 998 of
-comment, 2,192 blank. The prose share is deliberate and is house style —
+**16,009 lines of source**: 9,746 of code, 3,050 of docstrings, 1,016 of
+comment, 2,197 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 21 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 791 tests in 14,067 lines.
+importable is kept to what is meant to be imported. And 805 tests in 14,230 lines.
 
 ### The five seams
 
@@ -941,6 +941,25 @@ retail example bounds `allocation_factor` from 0 to 1. 82 rules.
 *`test_the_module_checks_a_bound_as_the_ddl_does`*,
 *`test_a_bound_that_cannot_be_checked_is_refused`*,
 *`test_a_bound_on_anything_but_a_number_is_said_to_be_unchecked`*
+
+**Unreleased — `--checks`, a `CHECK` apart from the level.** Bounds and
+code lists were a `CHECK` only under `enforced`, so a mart at `asserted`,
+there to spare its bulk loads the indexes `UNIQUE` and `FOREIGN KEY` build,
+lost the `CHECK (value >= 0)` its tables had. A `CHECK` needs no index and
+no other constraint, and none needs it: on DuckDB a bound and a code list
+add a fifth to a 2,000,000-row load, a `PRIMARY KEY` four and a half times
+it. `--checks enforced` or `asserted`, or `checks` under `[options]`,
+decides it for the DDL and the module alike; left out, it follows the
+level, as before. The header names it only where it differs, so nothing
+regenerates for a run that does not use it. `asserted` under `enforced`
+keeps the keys and makes each `CHECK` a query, for a code list an ontology
+changes on DuckDB, which can neither add nor drop a `CHECK`. Snowflake has
+none either way, and the comment says so.
+*`test_checks_can_be_enforced_without_the_keys`*,
+*`test_checks_can_be_left_to_the_assertions_under_enforced`*,
+*`test_checks_as_the_level_has_them_change_nothing`*,
+*`test_the_module_and_the_ddl_agree_on_checks`*,
+*`test_checks_are_an_option_and_a_flag`*
 
 ### Next, in the order it is worth doing
 

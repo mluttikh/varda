@@ -170,8 +170,8 @@ surrogate-keys = "sequence"
 enums = "native"
 ```
 
-The keys are `schema`, `dialect`, `constraints`, `surrogate-keys`, `enums`
-and `imported-in`. A flag given on the command line overrides the file for
+The keys are `schema`, `dialect`, `constraints`, `checks`, `surrogate-keys`,
+`enums` and `imported-in`. A flag given on the command line overrides the file for
 that run. `--out`, `--only`, `--strict` and the others stay flags: they
 decide where a run writes or whether it may, not what it writes.
 

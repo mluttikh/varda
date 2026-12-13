@@ -104,6 +104,8 @@ each other by building both in a real database and comparing catalogs.
 the database to check it on every write; the checking is most of the cost of
 a bulk load, and a lakehouse cannot do it at all. The weaker levels stop the
 checking without losing the claim, which moves into `sql/assertions.sql`.
+`--checks enforced` keeps each `CHECK` for a bound or code list, which needs
+no index, at a weaker level.
 What no constraint can state — a type-2 history that is sound, a hierarchy
 whose members each have a parent — is in `sql/expectations.sql`, as queries
 of the same kind.

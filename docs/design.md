@@ -140,7 +140,7 @@ one that works.
 ## Why the run's options are in varda.toml as well as flags
 
 `--schema`, `--dialect`, `--constraints`, `--surrogate-keys`, `--enums` and
-`--imported-in` were flags only. Each changes what is written, so a
+`--imported-in` were flags only (`--checks` came later). Each changes what is written, so a
 project that needs four of them had to pass all four to every `generate`
 and every `verify`, in pre-commit and in CI, and one forgotten showed only
 as "mart.py differs". That is the argument for settings over flags above,
@@ -850,6 +850,16 @@ dropped a dimension's `PRIMARY KEY` while keeping the facts' foreign keys
 would emit DDL that does not parse. Three named levels cannot express that
 combination; four booleans could.
 
+A `CHECK` is the exception, and so it is a setting of its own, `--checks`.
+It is a claim about one column's values: nothing in SQL depends on it, it
+depends on nothing, and it needs no index. Measured on DuckDB against
+2,000,000 rows, a bound and a code list add a fifth to a load with no
+constraints, where a `PRIMARY KEY` adds four and a half times it, and a
+`UNIQUE` more. So a mart at `asserted` for its keys' sake may keep its
+`CHECK`s, and a mart at `enforced` may leave them to the assertions. Left
+out, it follows the level, and the header names it only where it differs,
+so a run that does not use it generates what it always did.
+
 One refusal became conditional. Two dimensions that reference each other are
 legal — `V404` permits it — and have no `CREATE TABLE` order that satisfies
 both while the foreign keys are inline, so `enforced` refuses and names them.
@@ -952,8 +962,8 @@ for a type in its own way:
 
 DuckDB's `CHECK` is no easier to change, though. It can be neither dropped
 nor added once the table exists. A list that an ontology owns is easiest
-to follow under `check` at `asserted`, where the list is a query and not
-part of the table.
+to follow under `check` with `--checks asserted`, where the list is a query
+and not part of the table, whatever the level does with the keys.
 
 **A name derived, not configured.** The type is the enum's name made
 physical, the way a table's name is: `TransportMode` is
