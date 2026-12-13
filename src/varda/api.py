@@ -226,7 +226,9 @@ def generate(  # noqa: PLR0913 — one keyword per CLI flag, all optional
     see the output.
 
     Then every generator runs and every result is collected before anything
-    is returned, so :func:`write` is never handed half a tree.
+    is returned, so :func:`write` is never handed half a tree. Without
+    ``options``, the run takes ``[options]`` from the model's `varda.toml`,
+    as the CLI does where no flag is given.
     """
     chosen = _selected(model.registry, only)
     report = check(model, exempt=exempt, skip_imported=skip_imported)
@@ -238,7 +240,7 @@ def generate(  # noqa: PLR0913 — one keyword per CLI flag, all optional
     return Generation(
         report=report,
         forced_past=stopping,
-        artifacts=_collect(chosen, model, options or Options()),
+        artifacts=_collect(chosen, model, options or model.registry.options),
         generators=tuple(g.name for g in chosen),
         declared=tuple(p for g in chosen for p in g.artifacts),
         output=model.registry.output,

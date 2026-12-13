@@ -137,6 +137,30 @@ keys it reads and their types, and the file is refused for anything else —
 a misspelled setting would otherwise do nothing while reading exactly like
 one that works.
 
+## Why the run's options are in varda.toml as well as flags
+
+`--schema`, `--dialect`, `--constraints`, `--surrogate-keys`, `--enums` and
+`--imported-in` were flags only. Each changes what is written, so a
+project that needs four of them had to pass all four to every `generate`
+and every `verify`, in pre-commit and in CI, and one forgotten showed only
+as "mart.py differs". That is the argument for settings over flags above,
+and it applies to these too.
+
+`[options]` holds them, keyed as the flags are spelled, so moving a
+command line into the file is a copy. They stay one table for the whole
+run, not a setting per generator, because the DDL and the module are
+checked against each other and must be built with the same answers. A
+flag overrides the file, for a one-off run. `api.generate` without
+options reads the file too, so a script and the command line build the
+same run.
+
+Only these six. `--out`, `--only`, `--strict`, `--skip-imported` and
+`--force` decide where a run writes, what it runs and whether it may, not
+what it writes, so forgetting one never makes `verify` disagree with
+`generate`. One `[options]` serves every model under its `varda.toml`,
+as `[output]` does. Two models that need different options are two
+directories.
+
 ## Why a file is moved by varda.toml and not by its generator
 
 Every file a run writes has a reader, and the readers look in different

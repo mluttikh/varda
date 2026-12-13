@@ -43,7 +43,7 @@ reason the core can stay small enough to be correct.
 | `_linkml.py` | ~650 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
 | `ext.py` | ~545 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
-| `registry.py` | ~1095 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
+| `registry.py` | ~1165 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
 | `api.py` | ~470 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
 | `rules.py` | ~2990 | The 78 core rules. |
 | `gen_sql.py` | ~985 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
@@ -60,10 +60,10 @@ reason the core can stay small enough to be correct.
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
-| `cli.py` | ~1005 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
+| `cli.py` | ~1020 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**15,439 lines of source**: 9,419 of code, 2,902 of docstrings, 977 of
-comment, 2,141 blank. The prose share is deliberate and is house style —
+**15,513 lines of source**: 9,454 of code, 2,928 of docstrings, 985 of
+comment, 2,146 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 758 tests in 13,400 lines.
+importable is kept to what is meant to be imported. And 766 tests in 13,503 lines.
 
 ### The five seams
 
@@ -860,6 +860,25 @@ rejoined it with a space: `operator-facing` came back as
 `info` were already split exactly. `comment=` now goes through the same
 `_string`, so it reads back character for character.
 *`test_a_description_is_the_comment_as_written`*
+
+**Unreleased — `[options]`: the run's options in `varda.toml`.** The six
+options every generator shares were flags only. A project needing
+`--schema "" --constraints asserted --surrogate-keys sequence --enums
+native` passed them to every `generate` and `verify`, in pre-commit and in
+CI, and one forgotten showed only as "mart.py differs". That is the
+settings-over-flags argument in *Design notes*, which the options had
+escaped. `[options]` sets them, keyed as the flags are spelled: `schema`,
+`dialect`, `constraints`, `surrogate-keys`, `enums`, `imported-in`. A flag
+overrides the file, and each flag now defaults to "not given" for that.
+`Registry.options` holds the file's, Varda's defaults for anything it does
+not set. `api.generate` without options takes them, so a script builds the
+run the CLI does. A key that is no option is refused, as is a value that
+is not a string. Values are not checked against the core's names, as the
+flags' are not. `--out`, `--only`, `--strict`, `--skip-imported` and
+`--force` stay flags: none changes what is written.
+*`test_options_in_the_config_are_the_run_generate_and_verify_share`*,
+*`test_the_library_reads_the_options_the_cli_does`*,
+*`test_options_that_set_nothing_are_refused`*
 
 ### Next, in the order it is worth doing
 

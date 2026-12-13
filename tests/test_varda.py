@@ -10019,6 +10019,109 @@ def test_output_refuses_a_move_into_a_directory_claimed_under_out(
 
 
 # ---------------------------------------------------------------------------
+# [options] — the run's options, in the file both commands read
+# ---------------------------------------------------------------------------
+
+OPTIONS = """
+    [options]
+    schema = ""
+    constraints = "asserted"
+    surrogate-keys = "sequence"
+    enums = "native"
+"""
+
+
+def test_options_in_the_config_are_the_run_generate_and_verify_share(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Set once, so a `verify` with no flags compares the run written.
+
+    Four flags on every `generate` and `verify`, in pre-commit and in CI,
+    and one forgotten showed only as "differs". A flag still overrides the
+    file, so a one-off run needs no edit to it.
+    """
+    monkeypatch.setenv("VARDA_CONFIG", str(write_config(tmp_path, OPTIONS)))
+    out = tmp_path / "out"
+    args = [str(RETAIL), "--out", str(out)]
+    assert cli.main(["generate", *args]) == 0
+    ddl = (out / "sql" / "mart.sql").read_text(encoding="utf-8")
+    assert "-- Constraints: asserted" in ddl
+    assert "-- Surrogate keys: sequence" in ddl
+    assert "-- Enums: native" in ddl
+    assert "-- No schema:" in ddl
+    assert cli.main(["verify", *args]) == 0
+    capsys.readouterr()
+    assert cli.main(["verify", *args, "--constraints", "enforced"]) == 1
+    assert f"{out / 'sql' / 'mart.sql'} differs" in capsys.readouterr().out
+    assert cli.main(["generate", *args, "--schema", "dw"]) == 0
+    ddl = (out / "sql" / "mart.sql").read_text(encoding="utf-8")
+    assert 'CREATE TABLE "dw".' in ddl
+    assert "-- Constraints: asserted" in ddl
+
+
+def test_the_library_reads_the_options_the_cli_does(
+    tmp_path: pathlib.Path,
+) -> None:
+    """`api.generate` without options takes the file's, as the CLI does.
+
+    Otherwise a script and the command line would generate two runs from
+    one project. Options given are taken whole, as they were before.
+    """
+    config = Config.load(write_config(tmp_path, OPTIONS))
+    model = api.load(RETAIL, Registry.of(config=config))
+    assert model.registry.options == Options(
+        schema="",
+        constraints="asserted",
+        surrogate_keys="sequence",
+        enums="native",
+    )
+    ddl = api.generate(model).artifacts["sql/mart.sql"]
+    assert "-- Constraints: asserted" in ddl
+    given = api.generate(model, Options()).artifacts["sql/mart.sql"]
+    assert "-- Constraints: enforced" in given
+    assert Registry.of().options == Options()
+
+
+def test_options_may_say_where_imported_tables_are(
+    tmp_path: pathlib.Path,
+) -> None:
+    """`imported-in = ""` is the default schema, and absent is not given."""
+    config = Config.load(
+        write_config(tmp_path, '[options]\nimported-in = ""\n')
+    )
+    assert Registry.of(config=config).options.imported == ""
+    assert Registry.of().options.imported is None
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        ('options = "asserted"', "sets the options generate and verify share"),
+        (
+            '[options]\nsurrogate_keys = "sequence"',
+            "'surrogate_keys' is no option; expected one of schema",
+        ),
+        ('[options]\nout = "build"', "'out' is no option"),
+        ('[options]\nstrict = "true"', "'strict' is no option"),
+        ("[options]\nschema = false", "schema is False; expected a string"),
+    ],
+)
+def test_options_that_set_nothing_are_refused(
+    tmp_path: pathlib.Path, body: str, said: str
+) -> None:
+    """A misspelled key would otherwise change nothing and read as working.
+
+    Only the options that change what is written: `--out`, `--strict` and
+    the rest decide where it goes or whether it is allowed, and stay flags.
+    """
+    config = Config.load(write_config(tmp_path, body))
+    with pytest.raises(ExtensionError, match=re.escape(said)):
+        Registry.of(config=config)
+
+
+# ---------------------------------------------------------------------------
 # Settings — what a generator reads from varda.toml
 # ---------------------------------------------------------------------------
 
