@@ -449,7 +449,7 @@ from varda import api
 
 model = api.load("mart.yaml")  # extensions found from the model's directory
 report = api.check(model)  # report.errors, report.warnings
-generation = api.generate(model)  # raises api.NonconformingError on errors
+generation = api.generate(model)  # [options] from varda.toml; raises on errors
 api.write(generation, "out")
 drift = api.compare(generation, "out")  # what `varda verify` reports
 assert drift.clean  # drift.changed, drift.missing, drift.extra

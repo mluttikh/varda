@@ -167,6 +167,27 @@ def _report(issues: Sequence[Issue], *, forced: bool) -> None:
     print(f"\n{found}; {tail}", file=sys.stderr)
 
 
+def _options(args: argparse.Namespace, configured: Options) -> Options:
+    """Settle the run's options: each flag given, else ``[options]``.
+
+    And Varda's default after both, which ``configured`` already holds for
+    anything the file does not set. A flag overrides the file, so a one-off
+    run needs no edit to it; ``verify`` reads the same file as ``generate``,
+    so the run it compares is the one ``generate`` wrote.
+    """
+    given = {
+        "schema": args.schema,
+        "dialect": args.dialect,
+        "constraints": args.constraints,
+        "surrogate_keys": args.surrogate_keys,
+        "enums": args.enums,
+        "imported": args.imported_in,
+    }
+    return dataclasses.replace(
+        configured, **{k: v for k, v in given.items() if v is not None}
+    )
+
+
 def _generation(args: argparse.Namespace) -> api.Generation | int:
     """Check and generate as ``generate`` and ``verify`` both do.
 
@@ -178,14 +199,7 @@ def _generation(args: argparse.Namespace) -> api.Generation | int:
     if not model.registry.generators:
         print("no generators registered", file=sys.stderr)
         return EXIT_USAGE
-    options = Options(
-        schema=args.schema,
-        dialect=args.dialect,
-        constraints=args.constraints,
-        surrogate_keys=args.surrogate_keys,
-        enums=args.enums,
-        imported=args.imported_in,
-    )
+    options = _options(args, model.registry.options)
     try:
         generation = api.generate(
             model,
@@ -697,30 +711,35 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
     """
     parser.add_argument("model")
     parser.add_argument("--out", default="out", help="output directory")
-    parser.add_argument(
+    # Each defaults to None, meaning not given: then `[options]` in
+    # varda.toml answers, and the default after that. See `_options`.
+    run = parser.add_argument_group(
+        "run options",
+        "each may be set in [options] in varda.toml instead, keyed as "
+        "the flag is spelled, such as surrogate-keys; a flag given here "
+        "overrides it",
+    )
+    run.add_argument(
         "--schema",
-        default="mart",
         help=(
-            'SQL schema name; "" names none, so every name is bare and '
-            "lands in the connection's default schema"
+            'SQL schema name, mart by default; "" names none, so every name '
+            "is bare and lands in the connection's default schema"
         ),
     )
     # Not `choices`. The dialect reaches a generator as a plain string, and
     # an extension shipping its own SQL generator may know names the core
     # does not — argparse refusing them here would make the core's table the
     # limit of everyone's. `gen_sql.dialect` raises, naming what it knows.
-    parser.add_argument(
+    run.add_argument(
         "--dialect",
-        default=gen_sql.DEFAULT_DIALECT,
         metavar="NAME",
         help=f"which database the DDL is for ({_dialects()})",
     )
     # Not `choices`, for the reason above: the levels are Varda's vocabulary
     # but the string reaches a generator, and an extension's SQL generator
     # may resolve it against engines the core does not name.
-    parser.add_argument(
+    run.add_argument(
         "--constraints",
-        default=gen_sql.DEFAULT_LEVEL,
         metavar="LEVEL",
         help=(
             f"how much the database is asked to police ({_levels()}); "
@@ -728,9 +747,8 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
         ),
     )
     # Not `choices`, for the same reason.
-    parser.add_argument(
+    run.add_argument(
         "--surrogate-keys",
-        default=gen_sql.DEFAULT_KEYS,
         metavar="MODE",
         help=(
             f"who assigns a surrogate key's value ({_key_modes()}); "
@@ -738,16 +756,15 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
         ),
     )
     # Not `choices`, for the same reason.
-    parser.add_argument(
+    run.add_argument(
         "--enums",
-        default=gen_sql.DEFAULT_ENUMS,
         metavar="MODE",
         help=(
             f"how an enum column's code list is stored ({_enum_modes()}); "
             f"native makes each one a type where the engine has one"
         ),
     )
-    parser.add_argument(
+    run.add_argument(
         "--imported-in",
         metavar="WHERE",
         help=(

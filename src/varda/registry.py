@@ -40,6 +40,7 @@ from .ext import (
     Extension,
     ExtensionError,
     Generator,
+    Options,
     Rule,
     Severity,
 )
@@ -94,8 +95,22 @@ CONFIG_KEYS = frozenset(
         "bind",
         "output",
         "importmap",
+        "options",
     }
 )
+
+#: Each key ``[options]`` takes, spelled as its flag is, and the field of
+#: :class:`~varda.ext.Options` it sets. The flag's spelling, because that
+#: is what `--help` shows and what a command line being moved into the
+#: file already says.
+OPTION_KEYS = {
+    "schema": "schema",
+    "dialect": "dialect",
+    "constraints": "constraints",
+    "surrogate-keys": "surrogate_keys",
+    "enums": "enums",
+    "imported-in": "imported",
+}
 
 
 @cache
@@ -436,6 +451,43 @@ def _check_move(
         raise ExtensionError(msg)
 
 
+def read_options(config: Config) -> Options:
+    """Read ``[options]``: the run's options, as `varda.toml` sets them.
+
+    The options every generator shares, so `generate` and `verify` read one
+    answer from the file committed beside the model, rather than each being
+    handed the same flags and nothing checking that they were::
+
+        [options]
+        schema = ""
+        constraints = "asserted"
+        surrogate-keys = "sequence"
+
+    A flag still overrides one. Each value is a string, as the flag's is,
+    and is not checked against the core's names here: an extension's SQL
+    generator may know a dialect the core does not, and the generator that
+    reads one raises naming those it knows. Refused for a key that is no
+    option, which would otherwise change nothing while reading as if it did.
+    """
+    raw = config.data.get("options", {})
+    where = f"{config.where}: [options]"
+    if not isinstance(raw, dict):
+        msg = f"{where} sets the options generate and verify share"
+        raise ExtensionError(msg)
+    values: dict[str, str] = {}
+    for key, value in sorted(raw.items()):
+        field_name = OPTION_KEYS.get(key)
+        if field_name is None:
+            known = ", ".join(OPTION_KEYS)
+            msg = f"{where} {key!r} is no option; expected one of {known}"
+            raise ExtensionError(msg)
+        if not isinstance(value, str):
+            msg = f"{where} {key} is {value!r}; expected a string"
+            raise ExtensionError(msg)
+        values[field_name] = value
+    return Options(**values)
+
+
 def find_config(start: pathlib.Path | None = None) -> pathlib.Path | None:
     """Locate ``varda.toml`` by searching upward from ``start``.
 
@@ -487,6 +539,9 @@ class Registry:
         #: by name, resolved now so a package not installed stops every
         #: command rather than the load that happens to need it.
         self.imports = Imports.read(self.config, self.extensions)
+        #: ``[options]`` from ``varda.toml``: the run's options where no
+        #: flag gives one, checked now like the rest of the file.
+        self.options = read_options(self.config)
         #: ``[bind]`` from ``varda.toml``, checked now so a mistake in it
         #: stops every command rather than the one that happens to read it;
         #: ``None`` when the file has no such table.

@@ -156,6 +156,25 @@ would hold a number there.
 $ varda generate mart.yaml --out out/ --dialect sqlserver
 ```
 
+A run's options decide what is written, so `verify` has to be given the
+same ones as the `generate` that wrote the files, every time. Set them once
+in `varda.toml` instead, under the flags' names, and neither command needs
+them:
+
+```toml title="varda.toml"
+[options]
+dialect = "duckdb"
+schema = ""
+constraints = "asserted"
+surrogate-keys = "sequence"
+enums = "native"
+```
+
+The keys are `schema`, `dialect`, `constraints`, `surrogate-keys`, `enums`
+and `imported-in`. A flag given on the command line overrides the file for
+that run. `--out`, `--only`, `--strict` and the others stay flags: they
+decide where a run writes or whether it may, not what it writes.
+
 Each file goes under `--out` by default. When a file has a reader that looks
 somewhere else, `[output]` in `varda.toml` moves it there. Two examples: a
 module your loaders import from a package, and a page your docs site
@@ -288,7 +307,8 @@ covers those, and `examples/snowflake.yaml` is a model that uses all of them.
 ```
 
 If you commit the generated files, `verify` keeps them honest. It
-generates exactly as `generate` would with the same flags, writes nothing,
+generates exactly as `generate` would with the same flags and the same
+`[options]`, writes nothing,
 and fails if anything under `--out` differs, is missing, or is left over from
 a run that no longer produces it:
 
