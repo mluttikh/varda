@@ -7758,6 +7758,48 @@ def test_the_emitted_module_is_already_formatted(
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+def test_a_long_string_in_info_is_wrapped_and_kept(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A string `info` holds is split to fit, and reads back as written.
+
+    `ruff format` cannot split a string, so a long one stayed one line of
+    131 columns and the test above, on a model whose strings are short,
+    never saw it. Split as a comment is, but every character kept: `info`
+    is data a consumer compares. A newline, as `>` leaves at the end of a
+    folded string, ended the literal; a double quote was escaped where
+    `ruff format` would rather switch quotes.
+    """
+    statement = (
+        'one row per customer per "segment" they belong to, at the moment '
+        "the membership was recorded by https://crm.example.org/"
+        + "x" * 70
+        + "  with two spaces\n"
+    )
+    schema = yaml.safe_load(RETAIL.read_text(encoding="utf-8"))
+    bridge = schema["classes"]["BridgeCustomerSegment"]["annotations"]
+    bridge["varda:grain_statement"] = statement
+    path = tmp_path / "retail.yaml"
+    path.write_text(yaml.safe_dump(schema, sort_keys=False), encoding="utf-8")
+    source = gen_sqlalchemy.generate(load(path))
+    assert max(len(line) for line in source.splitlines()) <= 80
+    module = _module(source, tmp_path, "wrapped")
+    table = module.metadata.tables["mart.bridge_customer_segment"]
+    assert table.info["grain_statement"] == statement
+    ruff = shutil.which("ruff")
+    if ruff is None:
+        pytest.skip("ruff is not on PATH")
+    # S603: as above.
+    written = str(tmp_path / "wrapped.py")
+    run = subprocess.run(  # noqa: S603
+        [ruff, "format", "--check", "--line-length", "80", written],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
 def test_the_module_imports_nothing_of_vardas() -> None:
     """The consumer installs SQLAlchemy, not Varda.
 
