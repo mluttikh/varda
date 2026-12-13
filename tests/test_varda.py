@@ -8891,6 +8891,253 @@ def test_a_default_additivity_belongs_on_a_fact_or_bridge(
 
 
 # ---------------------------------------------------------------------------
+# Bounds — LinkML's minimum_value and maximum_value, on numbers
+# ---------------------------------------------------------------------------
+
+
+def _bounded(
+    tmp_path: pathlib.Path,
+    rng: str = "decimal",
+    types: dict[str, Any] | None = None,
+    **bounds: Any,
+) -> Model:
+    """Load a fact whose measure `share` has these bounds and this range.
+
+    ``types`` are declared in the schema, for a bound given on a type.
+    """
+    fact = _sale("DimShared")
+    fact["attributes"]["share"] = {
+        "range": rng,
+        **bounds,
+        "annotations": {
+            "varda:role": "MEASURE",
+            "varda:additivity": "NON_ADDITIVE",
+            "varda:precision": 20,
+            "varda:scale": 4,
+        },
+    }
+    if rng not in {"decimal", *(types or {})}:
+        fact["attributes"]["share"]["annotations"] = {"varda:role": "ATTRIBUTE"}
+    schema = yaml.safe_load(
+        _schema("t", {"DimShared": dimension(), "FctSale": fact}, [])
+    )
+    if types:
+        schema["types"] = types
+    path = tmp_path / "t.yaml"
+    path.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    return load(path)
+
+
+def test_a_bound_is_a_check_the_database_keeps(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Under `enforced`, where the engine has `CHECK`; refused at the insert.
+
+    The bounds used to reach no file at all, so the model said a share
+    lies between 0 and 1 and every generated table took 7.
+    """
+    model = _bounded(tmp_path, minimum_value=0, maximum_value=1)
+    ddl = generate_sql(model, "mart", "duckdb")
+    assert 'CHECK ("share" BETWEEN 0 AND 1)' in ddl
+    con = duckdb.connect()
+    con.execute(ddl)
+    con.execute("insert into mart.dim_shared (d_key, d_id) values (1, 'x')")
+    con.execute(
+        "insert into mart.fct_sale (d_key, order_id, share) "
+        "values (1, 'a', 0.5)"
+    )
+    with pytest.raises(duckdb.ConstraintException):
+        con.execute(
+            "insert into mart.fct_sale (d_key, order_id, share) "
+            "values (1, 'b', 7)"
+        )
+    assert generate_docs(model).count("between 0 and 1") == 1
+
+
+@pytest.mark.parametrize(
+    ("dialect", "level", "why"),
+    [
+        ("duckdb", "asserted", "this level leaves it to the loader"),
+        ("snowflake", "enforced", "snowflake has no CHECK constraint"),
+    ],
+)
+def test_a_bound_left_to_the_loader_is_queried_and_said(
+    tmp_path: pathlib.Path, dialect: str, level: str, why: str
+) -> None:
+    """As a code list is: a comment in the DDL, a query in the assertions.
+
+    The query counts the rows outside, at every level, and finds them.
+    """
+    model = _bounded(tmp_path, minimum_value=0, maximum_value=1)
+    ddl = generate_sql(model, "mart", dialect, level)
+    assert "BETWEEN" not in ddl
+    assert f"-- share lies between 0 and 1; {why}, so the" in ddl
+    con = duckdb.connect()
+    con.execute(generate_sql(model, "mart", "duckdb", "asserted"))
+    con.execute(
+        "insert into mart.fct_sale (d_key, order_id, share) values "
+        "(1, 'a', 0.5), (1, 'b', 7), (1, 'c', -1), (1, 'd', null)"
+    )
+    script = generate_assertions(model)
+    [query] = [q for q in script.split(";") if '"outside"' in q]
+    assert "-- fct_sale: share lies between 0 and 1" in query
+    assert con.execute(query).fetchall() == [(2,)]
+
+
+@pytest.mark.parametrize(
+    ("bounds", "check", "words"),
+    [
+        ({"minimum_value": 0}, '"share" >= 0', "at least 0"),
+        ({"maximum_value": 100}, '"share" <= 100', "at most 100"),
+        (
+            {"minimum_value": 0.1, "maximum_value": "99999999999999.99"},
+            '"share" BETWEEN 0.1 AND 99999999999999.99',
+            "between 0.1 and 99999999999999.99",
+        ),
+    ],
+)
+def test_a_bound_is_one_side_or_both_and_kept_as_written(
+    tmp_path: pathlib.Path,
+    bounds: dict[str, Any],
+    check: str,
+    words: str,
+) -> None:
+    """0.1 is 0.1, not its binary neighbour; a quoted bound is exact.
+
+    A bound with more digits than a float keeps is written as text, which
+    is what keeps it whole on its way from the YAML to the database.
+    """
+    model = _bounded(tmp_path, **bounds)
+    assert f"CHECK ({check})" in generate_sql(model)
+    assert words in generate_docs(model)
+
+
+def test_a_bound_on_a_type_bounds_every_column_of_it(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Declared once on `share`, which SchemaView does not hand on.
+
+    The nearest declaration wins, so a column may narrow its type's.
+    """
+    share = {
+        "share": {
+            "typeof": "decimal",
+            "uri": "xsd:decimal",
+            "base": "Decimal",
+            "minimum_value": 0,
+            "maximum_value": 1,
+        }
+    }
+    model = _bounded(tmp_path, rng="share", types=share)
+    assert 'CHECK ("share" BETWEEN 0 AND 1)' in generate_sql(model)
+    narrowed = _bounded(tmp_path, rng="share", types=share, maximum_value=0.5)
+    assert 'CHECK ("share" BETWEEN 0 AND 0.5)' in generate_sql(narrowed)
+
+
+def test_the_module_checks_a_bound_as_the_ddl_does(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The same CHECK at each level, built by SQLAlchemy, and `info` says it.
+
+    `info` holds the bounds at every level, the one place left that says
+    them under `asserted`.
+    """
+    model = _bounded(tmp_path, minimum_value=0, maximum_value=0.25)
+    for level in gen_sql.LEVELS:
+        theirs = duckdb.connect()
+        theirs.execute(generate_sql(model, "mart", "duckdb", level))
+        source = gen_sqlalchemy.generate(model, level=level)
+        module = _module(source, tmp_path, f"bounded_{level}")
+        column = module.metadata.tables["mart.fct_sale"].c["share"]
+        assert column.info["minimum_value"] == 0
+        assert column.info["maximum_value"] == 0.25
+        path = tmp_path / f"bounded_{level}.duckdb"
+        engine = sa.create_engine(f"duckdb:///{path}")
+        try:
+            with engine.begin() as db:
+                db.execute(sa.text("create schema mart"))
+            module.metadata.create_all(engine)
+        finally:
+            engine.dispose()
+        assert _duckdb_catalog(theirs) == _duckdb_catalog(
+            duckdb.connect(str(path))
+        )
+
+
+def test_a_module_with_a_long_bound_is_already_formatted(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A bound that is not whole is SQL text, and a long call is exploded."""
+    fact = _sale("DimShared")
+    fact["attributes"]["a_rather_long_measure_name_for_a_coefficient"] = {
+        "range": "decimal",
+        "minimum_value": "-0.000001",
+        "maximum_value": "99999999999999.99",
+        "annotations": {
+            "varda:role": "MEASURE",
+            "varda:additivity": "NON_ADDITIVE",
+        },
+    }
+    model = build(tmp_path, {"DimShared": dimension(), "FctSale": fact})
+    source = gen_sqlalchemy.generate(model)
+    assert 'sa.literal_column("99999999999999.99")' in source
+    assert max(len(line) for line in source.splitlines()) <= 80
+    written = tmp_path / "long_bound.py"
+    written.write_text(source, encoding="utf-8")
+    ruff = shutil.which("ruff")
+    if ruff is None:
+        pytest.skip("ruff is not on PATH")
+    # S603: as above.
+    run = subprocess.run(  # noqa: S603
+        [ruff, "format", "--check", "--line-length", "80", str(written)],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.parametrize(
+    ("bounds", "said"),
+    [
+        (
+            {"maximum_value": "ten"},
+            "maximum_value is 'ten', which is not a number",
+        ),
+        (
+            {"minimum_value": 5, "maximum_value": 1},
+            "minimum_value 5 is above maximum_value 1; no value satisfies",
+        ),
+    ],
+)
+def test_a_bound_that_cannot_be_checked_is_refused(
+    tmp_path: pathlib.Path, bounds: dict[str, Any], said: str
+) -> None:
+    """V806, and no `CHECK` under `--force`: none that no row could meet."""
+    model = _bounded(tmp_path, **bounds)
+    [found] = [f for f in findings(model) if f.code == "V806"]
+    assert said in found.message
+    assert "BETWEEN" not in generate_sql(model)
+
+
+@pytest.mark.parametrize("rng", ["string", "date"])
+def test_a_bound_on_anything_but_a_number_is_said_to_be_unchecked(
+    tmp_path: pathlib.Path, rng: str
+) -> None:
+    """V807: a warning, because LinkML allows it and Varda does not check it.
+
+    Text orders by the database's collation; a date's literal is spelled
+    differently on every engine. Neither reaches a file, and that is said.
+    """
+    model = _bounded(tmp_path, rng=rng, minimum_value="2000-01-01")
+    [found] = [f for f in findings(model) if f.code == "V807"]
+    assert found.message.startswith(
+        f"minimum_value on a {rng} column appears in no generated file"
+    )
+    assert "2000-01-01" not in generate_sql(model, "mart", "duckdb")
+
+
+# ---------------------------------------------------------------------------
 # Column order — as LinkML induces it, or by rank
 # ---------------------------------------------------------------------------
 

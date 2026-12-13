@@ -47,7 +47,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from . import analysis
-from .gen_sql import codes_list, located, qualified, quoted
+from .gen_sql import (
+    bounded,
+    codes_list,
+    located,
+    qualified,
+    quoted,
+    within,
+)
 
 if TYPE_CHECKING:
     from .ext import Context
@@ -155,6 +162,27 @@ def _outside(table: Table, schema: str, column: Column) -> str:
     )
 
 
+def _out_of_bounds(table: Table, schema: str, column: Column) -> str:
+    """Render one number column's bounds as a query for the rows outside.
+
+    A count rather than each value, unlike a code list's: a bound is broken
+    by a measurement, and the values are as many as the rows.
+    """
+    name = quoted(column.physical)
+    return "\n".join(
+        [
+            (
+                f"{LABEL}{table.physical}: {column.physical} lies "
+                f"{analysis.within(column)}"
+            ),
+            'SELECT count(*) AS "outside"',
+            f"FROM {qualified(schema, table.physical)}",
+            f"WHERE {name} IS NOT NULL",
+            f"  AND NOT ({within(column, name)});",
+        ]
+    )
+
+
 def _for_table(table: Table, place: analysis.Placement) -> list[str]:
     """Every assertion one table's own declarations produce, in model order.
 
@@ -183,6 +211,7 @@ def _for_table(table: Table, place: analysis.Placement) -> list[str]:
         for c in table.columns
         if c.enum is not None and c.enum.codes
     ]
+    out += [_out_of_bounds(table, schema, c) for c in bounded(table)]
     return out
 
 

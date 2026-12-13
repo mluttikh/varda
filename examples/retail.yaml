@@ -264,6 +264,10 @@ classes:
           factors for one customer sum to 1.
         range: decimal
         required: true
+        # A share of one, so between none of it and all of it. LinkML's own
+        # bounds, which the DDL checks and the assertions query.
+        minimum_value: 0
+        maximum_value: 1
         unit:
           symbol: ratio
         annotations:

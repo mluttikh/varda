@@ -66,6 +66,8 @@ Rules that hold for every key:
 | `semi_additive_over` | The columns the measure may not be summed across, always a list | The model declares `varda:semi_additive_over` |
 | `semi_additive_aggregate` | What to take instead of the sum, a [`SemiAdditiveAggregate`](reference/vocabulary.md#semiadditiveaggregate) | The model declares `varda:semi_additive_aggregate` |
 | `unit` | The unit of measure, as the label a reader would recognize | The model gives LinkML's `unit` |
+| `minimum_value` | The lowest value the column may hold, a number | The model gives LinkML's `minimum_value` on a number column, or on its type |
+| `maximum_value` | The highest value the column may hold, a number | The model gives LinkML's `maximum_value` on a number column, or on its type |
 | `codes` | The module's enum class holding the column's codes, by name, such as `"TransportMode"` | The column's range is an enum with codes |
 | `extensions` | Each active extension's annotations; see [Extensions](#extensions) | An active extension's annotation is on the column |
 

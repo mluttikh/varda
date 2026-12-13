@@ -2449,6 +2449,68 @@ def v805(model: Model) -> Iterator[Finding]:
                 )
 
 
+@RULES.rule("V806", "error", "A number column's bounds are numbers, in order")
+def v806(model: Model) -> Iterator[Finding]:
+    """Flag a bound that cannot become a `CHECK`.
+
+    A bound that is not a number, `maximum_value: ten`, and a minimum above
+    the maximum, which no row satisfies: either would be a constraint
+    nothing can be loaded under, or one silently left out.
+    """
+    for table in model.tables:
+        for column in table.columns:
+            if not analysis.numeric(column):
+                continue  # V807's
+            given = {
+                "minimum_value": column.minimum_value,
+                "maximum_value": column.maximum_value,
+            }
+            read = {k: analysis.number(v) for k, v in given.items()}
+            for key, value in given.items():
+                if value is not None and read[key] is None:
+                    yield Finding(
+                        column,
+                        f"{key} is {value!r}, which is not a number; a "
+                        f"{column.range} column is bounded by numbers",
+                    )
+            low, high = read["minimum_value"], read["maximum_value"]
+            if low is not None and high is not None and low > high:
+                yield Finding(
+                    column,
+                    f"minimum_value {analysis.spelled(low)} is above "
+                    f"maximum_value {analysis.spelled(high)}; no value "
+                    "satisfies both",
+                )
+
+
+@RULES.rule("V807", "warning", "A bound is on a number")
+def v807(model: Model) -> Iterator[Finding]:
+    """Say which bounds appear in no generated file.
+
+    LinkML allows a bound on any range, and Varda checks them on numbers
+    only. On text the order is the database's collation, so one `CHECK`
+    accepts different values on two engines; a date's literal is spelled
+    differently on each. Said, because a bound the model states and no file
+    carries reads as one being kept.
+    """
+    for table in model.tables:
+        for column in table.columns:
+            if analysis.numeric(column):
+                continue
+            declared = [
+                k
+                for k in ("minimum_value", "maximum_value")
+                if getattr(column, k) is not None
+            ]
+            if declared:
+                yield Finding(
+                    column,
+                    f"{' and '.join(declared)} on a {column.range} column "
+                    "appears in no generated file; Varda checks bounds on "
+                    "numbers only",
+                )
+
+
 # ---------------------------------------------------------------------------
 # V9xx — binding to an ontology
 # ---------------------------------------------------------------------------

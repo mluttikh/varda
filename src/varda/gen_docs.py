@@ -90,6 +90,18 @@ def _reaches(column: Column) -> list[str]:
     return out
 
 
+def _summed(column: Column, additivity: Additivity) -> str:
+    """Say how a measure is summed, and whether its table said so for it."""
+    phrase = ADDITIVITY[additivity]
+    if additivity == Additivity.SEMI_ADDITIVE:
+        phrase = _semi_additive(column, phrase)
+    if column.additivity_from_table:
+        # Said, so a reader can tell a measure somebody classified from one
+        # its table classified for it.
+        phrase += " (the table's default)"
+    return phrase
+
+
 def _columns(table: Table) -> list[str]:
     rows = [
         "| Column | Role | Type | Notes |",
@@ -98,16 +110,11 @@ def _columns(table: Table) -> list[str]:
     for column in table.columns:
         notes = _reaches(column)
         if column.additivity:
-            phrase = ADDITIVITY[column.additivity]
-            if column.additivity == Additivity.SEMI_ADDITIVE:
-                phrase = _semi_additive(column, phrase)
-            if column.additivity_from_table:
-                # Said, so a reader can tell a measure somebody classified
-                # from one its table classified for it.
-                phrase += " (the table's default)"
-            notes.append(phrase)
+            notes.append(_summed(column, column.additivity))
         if column.unit:
             notes.append(f"unit: `{column.unit}`")
+        if analysis.bounds(column) != (None, None):
+            notes.append(analysis.within(column))
         # The width, for the person writing the query rather than the one
         # reading the DDL. Spelled out rather than shown as `VARCHAR(80)`,
         # because this page describes the model and the SQL type is one

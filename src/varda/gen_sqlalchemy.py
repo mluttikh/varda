@@ -50,6 +50,7 @@ from .gen_sql import (
     DEFAULT_LEVEL,
     Dialect,
     GenerationError,
+    bounded,
     enforcement,
     enum_types,
     sequences,
@@ -58,6 +59,7 @@ from .snapshot import ColumnRole, HierarchyKind
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from decimal import Decimal
 
     from .ext import Context
     from .gen_sql import Enforcement
@@ -142,6 +144,8 @@ COLUMN_INFO = (
     "semi_additive_over",
     "semi_additive_aggregate",
     "unit",
+    "minimum_value",
+    "maximum_value",
     "codes",
     "extensions",
 )
@@ -181,6 +185,8 @@ def _column_info(column: Column, run: _Run) -> list[tuple[str, object]]:
         ],
         "semi_additive_aggregate": column.semi_additive_aggregate,
         "unit": column.unit,
+        "minimum_value": _plain(analysis.bounds(column)[0]),
+        "maximum_value": _plain(analysis.bounds(column)[1]),
         "codes": run.classes.get(column.enum.name) if column.enum else None,
         "extensions": _extensions(column, "column", run.vocabulary),
     }
@@ -413,6 +419,54 @@ def _parts(
     return [_value(v, column, indent) for v in items], "[", "]"
 
 
+def _plain(value: Decimal | None) -> int | float | None:
+    """Make a bound a number ``info`` can hold: an int where it is whole."""
+    if value is None:
+        return None
+    return int(value) if value == value.to_integral_value() else float(value)
+
+
+def _number(value: Decimal) -> str:
+    """Write a bound as Python: a literal, or SQL text where a float rounds.
+
+    A whole number is an int. Anything else is the digits the model wrote,
+    as ``sa.literal_column``, so `0.1` reaches the database as 0.1 and a
+    bound with more digits than a float keeps reaches it whole, as the
+    DDL's does.
+    """
+    if value == value.to_integral_value():
+        return str(int(value))
+    return f"sa.literal_column({_quote(analysis.spelled(value))})"
+
+
+def _bound_check(column: Column) -> str:
+    """Render a number column's bounds as a `CheckConstraint`.
+
+    `between` for both, rendered `BETWEEN` as the DDL writes it. Exploded,
+    and the arguments too where the line would not fit, as `ruff format`
+    leaves a call with a trailing comma.
+    """
+    low, high = analysis.bounds(column)
+    head = f"sa.column({_quote(column.physical)})"
+    if low is not None and high is not None:
+        call, args = f"{head}.between", [_number(low), _number(high)]
+    elif low is not None:
+        call, args = f"{head} >=", [_number(low)]
+    else:
+        assert high is not None  # noqa: S101 — bounded() keeps only these
+        call, args = f"{head} <=", [_number(high)]
+    if call.endswith("between"):
+        flat = f"{call}({', '.join(args)})"
+        if 8 + len(flat) + 1 <= LINE_LIMIT:
+            inner = f"        {flat},"
+        else:
+            listed = "".join(f"            {a},\n" for a in args)
+            inner = f"        {call}(\n{listed}        ),"
+    else:
+        inner = f"        {call} {args[0]},"
+    return f"    sa.CheckConstraint(\n{inner}\n    ),"
+
+
 def _hierarchies(table: Table) -> list[dict[str, object]]:
     """Render the drill paths as plain data a consumer can walk."""
     return [_hierarchy(h) for h in table.hierarchies if h.name]
@@ -638,6 +692,7 @@ def _table(table: Table, variable: str, run: _Run) -> str:
                 f"        )\n"
                 f"    ){tail},"
             )
+        lines += [_bound_check(column) for column in bounded(table)]
     if table.description:
         lines.append(f"    comment={_text(table.description, 4)},")
     # Every claim at every level, so a consumer reads one key whatever the
