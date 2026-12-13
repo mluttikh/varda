@@ -46,6 +46,11 @@ def _levels() -> str:
     return ", ".join(gen_sql.LEVELS)
 
 
+def _check_levels() -> str:
+    """Name the check levels, for the flag's help text."""
+    return ", ".join(gen_sql.CHECK_LEVELS)
+
+
 def _key_modes() -> str:
     """Name the surrogate key modes, for the flag's help text."""
     return ", ".join(gen_sql.KEY_MODES)
@@ -179,6 +184,7 @@ def _options(args: argparse.Namespace, configured: Options) -> Options:
         "schema": args.schema,
         "dialect": args.dialect,
         "constraints": args.constraints,
+        "checks": args.checks,
         "surrogate_keys": args.surrogate_keys,
         "enums": args.enums,
         "imported": args.imported_in,
@@ -744,6 +750,15 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
         help=(
             f"how much the database is asked to police ({_levels()}); "
             f"weaker levels move the claims into sql/assertions.sql"
+        ),
+    )
+    # Not `choices`, for the same reason.
+    run.add_argument(
+        "--checks",
+        metavar="LEVEL",
+        help=(
+            f"whether bounds and code lists are a CHECK ({_check_levels()}), "
+            "apart from --constraints; by default only under enforced"
         ),
     )
     # Not `choices`, for the same reason.

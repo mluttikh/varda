@@ -735,11 +735,14 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
     enums: str = DEFAULT_ENUMS,
     *,
     imported: str | None = None,
+    checks: str | None = None,
 ) -> str:
     """Render the whole model as one SQLAlchemy Core module.
 
     Of the tables the run creates: one ``imported`` names as elsewhere is
     not in ``metadata``, so ``create_all`` does not create it either.
+    ``checks`` declares or leaves out each `CheckConstraint` apart from
+    ``level``, as the DDL does.
     """
     place = analysis.Placement(schema, imported)
     # A dialect with no way to mark a constraint unenforced, which is the
@@ -748,7 +751,7 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
     # stay, the rest of the claims move into `info` rather than being
     # declared — and that reading is the same on every engine, which is what
     # a database-neutral module needs it to be.
-    rule = enforcement(level, Dialect("sqlalchemy"))
+    rule = enforcement(level, Dialect("sqlalchemy"), checks)
     # The order the DDL emits, so the two files read side by side. Nothing
     # here needs it: SQLAlchemy resolves a `ForeignKey` string lazily and
     # `metadata.sorted_tables` orders `create_all` itself, so a cycle that
@@ -817,6 +820,7 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
         "",
         f"Source: {model.source.name}",
         f"Constraints: {level}",
+        *([f"Checks: {checks}"] if rule.checks_chosen else []),
         f"Surrogate keys: {keys}",
         f"Enums: {enums}",
         "",
@@ -954,5 +958,6 @@ def run(ctx: Context) -> dict[str, str]:
             opts.surrogate_keys,
             opts.enums,
             imported=opts.imported,
+            checks=opts.checks,
         )
     }

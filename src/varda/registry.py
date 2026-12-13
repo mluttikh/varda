@@ -107,6 +107,7 @@ OPTION_KEYS = {
     "schema": "schema",
     "dialect": "dialect",
     "constraints": "constraints",
+    "checks": "checks",
     "surrogate-keys": "surrogate_keys",
     "enums": "enums",
     "imported-in": "imported",

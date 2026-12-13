@@ -19,7 +19,7 @@ every regeneration into a diff nobody reads.
 from __future__ import annotations
 
 import textwrap
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from . import analysis
@@ -204,6 +204,12 @@ DEFAULT_DIALECT = "postgres"
 #: per row.
 LEVELS = ("enforced", "asserted", "none")
 
+#: What ``--checks`` takes: whether a bound's or a code list's `CHECK` is
+#: declared, apart from the level. Two, not three: a `CHECK` is a claim
+#: about one column's values, and the assertions query it at every level,
+#: so there is no barer form of it than `asserted`.
+CHECK_LEVELS = ("enforced", "asserted")
+
 #: The level assumed when none is named.
 DEFAULT_LEVEL = "enforced"
 
@@ -233,10 +239,17 @@ class Enforcement:
     unique: bool
     #: Emit `FOREIGN KEY`.
     references: bool
-    #: Emit `CHECK` for an enum column's code list, where the dialect can.
-    #: Only under `enforced`: no engine here can mark a `CHECK` as declared
-    #: but not policed, so the weaker levels leave it to the assertions.
+    #: Emit `CHECK` for an enum column's code list and a number column's
+    #: bounds, where the dialect can. By default only under `enforced`: no
+    #: engine here can mark a `CHECK` as declared but not policed, so the
+    #: weaker levels leave it to the assertions. ``--checks`` decides it
+    #: apart from the level, which nothing in SQL prevents: a `CHECK` needs
+    #: no other constraint and none needs it, unlike a key, and needs no
+    #: index either.
     checks: bool = False
+    #: The checks were chosen apart from the level, by ``--checks``. Said
+    #: in the header, and in the comment for a check the DDL leaves out.
+    checks_chosen: bool = False
     #: Appended to each constraint to mark it declared but not policed.
     suffix: str = ""
     #: Render the claims this level drops as comments, so the DDL still
@@ -244,8 +257,15 @@ class Enforcement:
     documented: bool = False
 
 
-def enforcement(level: str, sql: Dialect) -> Enforcement:
+def enforcement(
+    level: str, sql: Dialect, checks: str | None = None
+) -> Enforcement:
     """Resolve a level against a dialect, or raise listing the levels.
+
+    ``checks``, one of :data:`CHECK_LEVELS`, overrides whether the level
+    declares a `CHECK`; ``None`` leaves it to the level. Named only where
+    it differs from the level's own answer, so a run that spells out the
+    default generates what it always did.
 
     `asserted` means one thing — the claims hold, do not check them on every
     write — and reaches the DDL as whichever form the engine has for saying
@@ -254,6 +274,21 @@ def enforcement(level: str, sql: Dialect) -> Enforcement:
     written into the file as comments. An engine that cannot say something
     is a reason to say it differently, not a reason to refuse.
     """
+    rule = _level(level, sql)
+    if checks is None:
+        return rule
+    if checks not in CHECK_LEVELS:
+        known = ", ".join(CHECK_LEVELS)
+        msg = f"unknown check level {checks!r}. Known levels: {known}"
+        raise GenerationError(msg)
+    wanted = checks == "enforced"
+    if wanted == rule.checks:
+        return rule
+    return replace(rule, checks=wanted, checks_chosen=True)
+
+
+def _level(level: str, sql: Dialect) -> Enforcement:
+    """Resolve the level alone, every `CHECK` included."""
     if level not in LEVELS:
         known = ", ".join(LEVELS)
         msg = f"unknown constraint level {level!r}. Known levels: {known}"
@@ -816,11 +851,12 @@ def _unchecked(
     """
     if not rule.keys or (rule.checks and sql.checks):
         return []
-    why = (
-        f"{sql.name} has no CHECK constraint"
-        if not sql.checks
-        else "this level leaves it to the loader"
-    )
+    if not sql.checks:
+        why = f"{sql.name} has no CHECK constraint"
+    elif rule.checks_chosen:
+        why = "checks are asserted, left to the loader"
+    else:
+        why = "this level leaves it to the loader"
     out: list[str] = []
     for column in _coded(table, natives):
         out += _comment(
@@ -943,15 +979,17 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
     keys: str = DEFAULT_KEYS,
     enums: str = DEFAULT_ENUMS,
     imported: str | None = None,
+    checks: str | None = None,
 ) -> str:
     """Render the whole model as one runnable DDL script.
 
     ``imported`` names where the model's imported tables already are, and
     then they are not created here; see :class:`varda.analysis.Placement`.
+    ``checks`` declares or leaves out each `CHECK` apart from ``level``.
     """
     place = analysis.Placement(schema, imported)
     sql = dialect(dialect_name)
-    rule = enforcement(level, sql)
+    rule = enforcement(level, sql, checks)
     drawn = sequences(model, keys, place)
     types = enum_types(model, enums, place)
     natives = types if sql.native_enums else {}
@@ -964,6 +1002,10 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
         # which mode produced the file only when the mode is unusual is one
         # a reader cannot trust when it is silent.
         f"-- Constraints: {level}",
+        # Only where it differs from the level, so a run that does not use
+        # it generates what it always did. Named then, because the level no
+        # longer says on its own whether a `CHECK` is declared.
+        *([f"-- Checks: {checks}"] if rule.checks_chosen else []),
         f"-- Surrogate keys: {keys}",
         f"-- Enums: {enums}",
         *(
@@ -1015,5 +1057,6 @@ def run(ctx: Context) -> dict[str, str]:
             keys=opts.surrogate_keys,
             enums=opts.enums,
             imported=opts.imported,
+            checks=opts.checks,
         )
     }

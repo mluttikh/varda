@@ -142,7 +142,8 @@ instruction to check it on every write. Checking dominates a bulk load, and
 some warehouses cannot do it at all, so the two can be separated. What the
 database stops policing does not stop being checked — it moves into
 `sql/assertions.sql`, which runs once per load and reports what it finds
-instead of aborting a transaction.
+instead of aborting a transaction. `--checks enforced` keeps each bound's and
+code list's `CHECK` at a weaker level, since a `CHECK` needs no index.
 
 **Expectations** — what the model says about its data that no constraint
 can: a type-2 dimension's versions do not overlap and only the latest is

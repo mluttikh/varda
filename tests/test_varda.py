@@ -9138,6 +9138,169 @@ def test_a_bound_on_anything_but_a_number_is_said_to_be_unchecked(
 
 
 # ---------------------------------------------------------------------------
+# --checks — a CHECK apart from the level
+# ---------------------------------------------------------------------------
+
+
+def test_checks_can_be_enforced_without_the_keys(
+    tmp_path: pathlib.Path,
+) -> None:
+    """`asserted` with `--checks enforced`: each CHECK, and no index.
+
+    The case reported: a mart at `asserted` because `UNIQUE` and `FOREIGN
+    KEY` are indexes a bulk load pays for, losing the `CHECK (value >= 0)`
+    its tables had, which needs none. DuckDB refuses the row it refused.
+    """
+    model = _bounded(tmp_path, minimum_value=0)
+    ddl = generate_sql(model, "mart", "duckdb", "asserted", checks="enforced")
+    assert "-- Constraints: asserted\n-- Checks: enforced\n" in ddl
+    assert 'CHECK ("share" >= 0)' in ddl
+    assert "    UNIQUE" not in ddl
+    assert "    FOREIGN KEY" not in ddl
+    assert "-- share lies" not in ddl
+    con = duckdb.connect()
+    con.execute(ddl)
+    with pytest.raises(duckdb.ConstraintException):
+        con.execute(
+            "insert into mart.fct_sale (d_key, order_id, share) "
+            "values (1, 'a', -1)"
+        )
+    codes = generate_sql(
+        coded(tmp_path), "mart", "duckdb", "asserted", checks="enforced"
+    )
+    assert 'CHECK ("mode" IN (' in codes
+
+
+def test_checks_can_be_left_to_the_assertions_under_enforced(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The other way: keys enforced, each CHECK a query.
+
+    For a code list an ontology owns. DuckDB can neither add nor drop a
+    CHECK once the table exists, so a list that changes is easier to follow
+    as a query, and that should not cost the keys. The comment says why
+    the CHECK is not there, as it does under a weaker level.
+    """
+    model = _bounded(tmp_path, minimum_value=0)
+    ddl = generate_sql(model, "mart", "duckdb", checks="asserted")
+    assert "-- Constraints: enforced\n-- Checks: asserted\n" in ddl
+    assert "CHECK" not in ddl
+    assert "    FOREIGN KEY" in ddl
+    assert "-- share lies at least 0; checks are asserted, left to the" in ddl
+    assert "lies at least 0" in generate_assertions(model)
+
+
+@pytest.mark.parametrize(
+    ("level", "checks"),
+    [("enforced", "enforced"), ("asserted", "asserted"), ("none", "asserted")],
+)
+def test_checks_as_the_level_has_them_change_nothing(
+    tmp_path: pathlib.Path, level: str, checks: str
+) -> None:
+    """Spelled out, the level's own answer generates what it always did.
+
+    So a project that writes `checks` into `varda.toml` to be explicit
+    gets no diff, and no header line saying what the level already says.
+    """
+    model = _bounded(tmp_path, minimum_value=0)
+    for dialect in ("duckdb", "snowflake"):
+        plain = generate_sql(model, "mart", dialect, level)
+        assert generate_sql(model, "mart", dialect, level, checks=checks) == (
+            plain
+        )
+        assert "-- Checks:" not in plain
+    assert gen_sqlalchemy.generate(
+        model, level=level, checks=checks
+    ) == gen_sqlalchemy.generate(model, level=level)
+
+
+def test_snowflake_has_no_check_whatever_checks_say(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Named in the header, and the comment says why there is none."""
+    model = _bounded(tmp_path, minimum_value=0)
+    ddl = generate_sql(
+        model, "mart", "snowflake", "asserted", checks="enforced"
+    )
+    assert "-- Checks: enforced" in ddl
+    assert "CHECK (" not in ddl
+    assert "-- share lies at least 0; snowflake has no CHECK constraint" in ddl
+
+
+@pytest.mark.parametrize("checks", gen_sql.CHECK_LEVELS)
+@pytest.mark.parametrize("level", gen_sql.LEVELS)
+def test_the_module_and_the_ddl_agree_on_checks(
+    tmp_path: pathlib.Path, level: str, checks: str
+) -> None:
+    """Every level with each answer, built by SQLAlchemy, compared on DuckDB.
+
+    A code list and a bound, the two things `--checks` decides.
+    """
+    for name, model in (
+        ("bounded", _bounded(tmp_path, minimum_value=0, maximum_value=1)),
+        ("coded", coded(tmp_path)),
+    ):
+        theirs = duckdb.connect()
+        theirs.execute(
+            generate_sql(model, "mart", "duckdb", level, checks=checks)
+        )
+        source = gen_sqlalchemy.generate(model, level=level, checks=checks)
+        assert ("Checks: " in source) == (
+            (checks == "enforced") != (level == "enforced")
+        )
+        module = _module(source, tmp_path, f"{name}_{level}_{checks}")
+        path = tmp_path / f"{name}_{level}_{checks}.duckdb"
+        engine = sa.create_engine(f"duckdb:///{path}")
+        try:
+            with engine.begin() as db:
+                db.execute(sa.text("create schema mart"))
+            module.metadata.create_all(engine)
+        finally:
+            engine.dispose()
+        built = _duckdb_catalog(duckdb.connect(str(path)))
+        assert _duckdb_catalog(theirs) == built
+        declared = [c for c in built[1] if c[1] == "CHECK"]
+        assert bool(declared) == (checks == "enforced")
+        if name == "coded":
+            table = module.metadata.tables["mart.dim_shipment"]
+            unchecked = table.info.get("codes_unenforced", [])
+            assert unchecked == ([] if checks == "enforced" else ["mode"])
+
+
+def test_an_unknown_check_level_is_refused(tmp_path: pathlib.Path) -> None:
+    """Naming the two there are, as an unknown constraint level does."""
+    model = _bounded(tmp_path, minimum_value=0)
+    with pytest.raises(
+        gen_sql.GenerationError,
+        match=r"unknown check level 'none'\. Known levels: enforced, asserted",
+    ):
+        generate_sql(model, checks="none")
+
+
+def test_checks_are_an_option_and_a_flag(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """In `[options]`, so `generate` and `verify` share it; a flag overrides.
+
+    The retail example bounds `allocation_factor`, so the run shows it.
+    """
+    body = '[options]\nconstraints = "asserted"\nchecks = "enforced"\n'
+    monkeypatch.setenv("VARDA_CONFIG", str(write_config(tmp_path, body)))
+    out = tmp_path / "out"
+    args = [str(RETAIL), "--out", str(out), "--dialect", "duckdb"]
+    assert cli.main(["generate", *args]) == 0
+    ddl = (out / "sql" / "mart.sql").read_text(encoding="utf-8")
+    assert "-- Checks: enforced" in ddl
+    assert 'CHECK ("allocation_factor" BETWEEN 0 AND 1)' in ddl
+    assert cli.main(["verify", *args]) == 0
+    capsys.readouterr()
+    assert cli.main(["verify", *args, "--checks", "asserted"]) == 1
+    assert f"{out / 'sql' / 'mart.sql'} differs" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
 # Column order — as LinkML induces it, or by rank
 # ---------------------------------------------------------------------------
 

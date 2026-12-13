@@ -34,7 +34,8 @@ Rules that hold for every key:
   a string, such as `"FACT"`. A date in an extension's annotation is ISO 8601
   text, such as `"2026-11-30"`.
 - **The constraint level changes nothing here except `codes_unenforced`.**
-  `--constraints` decides which constraints are declared on the `sa.Table`.
+  `--constraints` and `--checks` decide which constraints are declared on
+  the `sa.Table`.
   The claims are in `info` whatever the level.
 
 ## On a table
@@ -44,7 +45,7 @@ Rules that hold for every key:
 | `role` | The table's role, a [`TableRole`](reference/vocabulary.md#tablerole) such as `"FACT"` | Always, for a valid model |
 | `grain` | The columns a row is unique on, as a list | The model declares `varda:grain` |
 | `unique_keys` | Every combination of columns the table claims is unique, as a list of lists: the grain first, then declared keys, then the natural and durable keys of a dimension that declares none. The primary key is not among them | The table claims any |
-| `codes_unenforced` | The columns whose code list the module does not check with a `CheckConstraint` or an enum type | The constraint level is `asserted` or `none` and the table has a coded column stored as text, as `--enums check` stores it |
+| `codes_unenforced` | The columns whose code list the module does not check with a `CheckConstraint` or an enum type | The module declares no `CHECK`, under `--constraints asserted` or `none` or `--checks asserted`, and the table has a coded column stored as text, as `--enums check` stores it |
 | `grain_statement` | What one row is, in words | The model declares `varda:grain_statement` |
 | `scd` | How the dimension keeps history, a [`SlowlyChangingType`](reference/vocabulary.md#slowlychangingtype) | The model declares `varda:scd` |
 | `fact_type` | The kind of fact table, a [`FactType`](reference/vocabulary.md#facttype) | The model declares `varda:fact_type` |
