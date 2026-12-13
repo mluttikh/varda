@@ -788,6 +788,16 @@ An unknown-member row at `-1`, which [`V408`](reference/rules.md#v408)
 asks for, and a date dimension keyed `20240101` both give their own, and
 both work unchanged under either mode.
 
+**Only a whole number draws.** A sequence yields integers, so a key draws
+only when its type is `integer` or is declared in terms of it. A `uuid` key
+with `DEFAULT nextval(...)` is refused by PostgreSQL at `CREATE TABLE`.
+DuckDB accepts it and then fails the first insert that leaves the key out.
+So any other key stays the loader's, and the DDL says so in a comment
+beneath the table. Refusing the run instead would make the mode unusable
+for a model that mixes uuid and integer keys. A database-made uuid, such
+as `gen_random_uuid()`, is a different default from a sequence, and no mode
+asks for it.
+
 **A name derived, not configured.** `<table>_<column>_seq` is
 PostgreSQL's own name for a serial column's sequence. A mart adopted from a
 database built that way already holds a sequence of that name, counting
