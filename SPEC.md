@@ -40,7 +40,7 @@ reason the core can stay small enough to be correct.
 | --- | --- | --- |
 | `snapshot.py` | ~870 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
 | `analysis.py` | ~430 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
-| `_linkml.py` | ~650 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
+| `_linkml.py` | ~670 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
 | `ext.py` | ~545 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
 | `registry.py` | ~1165 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
@@ -62,8 +62,8 @@ reason the core can stay small enough to be correct.
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
 | `cli.py` | ~1020 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**15,513 lines of source**: 9,454 of code, 2,928 of docstrings, 985 of
-comment, 2,146 blank. The prose share is deliberate and is house style —
+**15,533 lines of source**: 9,457 of code, 2,942 of docstrings, 985 of
+comment, 2,149 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 766 tests in 13,503 lines.
+importable is kept to what is meant to be imported. And 770 tests in 13,637 lines.
 
 ### The five seams
 
@@ -879,6 +879,21 @@ flags' are not. `--out`, `--only`, `--strict`, `--skip-imported` and
 *`test_options_in_the_config_are_the_run_generate_and_verify_share`*,
 *`test_the_library_reads_the_options_the_cli_does`*,
 *`test_options_that_set_nothing_are_refused`*
+
+**Unreleased — a column's `rank` sets its place.** LinkML induces a
+class's own `slots:` before its own `attributes:`, so a foreign key
+declared once as a shared slot came before every attribute beside it, and
+the model had no way to say otherwise. Varda now orders a table's columns
+by LinkML's `rank`, on the slot or in `slot_usage` for one table. Ranked
+columns come first, lowest first, and the rest follow in LinkML's order,
+as SchemaView's own ordering by rank does. A rank of 0 counts, which
+SchemaView's `rank or inf` loses. A model that ranks nothing keeps the
+order it had. One that already ranks columns, for the docs or protobuf
+generators, gets its DDL and module in that order. Tables are not ranked.
+*`test_a_reused_slot_comes_before_every_attribute_beside_it`*,
+*`test_a_rank_puts_a_column_where_the_model_says`*,
+*`test_a_rank_on_the_slot_holds_in_every_table_using_it`*,
+*`test_a_rank_of_zero_is_a_rank_and_a_tie_keeps_the_induced_order`*
 
 ### Next, in the order it is worth doing
 

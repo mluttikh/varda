@@ -495,6 +495,28 @@ A surrogate key and a foreign key make good keys and bad names: nobody drills
 into `4718`. So they are legal in `key` and refused in `column`, which is the
 same distinction from the other side.
 
+## Why column order is LinkML's, and `rank` changes it
+
+Column order rarely matters: a loader inserting by name does not see it. It
+matters to a positional load, `COPY t FROM 'file.csv'` without a column
+list. It also matters when a refactor that changes no meaning, such as
+moving a foreign key into a shared slot, reorders the DDL, fails `verify`,
+and leaves a rebuilt database ordered differently from the deployed one.
+
+LinkML induces a class's own `slots:` before its own `attributes:`, so a
+model had no way to put a shared slot after an attribute without making
+every column a slot. `rank` is LinkML's own way to say where an element
+goes, and it reaches a column per table through `slot_usage`. So Varda
+honours it, as SchemaView's own ordering does: ranked columns first,
+unranked ones after, each keeping LinkML's order. Rank 0 is a rank, though
+SchemaView's helper sorts by `rank or inf` and loses it.
+
+No Varda annotation for this, and no order by role (keys, then dimensions,
+then measures). The first would be vocabulary for something LinkML already
+says. The second would reorder every model that exists and impose a style.
+Tables are not ranked: they are sorted by name and by what references what,
+so moving a class in the file does not reorder the output.
+
 ## Why uniqueness is LinkML's and roles are Varda's
 
 A role says what part a column plays: the business identity a loader matches

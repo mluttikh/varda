@@ -53,6 +53,8 @@ from .snapshot import (
 if TYPE_CHECKING:
     from enum import StrEnum
 
+    from linkml_runtime.linkml_model.meta import SlotDefinition
+
     from .registry import Registry
 
 E = TypeVar("E", bound="StrEnum")
@@ -210,6 +212,24 @@ def read(path: str | pathlib.Path, registry: Registry) -> Model:
             _resolve_references(model, table, column)
         _set(table, hierarchies=_hierarchies(model, table))
     return model
+
+
+def _ranked(slots: list[SlotDefinition]) -> list[SlotDefinition]:
+    """Order a table's columns by LinkML's ``rank``, where it is given.
+
+    LinkML induces a class's own ``slots:``, then its ``attributes:``, then
+    each parent's, so a slot reused across tables always comes before every
+    attribute beside it, and a model has no other way to say where it goes.
+    ``rank`` is LinkML's way, on the slot for every table that uses it, or
+    in ``slot_usage`` for one. A column with a rank comes first, lowest
+    first, and the rest follow in the order LinkML induced them, as
+    SchemaView's own ordering by rank has it. So ranking the first few is
+    enough, and a model ranking nothing keeps the order it had.
+
+    Unlike SchemaView, a rank of 0 is a rank: `rank or inf` reads it as
+    none. Ties keep the induced order.
+    """
+    return sorted(slots, key=lambda s: (s.rank is None, s.rank or 0))
 
 
 def _set(obj: object, **values: Any) -> None:
@@ -371,7 +391,7 @@ def _table(view: SchemaView, name: str, cls: Any, read: _Read) -> Table:
     )
     columns = tuple(
         _column(view, str(s.name), s, table, read.enums)
-        for s in view.class_induced_slots(name)
+        for s in _ranked(view.class_induced_slots(name))
     )
     by_name = {c.name: c for c in reversed(columns)}
     _set(table, columns=columns, _by_name=by_name)

@@ -8708,6 +8708,140 @@ def test_every_finding_names_a_table_the_model_has(
 
 
 # ---------------------------------------------------------------------------
+# Column order — as LinkML induces it, or by rank
+# ---------------------------------------------------------------------------
+
+
+def _mixed(
+    tmp_path: pathlib.Path,
+    usage: dict[str, Any] | None = None,
+    **slot: Any,
+) -> Model:
+    """Load a fact reusing a schema-level slot beside its own attributes.
+
+    ``usage`` is the fact's ``slot_usage``; ``slot`` goes on the shared
+    `store_key` slot itself, for every table that uses it.
+    """
+    fact = _sale("DimShared")
+    fact["attributes"] = {
+        "sale_id": {
+            "range": "integer",
+            "annotations": {"varda:role": "DEGENERATE_DIMENSION"},
+        },
+        **fact["attributes"],
+    }
+    fact["slots"] = ["store_key"]
+    if usage:
+        fact["slot_usage"] = usage
+    # Unsorted, the dumper's default, because the order written is the
+    # order LinkML induces: the subject here.
+    schema: dict[str, Any] = {
+        "id": "https://example.org/t",
+        "name": "t",
+        "prefixes": {
+            "linkml": "https://w3id.org/linkml/",
+            "varda": "https://w3id.org/varda/",
+        },
+        "default_prefix": "t",
+        "default_range": "string",
+        "imports": ["linkml:types"],
+        "classes": {"DimShared": dimension(), "FctSale": fact},
+    }
+    schema["slots"] = {
+        "store_key": {
+            "range": "integer",
+            "annotations": {
+                "varda:role": "FOREIGN_KEY",
+                "varda:references": "DimShared",
+            },
+            **slot,
+        }
+    }
+    path = tmp_path / "t.yaml"
+    path.write_text(yaml.safe_dump(schema, sort_keys=False), encoding="utf-8")
+    return load(path)
+
+
+def _order(model: Model, table: str = "FctSale") -> list[str]:
+    found = model.table(table)
+    assert found is not None
+    return [c.name for c in found.columns]
+
+
+def test_a_reused_slot_comes_before_every_attribute_beside_it(
+    tmp_path: pathlib.Path,
+) -> None:
+    """LinkML induces `slots:` before `attributes:`.
+
+    And a model ranking nothing keeps that order, the one it always had.
+    """
+    assert _order(_mixed(tmp_path)) == [
+        "store_key",
+        "sale_id",
+        "d_key",
+        "order_id",
+        "amount",
+    ]
+
+
+def test_a_rank_puts_a_column_where_the_model_says(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Ranked first, lowest first; the rest after, in the induced order.
+
+    So ranking the first two is enough to keep a table `id`-first with the
+    reused key second, and every generator follows: the DDL and the module
+    are built from one column list.
+    """
+    model = _mixed(tmp_path, {"sale_id": {"rank": 1}, "store_key": {"rank": 2}})
+    assert _order(model) == [
+        "sale_id",
+        "store_key",
+        "d_key",
+        "order_id",
+        "amount",
+    ]
+    ddl = generate_sql(model)
+    body = ddl.split('CREATE TABLE "mart"."fct_sale" (')[1]
+    assert (
+        body.index('"sale_id"')
+        < body.index('"store_key"')
+        < body.index('"d_key"')
+    )
+    module = _module(gen_sqlalchemy.generate(model), tmp_path, "ranked")
+    assert list(module.metadata.tables["mart.fct_sale"].c.keys()) == _order(
+        model
+    )
+
+
+def test_a_rank_on_the_slot_holds_in_every_table_using_it(
+    tmp_path: pathlib.Path,
+) -> None:
+    """On the slot itself, not in one class's `slot_usage`."""
+    model = _mixed(tmp_path, rank=1)
+    assert _order(model)[0] == "store_key"
+    moved = _mixed(tmp_path, {"store_key": {"rank": 3}}, rank=1)
+    assert _order(moved)[0] == "store_key"
+
+
+def test_a_rank_of_zero_is_a_rank_and_a_tie_keeps_the_induced_order(
+    tmp_path: pathlib.Path,
+) -> None:
+    """SchemaView's own ordering reads `rank or inf`, losing a rank of 0."""
+    model = _mixed(
+        tmp_path,
+        {"amount": {"rank": 0}, "order_id": {"rank": 5}, "d_key": {"rank": 5}},
+    )
+    assert _order(model) == [
+        "amount",
+        "d_key",
+        "order_id",
+        "store_key",
+        "sale_id",
+    ]
+
+
+# ---------------------------------------------------------------------------
 # Imports — when a model is more than one file
 # ---------------------------------------------------------------------------
 
