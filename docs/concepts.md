@@ -48,6 +48,9 @@ The **natural key** is what a loader matches on — what makes two source rows
 the same business entity. Without one, every load either creates duplicates or
 has the matching rule written somewhere the model cannot see. The
 **surrogate key** is the meaningless integer the facts actually join to.
+The load assigns it by default. `--surrogate-keys sequence` gives each one a
+database sequence to draw from when the load leaves it out — see
+[Design notes](design.md#why-a-generated-key-draws-from-a-sequence).
 
 A **degenerate dimension** is an identifier living on the fact with no
 dimension table of its own — an order number, a ticket reference. It groups

@@ -41,10 +41,19 @@ import textwrap
 from typing import TYPE_CHECKING, Any
 
 from . import analysis
-from .gen_sql import DEFAULT_LEVEL, Dialect, GenerationError, enforcement
+from .gen_sql import (
+    DEFAULT_KEYS,
+    DEFAULT_LEVEL,
+    Dialect,
+    GenerationError,
+    enforcement,
+    sequences,
+)
 from .snapshot import ColumnRole, HierarchyKind
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from .ext import Context
     from .gen_sql import Enforcement
     from .snapshot import Column, Hierarchy, Level, Model, Table
@@ -444,13 +453,30 @@ def _level(level: Level) -> str:
     return f"{level.via.physical}.{level.column.physical}"
 
 
-def _column(column: Column, rule: Enforcement, vocabulary: Vocabulary) -> str:
-    """Render one ``sa.Column``, one argument per line."""
+def _column(
+    column: Column,
+    rule: Enforcement,
+    vocabulary: Vocabulary,
+    sequence: str | None,
+) -> str:
+    """Render one ``sa.Column``, one argument per line.
+
+    ``sequence`` is the variable of the sequence a surrogate key draws from,
+    or ``None`` where the loader assigns it.
+    """
     lines = [
         "    sa.Column(",
         f"        {_quote(column.physical)},",
         f"        {sa_type(column)},",
     ]
+    if sequence is not None:
+        # The sequence twice, and both are needed. Here it is the column's
+        # default in SQLAlchemy, which draws the next value itself for an
+        # insert that gives none — the only default an existing table has,
+        # since `create_all` creates what is missing and alters nothing. As
+        # `server_default` below it is the database's, for a table created
+        # from this module and a loader that never goes through SQLAlchemy.
+        lines.append(f"        {sequence},")
     found = analysis.reference(column)
     if rule.references and found is not None and found.enforceable:
         ref = _quote(f"{found.table.physical}.{found.key.physical}")
@@ -458,8 +484,8 @@ def _column(column: Column, rule: Enforcement, vocabulary: Vocabulary) -> str:
     if column.role == ColumnRole.SURROGATE_KEY and rule.keys:
         # autoincrement=False or SQLAlchemy emits SERIAL / IDENTITY: it reads
         # an integer primary key as one the database generates. A warehouse
-        # surrogate key is assigned by the loader, and a sequence default
-        # would quietly fill in for a load that left it null.
+        # surrogate key is assigned by the loader unless the run asks for a
+        # sequence, and then it is the named one, not an implicit one.
         lines.append("        primary_key=True,")
         lines.append("        autoincrement=False,")
     else:
@@ -470,6 +496,8 @@ def _column(column: Column, rule: Enforcement, vocabulary: Vocabulary) -> str:
         # apart.
         surrogate = column.role == ColumnRole.SURROGATE_KEY
         lines.append(f"        nullable={not (surrogate or column.required)},")
+    if sequence is not None:
+        lines.append(f"        server_default={sequence}.next_value(),")
     if column.description:
         lines.append(f"        comment={_text(column.description, 8)},")
     info = _mapping(_column_info(column, vocabulary), 8)
@@ -491,6 +519,16 @@ def _usable(name: str) -> bool:
 def _variables(tables: list[Table]) -> dict[Table, str]:
     """Name the variable each table is bound to in the emitted module.
 
+    See :func:`_bind`, which this is for tables.
+    """
+    return dict(
+        zip(tables, _bind([t.physical for t in tables], set()), strict=True)
+    )
+
+
+def _bind(names: list[str], bound: set[str]) -> list[str]:
+    """Name the variable each physical name is bound to, in order.
+
     The physical name wherever Python accepts it, which is every name Varda
     derives. A physical name is a SQL identifier, though, and SQL quotes
     what Python cannot: `varda:physical_name: class` passed `check` and
@@ -502,36 +540,62 @@ def _variables(tables: list[Table]) -> dict[Table, str]:
     A name usable as written is claimed first, whatever its place in the
     order, so `my_code` is never displaced by a rewritten `my-code`. A
     rewrite that collides takes another trailing `_` until it does not.
+    ``bound`` holds names already taken, and gains every one given here:
+    the tables are bound first and the sequences after, so a table's
+    variable never depends on whether the run asked for sequences.
     """
-    taken = set(BOUND)
-    out: dict[Table, str] = {}
-    for table in tables:
-        if _usable(table.physical) and table.physical not in taken:
-            out[table] = table.physical
-            taken.add(table.physical)
-    for table in tables:
-        if table in out:
+    bound |= BOUND
+    out: dict[int, str] = {}
+    for i, physical in enumerate(names):
+        if _usable(physical) and physical not in bound:
+            out[i] = physical
+            bound.add(physical)
+    for i, physical in enumerate(names):
+        if i in out:
             continue
-        name = re.sub(r"\W", "_", table.physical) or "_"
+        name = re.sub(r"\W", "_", physical) or "_"
         if name[0].isdigit():
             name = f"_{name}"
-        while not _usable(name) or name in taken:
+        while not _usable(name) or name in bound:
             name += "_"
-        out[table] = name
-        taken.add(name)
-    return out
+        out[i] = name
+        bound.add(name)
+    return [out[i] for i in range(len(names))]
 
 
 def _table(
-    table: Table, variable: str, rule: Enforcement, vocabulary: Vocabulary
+    table: Table,
+    variable: str,
+    rule: Enforcement,
+    vocabulary: Vocabulary,
+    drawn: Mapping[Column, tuple[str, str]],
 ) -> str:
-    """Render one ``sa.Table``, bound to ``variable``."""
-    lines = [
+    """Render one ``sa.Table``, bound to ``variable``.
+
+    Preceded by the sequences its surrogate keys draw from, if any, each
+    bound to a variable the column names twice. ``drawn`` maps a column to
+    its sequence's name and that variable.
+    """
+    lines: list[str] = []
+    for column in table.columns:
+        if column in drawn:
+            name, bound = drawn[column]
+            lines += [
+                f"{bound} = sa.Sequence(",
+                f"    {_quote(name)},",
+                "    start=1,",
+                "    metadata=metadata,",
+                ")",
+            ]
+    lines += [
         f"{variable} = sa.Table(",
         f"    {_quote(table.physical)},",
         "    metadata,",
     ]
-    lines += [_column(c, rule, vocabulary) for c in table.columns]
+    lines += [
+        _column(c, rule, vocabulary, drawn[c][1] if c in drawn else None)
+        for c in table.columns
+    ]
     claims = analysis.unique_claims(table)
     if rule.unique:
         for claim in claims:
@@ -587,6 +651,7 @@ def generate(
     model: Model,
     schema: str = "mart",
     level: str = DEFAULT_LEVEL,
+    keys: str = DEFAULT_KEYS,
 ) -> str:
     """Render the whole model as one SQLAlchemy Core module."""
     # A dialect with no way to mark a constraint unenforced, which is the
@@ -602,19 +667,40 @@ def generate(
     # stops the DDL does not stop this.
     tables = list(analysis.creation_order(model))
     variables = _variables(tables)
+    names = sequences(model, keys)
+    bound = _bind(list(names.values()), set(variables.values()))
+    drawn = {
+        column: (name, variable)
+        for (column, name), variable in zip(names.items(), bound, strict=True)
+    }
     vocabulary = model.vocabulary
-    blocks = [_table(t, variables[t], rule, vocabulary) for t in tables]
+    blocks = [_table(t, variables[t], rule, vocabulary, drawn) for t in tables]
+    # Said in the header, because it is the one choice that costs the module
+    # an engine: SQLAlchemy cannot create a table whose default is a
+    # sequence on an engine without them.
+    neutral = (
+        [
+            "",
+            "Each surrogate key draws from a sequence of its own, so an",
+            "engine without sequences — SQLite, MySQL — cannot create these",
+            "tables; generate with --surrogate-keys loader for one.",
+        ]
+        if drawn
+        else []
+    )
     header = [
         '"""Generated by varda. Do not edit.',
         "",
         f"Source: {model.source.name}",
         f"Constraints: {level}",
+        f"Surrogate keys: {keys}",
         "",
         "Database-neutral: the types are SQLAlchemy's generic ones and no",
         "dialect is named, so one module serves every engine. Where an",
         "engine wants a spelling a generic type does not produce —",
         "DATETIME2 rather than DATETIME on SQL Server — sql/mart.sql under",
         "--dialect sqlserver is where that decision lives.",
+        *neutral,
         '"""',
         "",
         "import sqlalchemy as sa",
@@ -635,5 +721,7 @@ def run(ctx: Context) -> dict[str, str]:
     """
     opts = ctx.options
     return {
-        "python/mart.py": generate(ctx.model, opts.schema, opts.constraints)
+        "python/mart.py": generate(
+            ctx.model, opts.schema, opts.constraints, opts.surrogate_keys
+        )
     }

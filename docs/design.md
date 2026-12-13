@@ -673,6 +673,58 @@ depends on the order, and the same model generates. The dependency ordering
 still runs, so that changing the level produces a diff about constraints and
 nothing else.
 
+## Why a generated key draws from a sequence
+
+A surrogate key is the load's to assign by default. A load that assigns
+keys knows each one as it writes the facts that point at it. A key the
+database fills in also hides a load that forgot it: `NOT NULL` refuses a
+row with no key, and a default gives it one. That default is a trade, not
+a mistake, and plenty of warehouses make it, so `--surrogate-keys
+sequence` makes it on request. `loader` stays the default.
+
+Under `sequence` each surrogate key gets a sequence of its own, and the
+sequence is the key's default. Three choices in that sentence were made
+against the obvious alternative.
+
+**A sequence rather than an identity column.** DuckDB has no identity
+column, in any of the three syntaxes the other engines use. SQL Server's
+`IDENTITY` refuses a key it did not assign unless `IDENTITY_INSERT` is
+switched on for that one table and session. A sequence exists on all four
+dialects here, with one meaning on each.
+
+**A default rather than an assignment.** A key the load does give is kept.
+An unknown-member row at `-1`, which [`V408`](reference/rules.md#v408)
+asks for, and a date dimension keyed `20240101` both give their own, and
+both work unchanged under either mode.
+
+**A name derived, not configured.** `<table>_<column>_seq` is
+PostgreSQL's own name for a serial column's sequence. A mart adopted from a
+database built that way already holds a sequence of that name, counting
+from where its loader left off, and both generators name it rather than a
+new one beside it. A configurable template would be one more setting to
+get wrong, for databases that have not appeared yet. A sequence name that
+another table or sequence already has stops generation, because
+PostgreSQL keeps both in one namespace.
+
+The SQLAlchemy module names each sequence twice on its column. As the
+column's `server_default`, it is the database's default, for a table the
+module creates and a loader that never goes through SQLAlchemy. It is also
+the column's own default, so SQLAlchemy draws the next value itself when an
+insert gives none. An adopted database needs that second one:
+`create_all` creates what is missing and alters nothing, so an existing
+table has no database default. Given only `server_default`, SQLAlchemy
+leaves the key out of the insert, and `NOT NULL` refuses it.
+
+It is a flag rather than a generator's setting, like `--constraints`. Two
+generators must agree on it — the DDL and the module are checked against
+each other by building both — and each generator's setting is its own.
+Only a surrogate key draws. A durable key is shared by every version of a
+type-2 member, so a default would give each version its own.
+
+The module stops being database-neutral in this mode, and its header says
+so: SQLAlchemy cannot create a table whose default is a sequence on an
+engine without sequences, such as SQLite.
+
 ## Why the SQLAlchemy generator is Core and not the ORM
 
 A star schema has no object graph to map. Its rows arrive in bulk and are
