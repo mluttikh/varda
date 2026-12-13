@@ -109,6 +109,9 @@ class Dialect:
     #: a string. PostgreSQL's `nextval` takes the name as text; DuckDB
     #: follows it.
     next_value: str = "nextval({literal})"
+    #: Whether a code list can be a type of its own, `CREATE TYPE … AS
+    #: ENUM`. Where it cannot, `--enums native` stores it as `check` does.
+    native_enums: bool = False
 
     def type_of(self, rng: str) -> str | None:
         """Give this dialect's name for a range, or ``None`` if it has none."""
@@ -119,10 +122,10 @@ DIALECTS: dict[str, Dialect] = {
     # The base table is PostgreSQL's, so this overlays nothing. Named anyway,
     # because "the default" and "PostgreSQL" being the same string is the
     # claim being made and a reader should be able to see it.
-    "postgres": Dialect("postgres"),
+    "postgres": Dialect("postgres", native_enums=True),
     # Accepts every spelling in the base table, `DOUBLE PRECISION` and `UUID`
     # included, and is the engine the test suite executes against.
-    "duckdb": Dialect("duckdb"),
+    "duckdb": Dialect("duckdb", native_enums=True),
     # Also accepts the base table. `UUID` is a real type here as of its
     # general availability, so a key that arrives as one stays 16 bytes
     # rather than becoming a 36-character string.
@@ -327,6 +330,70 @@ def sequences(model: Model, keys: str) -> dict[Column, str]:
     return out
 
 
+#: How an enum column's code list is stored, the default first.
+#:
+#: `check` stores the code as text as wide as the longest one, with a
+#: `CHECK` listing the codes under `enforced` and a query in
+#: `assertions.sql` under every level. It runs everywhere, and the list is
+#: a constraint, which the weaker levels may leave to the loader.
+#:
+#: `native` makes each code list a type of its own, `CREATE TYPE … AS
+#: ENUM`, named after the enum, on the engines that have one. A type is
+#: what the column is rather than a claim about it, so it holds at every
+#: level, as a `VARCHAR(20)` does. It is also a commitment: PostgreSQL can
+#: add a value to an enum and never remove one, and DuckDB changes one only
+#: by a new type and a rewritten column — though DuckDB cannot drop or add
+#: a `CHECK` at all. A code list an ontology release changes is easiest to
+#: follow under `check` at `asserted`.
+ENUM_MODES = ("check", "native")
+
+#: The mode assumed when none is named.
+DEFAULT_ENUMS = "check"
+
+
+def enum_types(model: Model, enums: str) -> dict[str, str]:
+    """Name the type each code list is stored as, by enum name, or none.
+
+    Empty under `check`. Under `native`, every enum a column holds codes
+    of, in the order the tables are created, named as a physical name is
+    derived: `TransportMode` is `transport_mode`. Raises listing the modes
+    for one Varda does not know, and naming both when a type would take a
+    table's name or another type's: PostgreSQL gives every table a type of
+    its own name, so the DDL would stop at the second.
+    """
+    if enums not in ENUM_MODES:
+        known = ", ".join(ENUM_MODES)
+        msg = f"unknown enum mode {enums!r}. Known modes: {known}"
+        raise GenerationError(msg)
+    if enums == "check":
+        return {}
+    tables = {t.physical for t in model.tables}
+    out: dict[str, str] = {}
+    owners: dict[str, str] = {}
+    for table in analysis.creation_order(model):
+        for column in table.columns:
+            enum = column.enum
+            if enum is None or not enum.codes or enum.name in out:
+                continue
+            name = analysis.physical_name(enum.name)
+            taken = (
+                f"table {name}"
+                if name in tables
+                else f"the type of {owners[name]}"
+                if name in owners
+                else None
+            )
+            if taken is not None:
+                msg = (
+                    f"{enum.name}: its type would be named {name!r}, which "
+                    f"is already {taken}"
+                )
+                raise GenerationError(msg)
+            out[enum.name] = name
+            owners[name] = enum.name
+    return out
+
+
 def dialect(name: str) -> Dialect:
     """Look one dialect up by name, or raise listing the ones there are."""
     found = DIALECTS.get(name)
@@ -464,7 +531,11 @@ def _ordered(model: Model, *, references: bool) -> tuple[Table, ...]:
 
 
 def _column_line(
-    column: Column, sql: Dialect, rule: Enforcement, default: str | None
+    column: Column,
+    sql: Dialect,
+    rule: Enforcement,
+    default: str | None,
+    typed: str | None = None,
 ) -> str:
     """Render one column, with whatever the level lets it carry.
 
@@ -476,9 +547,10 @@ def _column_line(
     the column is populated and that half is free.
 
     ``default`` is the expression a surrogate key draws its value from, or
-    ``None`` where the loader assigns it.
+    ``None`` where the loader assigns it. ``typed`` is the enum type a code
+    list is stored as, or ``None`` where the column's range decides.
     """
-    parts = [f"    {quoted(column.physical)}", sql_type(column, sql)]
+    parts = [f"    {quoted(column.physical)}", typed or sql_type(column, sql)]
     if default is not None:
         parts.append(f"DEFAULT {default}")
     if column.role == ColumnRole.SURROGATE_KEY:
@@ -533,13 +605,25 @@ def _check_line(column: Column) -> str:
     )
 
 
-def _coded(table: Table) -> list[Column]:
-    """List the table's columns ranged on an enum with codes to check."""
-    return [c for c in table.columns if c.enum is not None and c.enum.codes]
+def _coded(table: Table, natives: Mapping[str, str]) -> list[Column]:
+    """List the table's columns ranged on an enum with codes to check.
+
+    Not one stored as an enum type, in ``natives``: the type holds only its
+    codes at every level, and a `CHECK` would say it twice.
+    """
+    return [
+        c
+        for c in table.columns
+        if c.enum is not None and c.enum.codes and c.enum.name not in natives
+    ]
 
 
 def _claims(
-    table: Table, schema: str, rule: Enforcement, sql: Dialect
+    table: Table,
+    schema: str,
+    rule: Enforcement,
+    sql: Dialect,
+    natives: Mapping[str, str],
 ) -> list[str]:
     """Render every claim beyond the primary key, in model order.
 
@@ -558,12 +642,16 @@ def _claims(
             if (line := _reference_line(fk, schema, rule)) is not None
         ]
     if rule.checks and sql.checks:
-        out += [_check_line(c) for c in _coded(table)]
+        out += [_check_line(c) for c in _coded(table, natives)]
     return out
 
 
 def _dropped(
-    table: Table, schema: str, rule: Enforcement, sql: Dialect
+    table: Table,
+    schema: str,
+    rule: Enforcement,
+    sql: Dialect,
+    natives: Mapping[str, str],
 ) -> list[str]:
     """Say, in the file, which claims the level left to the loader.
 
@@ -575,7 +663,7 @@ def _dropped(
     if not rule.documented:
         return []
     plain = Enforcement(keys=True, unique=True, references=True)
-    claims = _claims(table, schema, plain, sql)
+    claims = _claims(table, schema, plain, sql, natives)
     if not claims:
         return []
     # Each claim in the shape it would have had, one comment line per line
@@ -612,7 +700,9 @@ def _unenforceable(table: Table, rule: Enforcement) -> list[str]:
     return out
 
 
-def _unchecked(table: Table, sql: Dialect, rule: Enforcement) -> list[str]:
+def _unchecked(
+    table: Table, sql: Dialect, rule: Enforcement, natives: Mapping[str, str]
+) -> list[str]:
     """Say, in the file, which code lists no `CHECK` here states.
 
     Silent under `none` with the rest. Otherwise said, because a column
@@ -627,7 +717,7 @@ def _unchecked(table: Table, sql: Dialect, rule: Enforcement) -> list[str]:
         else "this level leaves it to the loader"
     )
     out: list[str] = []
-    for column in _coded(table):
+    for column in _coded(table, natives):
         out += _comment(
             f"{column.physical} holds a code of {column.range}; {why}, so "
             "assertions.sql checks it."
@@ -635,12 +725,22 @@ def _unchecked(table: Table, sql: Dialect, rule: Enforcement) -> list[str]:
     return out
 
 
+@dataclass(frozen=True)
+class _Storage:
+    """How the run asked for keys and code lists to be stored."""
+
+    #: Each surrogate key's sequence, from :func:`sequences`.
+    drawn: Mapping[Column, str]
+    #: Each enum's type, from :func:`enum_types`, where the dialect has one.
+    natives: Mapping[str, str]
+
+
 def _table(
     table: Table,
     schema: str,
     sql: Dialect,
     rule: Enforcement,
-    drawn: Mapping[Column, str],
+    storage: _Storage,
 ) -> str:
     """Render one CREATE TABLE, with its grain as a comment.
 
@@ -650,9 +750,9 @@ def _table(
     lines: list[str] = []
     defaults: dict[Column, str] = {}
     for column in table.columns:
-        if column not in drawn:
+        if column not in storage.drawn:
             continue
-        name = f"{quoted(schema)}.{quoted(drawn[column])}"
+        name = f"{quoted(schema)}.{quoted(storage.drawn[column])}"
         # START WITH said, because SQL Server's sequence otherwise starts at
         # the smallest value its type holds: -2147483648, then upwards.
         lines.append(f"CREATE SEQUENCE {name} START WITH 1;")
@@ -667,28 +767,57 @@ def _table(
         lines += _comment(table.scd, "Slowly-changing: ")
     lines.append(f"CREATE TABLE {quoted(schema)}.{quoted(table.physical)} (")
 
-    body = [_column_line(c, sql, rule, defaults.get(c)) for c in table.columns]
-    body += [f"    {claim}" for claim in _claims(table, schema, rule, sql)]
+    body = [
+        _column_line(
+            c, sql, rule, defaults.get(c), _typed(c, schema, storage.natives)
+        )
+        for c in table.columns
+    ]
+    body += [
+        f"    {claim}"
+        for claim in _claims(table, schema, rule, sql, storage.natives)
+    ]
 
     lines.append(",\n".join(body))
     lines.append(");")
-    lines += _dropped(table, schema, rule, sql)
+    lines += _dropped(table, schema, rule, sql, storage.natives)
     lines += _unenforceable(table, rule)
-    lines += _unchecked(table, sql, rule)
+    lines += _unchecked(table, sql, rule, storage.natives)
     return "\n".join(lines)
 
 
-def generate(
+def _typed(
+    column: Column, schema: str, natives: Mapping[str, str]
+) -> str | None:
+    """Name the enum type a column's code list is stored as, or nothing."""
+    if column.enum is None or column.enum.name not in natives:
+        return None
+    return f"{quoted(schema)}.{quoted(natives[column.enum.name])}"
+
+
+def _enum_type(name: str, schema: str, codes: tuple[str, ...]) -> str:
+    """Render one code list as a type, one code a line as in a `CHECK`."""
+    listed = ",\n".join(f"    {literal(c)}" for c in codes)
+    return (
+        f"CREATE TYPE {quoted(schema)}.{quoted(name)} AS ENUM (\n{listed}\n);"
+    )
+
+
+def generate(  # noqa: PLR0913 — one keyword per option, all optional
     model: Model,
     schema: str = "mart",
     dialect_name: str = DEFAULT_DIALECT,
     level: str = DEFAULT_LEVEL,
+    *,
     keys: str = DEFAULT_KEYS,
+    enums: str = DEFAULT_ENUMS,
 ) -> str:
     """Render the whole model as one runnable DDL script."""
     sql = dialect(dialect_name)
     rule = enforcement(level, sql)
     drawn = sequences(model, keys)
+    types = enum_types(model, enums)
+    natives = types if sql.native_enums else {}
     name = quoted(schema)
     header = [
         "-- Generated by varda. Do not edit.",
@@ -699,6 +828,12 @@ def generate(
         # a reader cannot trust when it is silent.
         f"-- Constraints: {level}",
         f"-- Surrogate keys: {keys}",
+        f"-- Enums: {enums}",
+        *(
+            [f"-- {sql.name} has no enum type: code lists are as under check."]
+            if types and not natives
+            else []
+        ),
         "",
         sql.create_schema.format(
             quoted=name,
@@ -709,7 +844,15 @@ def generate(
         "",
     ]
     tables = _ordered(model, references=rule.references)
-    blocks = [_table(t, schema, sql, rule, drawn) for t in tables]
+    codes = {
+        c.enum.name: c.enum.codes
+        for t in model.tables
+        for c in t.columns
+        if c.enum is not None
+    }
+    blocks = [_enum_type(n, schema, codes[e]) for e, n in natives.items()]
+    storage = _Storage(drawn, natives)
+    blocks += [_table(t, schema, sql, rule, storage) for t in tables]
     return "\n".join(header) + "\n\n".join(blocks) + "\n"
 
 
@@ -722,6 +865,7 @@ def run(ctx: Context) -> dict[str, str]:
             opts.schema,
             opts.dialect,
             opts.constraints,
-            opts.surrogate_keys,
+            keys=opts.surrogate_keys,
+            enums=opts.enums,
         )
     }

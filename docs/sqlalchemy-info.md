@@ -27,7 +27,8 @@ Rules that hold for every key:
   key as "the model makes no claim", never as an error.
 - **Names are physical.** A table or column named in a value is named as the
   database knows it, the same name as the `sa.Table` or `sa.Column` you hold.
-  The one exception is `references`, which keeps the model's class name.
+  The exceptions are `references`, which keeps the model's class name, and
+  `codes`, which names a class of the module.
 - **Values are plain data:** strings, whole numbers, numbers, `True` or
   `False`, lists and mappings with string keys. An enum value is its name as
   a string, such as `"FACT"`. A date in an extension's annotation is ISO 8601
@@ -43,7 +44,7 @@ Rules that hold for every key:
 | `role` | The table's role, a [`TableRole`](reference/vocabulary.md#tablerole) such as `"FACT"` | Always, for a valid model |
 | `grain` | The columns a row is unique on, as a list | The model declares `varda:grain` |
 | `unique_keys` | Every combination of columns the table claims is unique, as a list of lists: the grain first, then declared keys, then the natural and durable keys of a dimension that declares none. The primary key is not among them | The table claims any |
-| `codes_unenforced` | The columns whose code list the module does not check with a `CheckConstraint` | The constraint level is `asserted` or `none` and the table has a coded column |
+| `codes_unenforced` | The columns whose code list the module does not check with a `CheckConstraint` or an enum type | The constraint level is `asserted` or `none` and the table has a coded column stored as text, as `--enums check` stores it |
 | `grain_statement` | What one row is, in words | The model declares `varda:grain_statement` |
 | `scd` | How the dimension keeps history, a [`SlowlyChangingType`](reference/vocabulary.md#slowlychangingtype) | The model declares `varda:scd` |
 | `fact_type` | The kind of fact table, a [`FactType`](reference/vocabulary.md#facttype) | The model declares `varda:fact_type` |
@@ -64,6 +65,7 @@ Rules that hold for every key:
 | `semi_additive_over` | The columns the measure may not be summed across, always a list | The model declares `varda:semi_additive_over` |
 | `semi_additive_aggregate` | What to take instead of the sum, a [`SemiAdditiveAggregate`](reference/vocabulary.md#semiadditiveaggregate) | The model declares `varda:semi_additive_aggregate` |
 | `unit` | The unit of measure, as the label a reader would recognize | The model gives LinkML's `unit` |
+| `codes` | The module's enum class holding the column's codes, by name, such as `"TransportMode"` | The column's range is an enum with codes |
 | `extensions` | Each active extension's annotations; see [Extensions](#extensions) | An active extension's annotation is on the column |
 
 Without a `ForeignKey`, which `asserted` and `none` do not declare,
@@ -73,6 +75,18 @@ Without a `ForeignKey`, which `asserted` and `none` do not declare,
 key = fact.c["product_key"]
 target = metadata.tables[f"mart.{key.info['referenced_table']}"]
 join = fact.join(target, key == target.c[key.info["referenced_column"]])
+```
+
+Each code list is a `StrEnum` of the module, named as the schema's enum
+wherever Python takes that name, its values the codes. Under `--enums
+native` the column is typed by it and reads back as a member. Under
+`check` the column is text — so that a row holding a code the list has
+since dropped still reads — and `codes` is the way to the class:
+
+```python
+mode = shipment.c["mode"]
+TransportMode = getattr(mart, mode.info["codes"])
+TransportMode("SEA")  # TransportMode.SEA, and == "SEA"
 ```
 
 ## Hierarchies

@@ -455,6 +455,13 @@ WHERE "mode" IN (
 GROUP BY "mode";
 ```
 
+Under `--enums native` the column is compared as text,
+`CAST("mode" AS VARCHAR)`: the type in the database may still hold the
+code while the model's list doesn't, and PostgreSQL refuses to compare an
+enum with a code its type lacks. Under `native` the type itself must be
+rebuilt to drop the code, which is why a list the ontology changes is
+easiest to follow under the default `check`.
+
 A retired code is one of a retired term below the code list's term, in the
 list's code system, or one still in the list whose term was retired since.
 The comment above each query says what replaces each code, so you can write

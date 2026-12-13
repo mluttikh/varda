@@ -7476,10 +7476,14 @@ def _sa_dialect(module: Any) -> Any:
     return factory()
 
 
-def _duckdb_catalog(con: duckdb.DuckDBPyConnection) -> tuple[Any, Any, Any]:
+def _duckdb_catalog(
+    con: duckdb.DuckDBPyConnection,
+) -> tuple[Any, Any, Any, Any]:
     """Read back what a database actually built.
 
-    Columns with their defaults, constraints, and sequences. A default is
+    Columns with their defaults, constraints, sequences and enum types — a
+    column's type spells its enum's codes, and the types list its name. A
+    default is
     compared without its double quotes: the DDL quotes every identifier and
     SQLAlchemy only the ones that need it, so `nextval('"mart"."s"')` and
     `nextval('mart.s')` name one sequence.
@@ -7500,7 +7504,11 @@ def _duckdb_catalog(con: duckdb.DuckDBPyConnection) -> tuple[Any, Any, Any]:
         "select sequence_name, start_value, increment_by "
         "from duckdb_sequences() where schema_name = 'mart' order by 1"
     ).fetchall()
-    return columns, constraints, sequences
+    types = con.execute(
+        "select type_name from duckdb_types() "
+        "where schema_name = 'mart' and logical_type = 'ENUM' order by 1"
+    ).fetchall()
+    return columns, constraints, sequences, types
 
 
 @pytest.mark.parametrize("keys", gen_sql.KEY_MODES)
@@ -7531,7 +7539,7 @@ def test_the_module_and_the_ddl_build_the_same_database(
         f"mart_{level}_{keys}",
     )
     theirs = duckdb.connect()
-    theirs.execute(generate_sql(loaded, "mart", "duckdb", level, keys))
+    theirs.execute(generate_sql(loaded, "mart", "duckdb", level, keys=keys))
     ours = duckdb.connect()
     ours.execute("CREATE SCHEMA mart;")
     dialect = _sa_dialect(sa_postgresql)
@@ -9780,6 +9788,306 @@ def test_the_sqlalchemy_module_checks_the_codes(tmp_path: pathlib.Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Enum storage — text with a check, or a type of its own
+# ---------------------------------------------------------------------------
+
+
+def test_native_enums_make_each_code_list_a_type(
+    tmp_path: pathlib.Path,
+) -> None:
+    """`--enums native`: a type of its own, named after the enum.
+
+    At every level, because a type is what the column is rather than a
+    claim about it, as `VARCHAR(20)` is: under `none` the `CHECK` would go,
+    and the type stays and still refuses a code it does not hold.
+    """
+    model = coded(tmp_path)
+    for level in gen_sql.LEVELS:
+        ddl = generate_sql(
+            model, dialect_name="duckdb", level=level, enums="native"
+        )
+        assert (
+            'CREATE TYPE "mart"."transport_mode" AS ENUM (\n'
+            "    'ROAD',\n    'RAIL',\n    'SEA',\n    'AIR'\n);\n"
+        ) in ddl
+        assert '    "mode" "mart"."transport_mode"' in ddl
+        assert "CHECK" not in ddl
+        assert "holds a code of" not in ddl
+        con = duckdb.connect()
+        con.execute(ddl)
+        con.execute("insert into mart.dim_shipment values (1, 'a', 'SEA')")
+        with pytest.raises(duckdb.ConversionException):
+            con.execute("insert into mart.dim_shipment values (2, 'b', 'BIKE')")
+    postgres = generate_sql(model, enums="native")
+    assert 'CREATE TYPE "mart"."transport_mode" AS ENUM (' in postgres
+    assert "-- Enums: native\n" in postgres
+    assert "CREATE TYPE" not in generate_sql(model)
+
+
+@pytest.mark.parametrize("dialect", ["sqlserver", "snowflake"])
+def test_native_enums_are_text_where_the_engine_has_no_enum_type(
+    tmp_path: pathlib.Path, dialect: str
+) -> None:
+    """The DDL `check` would write, and the file says why."""
+    model = coded(tmp_path)
+    native = generate_sql(model, dialect_name=dialect, enums="native")
+    note = f"-- {dialect} has no enum type: code lists are as under check.\n"
+    assert note in native
+    check = generate_sql(model, dialect_name=dialect)
+    assert native.replace(note, "").replace("native", "check") == check
+
+
+def test_an_enum_type_may_not_take_a_name_already_taken(
+    tmp_path: pathlib.Path,
+) -> None:
+    """PostgreSQL gives every table a type of its own name.
+
+    So a type named as a table stops the DDL at the second of the two, and
+    two enums whose names come to one type name would stop it too. Said
+    when generating, naming both, rather than by the database.
+    """
+    coded(tmp_path)
+    path = tmp_path / "t.yaml"
+    written = yaml.safe_load(path.read_text(encoding="utf-8"))
+    table = written["classes"]["DimShipment"]
+    table["annotations"]["varda:physical_name"] = "transport_mode"
+    path.write_text(yaml.safe_dump(written), encoding="utf-8")
+    model = load(path)
+    with pytest.raises(GenerationError, match="already table transport_mode"):
+        generate_sql(model, enums="native")
+    generate_sql(model)
+
+    del table["annotations"]["varda:physical_name"]
+    written["enums"]["Transport_Mode"] = written["enums"]["TransportMode"]
+    table["attributes"]["other"] = {
+        "range": "Transport_Mode",
+        "annotations": {"varda:role": "ATTRIBUTE"},
+    }
+    path.write_text(yaml.safe_dump(written), encoding="utf-8")
+    model = load(path)
+    with pytest.raises(GenerationError, match="the type of TransportMode"):
+        generate_sql(model, enums="native")
+    with pytest.raises(GenerationError, match="Known modes: check, native"):
+        generate_sql(model, enums="domain")
+
+
+def test_the_module_has_each_code_list_as_an_enum_class(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A `StrEnum` whose values are the codes, under either mode.
+
+    A member is named as its code wherever Python takes the code as a name,
+    and otherwise as one spelled from it. Under `check` the column stays
+    text, so a row holding a code the list has since dropped still reads,
+    and `info["codes"]` is the way from the column to its class.
+    """
+    codes = (
+        "SEA",
+        "road freight",
+        "01",
+        "class",
+        "_x",
+        "mro",
+        "a-b",
+        "a b",
+        "a_b",
+        "\ufb01",
+        "fi",
+    )
+    model = coded(tmp_path, values=codes)
+    module = _module(
+        gen_sqlalchemy.generate(model, level="none"), tmp_path, "m"
+    )
+    members = module.TransportMode
+    assert [m.value for m in members] == list(codes)
+    assert [m.name for m in members] == [
+        "SEA",
+        "V_road_freight",
+        "V_01",
+        "V_class",
+        "V__x",
+        "V_mro",
+        "V_a_b",
+        "V_a_b_2",
+        "a_b",
+        "V__",
+        "fi",
+    ]
+    assert members.SEA == "SEA"
+    table = module.metadata.tables["mart.dim_shipment"]
+    assert table.c["mode"].info["codes"] == "TransportMode"
+    assert getattr(module, table.c["mode"].info["codes"]) is members
+    assert isinstance(table.c["mode"].type, sa.String)
+    engine = sa.create_engine("sqlite://")
+    module.metadata.schema = None
+    table.schema = None
+    module.metadata.create_all(engine)
+    with engine.begin() as con:
+        con.execute(table.insert().values(d_key=1, d_id="a", mode=members.SEA))
+        con.execute(table.insert().values(d_key=2, d_id="b", mode="PIPE"))
+        read = con.execute(sa.select(table.c.mode).order_by(table.c.d_key))
+        assert list(read.scalars()) == ["SEA", "PIPE"]
+
+
+def test_the_module_types_a_column_by_its_enum_natively(
+    tmp_path: pathlib.Path,
+) -> None:
+    """On DuckDB the column is the type and reads back as a member.
+
+    On an engine with no enum type the column is text, and the table's own
+    `CHECK` stands in for the type: emitted only there, so DuckDB is not
+    given a constraint its type already states.
+    """
+    model = coded(tmp_path)
+    source = gen_sqlalchemy.generate(model, enums="native")
+    assert "Enums: native" in source
+    module = _module(source, tmp_path, "native")
+    members = module.TransportMode
+    table = module.metadata.tables["mart.dim_shipment"]
+    assert table.c["mode"].type is module.transport_mode
+    engine = sa.create_engine(f"duckdb:///{tmp_path / 'native.duckdb'}")
+    try:
+        with engine.begin() as db:
+            db.execute(sa.text("create schema mart"))
+        module.metadata.create_all(engine)
+        with engine.begin() as db:
+            db.execute(table.insert().values(d_key=1, d_id="a", mode="SEA"))
+            read = db.execute(sa.select(table.c.mode)).scalar_one()
+            assert read is members.SEA
+            with pytest.raises(sa.exc.DBAPIError, match="BIKE"):
+                db.execute(
+                    table.insert().values(d_key=2, d_id="b", mode="BIKE")
+                )
+    finally:
+        engine.dispose()
+
+    lite = _module(source, tmp_path, "native_lite")
+    lite.metadata.schema = None
+    lite.transport_mode.schema = None
+    lite_table = lite.metadata.tables["mart.dim_shipment"]
+    lite_table.schema = None
+    sqlite = sa.create_engine("sqlite://")
+    lite.metadata.create_all(sqlite)
+    with sqlite.begin() as con:
+        con.execute(lite_table.insert().values(d_key=1, d_id="a", mode="SEA"))
+    with pytest.raises(sa.exc.IntegrityError), sqlite.begin() as con:
+        con.execute(lite_table.insert().values(d_key=2, d_id="b", mode="BIKE"))
+    for level in ("asserted", "none"):
+        weaker = gen_sqlalchemy.generate(model, level=level, enums="native")
+        assert "CheckConstraint" not in weaker
+        assert "codes_unenforced" not in weaker, level
+
+
+def test_native_enums_adopt_a_database_that_has_the_types(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A mart built before, whose types are already named after the enums.
+
+    `create_all` creates neither the type nor the table, both being there,
+    and the loader reads and writes through the type it found.
+    """
+    path = tmp_path / "adopted.duckdb"
+    con = duckdb.connect(str(path))
+    con.execute(
+        "create schema mart; "
+        "create type mart.transport_mode as enum "
+        "('ROAD', 'RAIL', 'SEA', 'AIR'); "
+        "create table mart.dim_shipment (d_key integer primary key, "
+        "d_id varchar(20) not null unique, mode mart.transport_mode); "
+        "insert into mart.dim_shipment values (1, 'a', 'RAIL')"
+    )
+    con.close()
+    model = coded(tmp_path)
+    source = gen_sqlalchemy.generate(model, enums="native")
+    module = _module(source, tmp_path, "adopted_enums")
+    members = module.TransportMode
+    table = module.metadata.tables["mart.dim_shipment"]
+    engine = sa.create_engine(f"duckdb:///{path}")
+    try:
+        module.metadata.create_all(engine)
+        with engine.begin() as db:
+            db.execute(
+                table.insert().values(d_key=2, d_id="b", mode=members.AIR)
+            )
+            read = db.execute(sa.select(table.c.mode).order_by(table.c.d_key))
+            assert list(read.scalars()) == [members.RAIL, members.AIR]
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("enums", gen_sql.ENUM_MODES)
+@pytest.mark.parametrize("level", gen_sql.LEVELS)
+def test_the_module_and_the_ddl_build_the_same_code_lists(
+    tmp_path: pathlib.Path, level: str, enums: str
+) -> None:
+    """The equivalence check, for a model whose column holds codes.
+
+    Built by SQLAlchemy itself this time, through DuckDB's dialect, because
+    whether the type or the `CHECK` is emitted is decided there: compiling
+    each table, as the check without codes does, would skip both.
+    """
+    model = coded(tmp_path, values=("SEA", "road freight", "it's"))
+    theirs = duckdb.connect()
+    theirs.execute(
+        generate_sql(model, dialect_name="duckdb", level=level, enums=enums)
+    )
+    source = gen_sqlalchemy.generate(model, level=level, enums=enums)
+    module = _module(source, tmp_path, f"coded_{level}_{enums}")
+    path = tmp_path / "ours.duckdb"
+    engine = sa.create_engine(f"duckdb:///{path}")
+    try:
+        with engine.begin() as db:
+            db.execute(sa.text("create schema mart"))
+        module.metadata.create_all(engine)
+    finally:
+        engine.dispose()
+    ours = duckdb.connect(str(path))
+    built = _duckdb_catalog(ours)
+    assert built[3] == ([("transport_mode",)] if enums == "native" else [])
+    assert _duckdb_catalog(theirs) == built
+
+
+@pytest.mark.parametrize("enums", gen_sql.ENUM_MODES)
+def test_a_module_with_code_lists_is_already_formatted(
+    tmp_path: pathlib.Path, enums: str
+) -> None:
+    """The classes, the types and the guarded checks, as `ruff` writes them.
+
+    A code too long for its line is wrapped, as a long `info` string is.
+    """
+    model = coded(tmp_path, values=("SEA", "road freight", "x" * 70, 'q"'))
+    source = gen_sqlalchemy.generate(model, enums=enums)
+    written = tmp_path / "mart.py"
+    written.write_text(source, encoding="utf-8")
+    ruff = shutil.which("ruff")
+    if ruff is None:
+        pytest.skip("ruff is not on PATH")
+    # S603: the arguments are a resolved executable, literals, and a path
+    # written two lines above into a directory pytest made.
+    run = subprocess.run(  # noqa: S603
+        [ruff, "format", "--check", "--line-length", "80", str(written)],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_the_cli_asks_for_native_enums(tmp_path: pathlib.Path) -> None:
+    """One flag, read by every generator that stores or compares codes."""
+    model = coded(tmp_path)
+    assert model.source is not None
+    out = tmp_path / "out"
+    args = ["generate", str(model.source), "--out", str(out)]
+    assert cli.main([*args, "--enums", "native", "--dialect", "duckdb"]) == 0
+    sql = (out / "sql" / "mart.sql").read_text(encoding="utf-8")
+    module = (out / "python" / "mart.py").read_text(encoding="utf-8")
+    assert 'CREATE TYPE "mart"."transport_mode" AS ENUM (' in sql
+    assert "transport_mode = sa.Enum(" in module
+    assert cli.main([*args, "--enums", "domain"]) != 0
+
+
+# ---------------------------------------------------------------------------
 # Binding — the ontology a model is bound to
 # ---------------------------------------------------------------------------
 
@@ -11650,9 +11958,13 @@ def _statements(script: str) -> list[str]:
     return out
 
 
-def _held_back(conn: duckdb.DuckDBPyConnection, model: Model) -> list[Any]:
+def _held_back(
+    conn: duckdb.DuckDBPyConnection, model: Model, enums: str = "check"
+) -> list[Any]:
     """Run every binding assertion; return the rows they hand back."""
-    script = gen_binding_assertions.generate(model, dialect_name="duckdb")
+    script = gen_binding_assertions.generate(
+        model, dialect_name="duckdb", enums=enums
+    )
     return [
         row
         for statement in _statements(script)
@@ -11698,6 +12010,40 @@ def test_rows_holding_a_retired_code_are_counted(
         "VALUES ('S1', 1, 'PIPE'), ('S2', 1, 'ROAD'), ('S3', 1, 'PIPE')"
     )
     assert _held_back(conn, model) == [("PIPE", 2)]
+
+
+def test_a_retired_code_is_counted_in_an_enum_type(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Compared as text, so the count runs whatever the type holds.
+
+    The database was built before the ontology retired `PIPE`, so its type
+    still has the code and its rows still hold it. PostgreSQL refuses to
+    compare an enum with a code its type does not hold; as text, the query
+    asks the same question of either.
+    """
+    model = _documented(tmp_path)
+    script = gen_binding_assertions.generate(
+        model, dialect_name="duckdb", enums="native"
+    )
+    assert 'WHERE CAST("mode" AS VARCHAR) IN (' in script
+    ddl = generate_sql(
+        model, dialect_name="duckdb", level="none", enums="native"
+    )
+    built = ddl.replace("AS ENUM (\n", "AS ENUM (\n    'PIPE',\n")
+    assert built.count("'PIPE'") == 1
+    conn = duckdb.connect()
+    conn.execute(built)
+    conn.execute(gen_comments.generate(model))
+    conn.execute(
+        "INSERT INTO mart.fct_shipment (shipment_number, shipper_key, mode) "
+        "VALUES ('S1', 1, 'PIPE'), ('S2', 1, 'ROAD'), ('S3', 1, 'PIPE')"
+    )
+    assert _held_back(conn, model, enums="native") == [("PIPE", 2)]
+    sqlserver = gen_binding_assertions.generate(
+        model, dialect_name="sqlserver", enums="native"
+    )
+    assert 'WHERE "mode" IN (' in sqlserver
 
 
 def test_a_code_still_in_the_list_for_a_retired_term_is_counted(
