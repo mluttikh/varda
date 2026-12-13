@@ -8256,6 +8256,45 @@ def test_the_emitted_module_is_already_formatted(
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@pytest.mark.parametrize("shift", range(0, 70, 3))
+def test_a_description_is_the_comment_as_written(
+    tmp_path: pathlib.Path, shift: int
+) -> None:
+    """Every character, as `create_all` sets it on the table and column.
+
+    Re-flowed as prose, a newline became a space, a doubled space one, and
+    `operator-facing` came back as `operator- facing` wherever the line
+    broke at its hyphen — which is why the hyphen is moved along the line,
+    across every place a break can fall.
+    """
+    described = (
+        "An"
+        + "x" * shift
+        + " operator-facing name of a product.\nA product is what we "
+        + 'sell:  one "row" per SKU, and a word-with-hyphens-too at the end.'
+    )
+    table = dimension(description=described)
+    table["attributes"]["d_id"]["description"] = described
+    source = gen_sqlalchemy.generate(build(tmp_path, {"DimThing": table}))
+    assert max(len(line) for line in source.splitlines()) <= 80
+    module = _module(source, tmp_path, f"described_{shift}")
+    created = module.metadata.tables["mart.dim_thing"]
+    assert created.comment == described
+    assert created.c["d_id"].comment == described
+    ruff = shutil.which("ruff")
+    if ruff is None:
+        pytest.skip("ruff is not on PATH")
+    # S603: as above.
+    written = str(tmp_path / f"described_{shift}.py")
+    run = subprocess.run(  # noqa: S603
+        [ruff, "format", "--check", "--line-length", "80", written],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
 def test_a_long_string_in_info_is_wrapped_and_kept(
     tmp_path: pathlib.Path,
 ) -> None:

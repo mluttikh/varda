@@ -40,7 +40,6 @@ import datetime as dt
 import keyword
 import math
 import re
-import textwrap
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -300,24 +299,16 @@ def _quote(value: str) -> str:
 
 
 def _text(value: str, indent: int) -> str:
-    """Render a string that may be too long for one line.
+    """Render a description as ``comment=``, split where it will not fit.
 
-    Wrapped into implicit concatenation inside the parentheses the argument
-    already has, which is the shape `ruff format` produces and leaves alone.
-    A description is prose and runs past the limit often; truncating it would
-    drop the half of the model written for a person.
+    Kept as written, every character: the comment is what `create_all`
+    sets on the table or column, the text `information_schema` and every
+    BI tool show. Wrapping it as prose lost a newline, a doubled space, and
+    joined `operator-facing` back as `operator- facing` wherever a line
+    broke at the hyphen. So it is split as an ``info`` string is, by
+    :func:`_string`, after `comment=`.
     """
-    pad = " " * indent
-    room = LINE_LIMIT - indent - len("comment=(")
-    lines = textwrap.wrap(value, width=max(room, 20)) or [""]
-    if len(lines) == 1 and indent + len(lines[0]) + 12 <= LINE_LIMIT:
-        return _quote(lines[0])
-    joined = [
-        f"{line} " if i < len(lines) - 1 else line
-        for i, line in enumerate(lines)
-    ]
-    body = "\n".join(f"{pad}    {_quote(part)}" for part in joined)
-    return f"(\n{body}\n{pad})"
+    return _string(value, indent + len("comment="), indent)
 
 
 def _mapping(pairs: list[tuple[str, object]], indent: int) -> str:
@@ -367,12 +358,11 @@ def _value(value: object, column: int, indent: int) -> str:
 def _string(value: str, column: int, indent: int) -> str:
     """Render one string ``info`` holds, split where it will not fit.
 
-    Split into implicit concatenation inside parentheses, as
-    :func:`_text` splits a comment, but keeping every character: a
-    comment is prose for a person and its spacing is free, while ``info``
-    is data, and a consumer comparing a value with the model's must read
-    the same one. Split after whitespace where there is any, and inside a
-    word only where a single word is wider than the page.
+    Split into implicit concatenation inside parentheses, keeping every
+    character: a consumer comparing a value with the model's must read the
+    same one, and so must a database holding a comment. Split after
+    whitespace where there is any, and inside a word only where a single
+    word is wider than the page.
     """
     quoted = _quote(value)
     if column + len(quoted) + 1 <= LINE_LIMIT:

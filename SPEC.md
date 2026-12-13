@@ -48,7 +48,7 @@ reason the core can stay small enough to be correct.
 | `rules.py` | ~2990 | The 78 core rules. |
 | `gen_sql.py` | ~985 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~255 | Markdown reference. |
-| `gen_sqlalchemy.py` | ~910 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
+| `gen_sqlalchemy.py` | ~905 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
 | `gen_assertions.py` | ~230 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_bindings.py` | ~290 | The binding manifest, `bindings.json`: what each table and column means, for the ontology's side to read. |
@@ -62,7 +62,7 @@ reason the core can stay small enough to be correct.
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
 | `cli.py` | ~1005 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**15,449 lines of source**: 9,430 of code, 2,901 of docstrings, 977 of
+**15,439 lines of source**: 9,419 of code, 2,902 of docstrings, 977 of
 comment, 2,141 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 734 tests in 13,361 lines.
+importable is kept to what is meant to be imported. And 758 tests in 13,400 lines.
 
 ### The five seams
 
@@ -849,6 +849,17 @@ gives it no `sa.Sequence`, and its header says which keys draw.
 `gen_sql.countable` is the one test, for both generators.
 *`test_only_a_whole_number_key_draws_from_a_sequence`*,
 *`test_the_module_draws_only_a_whole_number_key`*
+
+**Unreleased — fix: a description is the module's `comment=` as
+written.** The SQLAlchemy module wrapped a table's or a column's
+description with `textwrap.wrap` and its defaults. That dropped newlines,
+collapsed doubled spaces, and broke a hyphenated word at the hyphen and
+rejoined it with a space: `operator-facing` came back as
+`operator- facing`. `create_all` sets that text as the database's
+`COMMENT`, where `information_schema` and every BI tool read it. Strings in
+`info` were already split exactly. `comment=` now goes through the same
+`_string`, so it reads back character for character.
+*`test_a_description_is_the_comment_as_written`*
 
 ### Next, in the order it is worth doing
 
