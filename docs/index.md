@@ -44,7 +44,7 @@ FctSale:
 
 ```console
 $ varda check model.yaml
-8 tables checked against 78 rules (varda 0.4.0): 0 errors, 0 warnings
+8 tables checked against 80 rules (varda 0.4.0): 0 errors, 0 warnings
 ```
 
 [Get started](getting-started.md){ .md-button .md-button--primary }
@@ -67,11 +67,11 @@ That is the whole reason for choosing annotations over a new format.
 
 ## The core is small on purpose
 
-**Twenty annotations.** Eight on tables, twelve on columns. That is the entire
+**Twenty-one annotations.** Nine on tables, twelve on columns. That is the entire
 core vocabulary, and it is deliberately the entire core vocabulary — see the
 [vocabulary reference](reference/vocabulary.md).
 
-**Seventy-eight rules**, in ten bands. A code names its concern:
+**Eighty rules**, in ten bands. A code names its concern:
 
 | | |
 | --- | --- |
@@ -79,10 +79,10 @@ core vocabulary, and it is deliberately the entire core vocabulary — see the
 | `V101`–`V104` | Roles — what a table is, what a column is, and where each role is legal |
 | `V201`–`V207` | Grain — a fact with no grain, a grain naming a column that does not exist, or one that may be absent |
 | `V301`–`V309` | Identity — a dimension with no natural key, a business key that repeats, two identities with nothing to tell them apart, two durable keys |
-| `V401`–`V409` | References — a foreign key pointing at a fact, one naming no target, one typed unlike the key it names, one landing on a durable key its target lacks |
+| `V401`–`V410` | References — a foreign key pointing at a fact, one naming no target, a target on a column that is not a foreign key, one typed unlike the key it names, one landing on a durable key its target lacks |
 | `V501`–`V509` | Time — a version period on a dimension that keeps no versions, a previous value of nothing |
 | `V601`–`V610` | Hierarchies — a level that is not a column, a path of one level, a tree whose parent is not a key into its own table |
-| `V701`–`V710` | Measures — an unclassified measure, a semi-additive one that never says what it cannot cross or what it takes instead, a decimal one that never says what it keeps |
+| `V701`–`V711` | Measures — an unclassified measure, a table default under which one would be summed, a semi-additive one that never says what it cannot cross or what it takes instead, a decimal one that never says what it keeps |
 | `V801`–`V805` | Physical naming and types — two classes emitting one table, a width on a column that has none, a range naming nothing, an enum column narrower than its codes |
 | `V901`–`V910` | Binding, when `varda.toml` pins an ontology's digest — an IRI the ontology lacks, a term where a class belongs, a property of another table's class, a retired term, a code list that disagrees with the ontology, a table or column bound to nothing that doesn't say why |
 

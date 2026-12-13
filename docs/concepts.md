@@ -53,6 +53,21 @@ that is a whole number a database sequence to draw from when the load leaves
 it out. A key of any other type, such as a `uuid`, stays the load's — see
 [Design notes](design.md#why-a-generated-key-draws-from-a-sequence).
 
+A **foreign key** names its target with `varda:references`, and only a
+foreign key may name one ([`V410`](reference/rules.md#v410)). So a column
+with a target and no role is a `FOREIGN_KEY` without saying so:
+
+```yaml
+store_key:
+  range: integer
+  annotations:
+    varda:references: DimStore
+```
+
+Writing `varda:role: FOREIGN_KEY` beside it is allowed and means the same.
+A key that many facts share is shorter still declared once, at the top of
+the schema under `slots:`, and named in each fact's `slots:`.
+
 A **degenerate dimension** is an identifier living on the fact with no
 dimension table of its own — an order number, a ticket reference. It groups
 the lines of one transaction and has no attributes worth a table.
@@ -160,6 +175,31 @@ member by its place in an order, so they take one dimension to order by
 dimensions takes `MIN`, `MAX` or `AVERAGE`. Leaving the aggregate out is a
 warning ([`V710`](reference/rules.md#v710)) rather than an error: the model
 is not wrong, only unfinished.
+
+A table whose measures are mostly positions, ratios or coefficients can
+classify them all at once. `varda:default_additivity: NON_ADDITIVE` on a
+fact or bridge makes every measure that declares nothing non-additive. A
+measure's own `varda:additivity` still wins, and the generated docs page
+marks the ones that took the default:
+
+```yaml
+FctRisk:
+  annotations:
+    varda:role: FACT
+    varda:default_additivity: NON_ADDITIVE
+```
+
+`NON_ADDITIVE` is the only default allowed
+([`V711`](reference/rules.md#v711)). A default also classifies a measure
+added later by somebody who never thought about it. Under `NON_ADDITIVE`
+that measure is refused a sum, and somebody notices. Under `ADDITIVE` a
+balance would be summed across time, and under `SEMI_ADDITIVE` a ratio
+across everything else, which is the error this family exists to catch.
+
+Check that a position really is non-additive. A balance or a holding
+usually sums across accounts or instruments and only not across time,
+which makes it `SEMI_ADDITIVE` over the date. Declared `NON_ADDITIVE`, a
+portfolio's total is refused too.
 
 !!! warning "Why this family is `error` and not `warning`"
     Summing something that must not be summed produces a number that looks

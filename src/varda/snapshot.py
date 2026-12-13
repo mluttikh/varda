@@ -519,6 +519,18 @@ class Column:
         return self.role == ColumnRole.MEASURE
 
     @property
+    def additivity_from_table(self) -> bool:
+        """Flag an additivity this measure has from its table's default.
+
+        Rather than its own ``varda:additivity``, so a reader can tell a
+        measure somebody classified from one the table classified for it.
+        """
+        return (
+            self.additivity is not None
+            and "varda:additivity" not in self.annotations
+        )
+
+    @property
     def is_key(self) -> bool:
         return self.role in {ColumnRole.SURROGATE_KEY, ColumnRole.FOREIGN_KEY}
 
@@ -667,6 +679,10 @@ class Table:
     origin: str | None
     instantiates: tuple[str, ...]
     annotations: Annotations
+    #: ``varda:default_additivity``: what a measure of this table that
+    #: declares none is. Only `NON_ADDITIVE` is applied, and V711 refuses any
+    #: other, so a measure nobody classified can never be summed.
+    default_additivity: Additivity | None = None
     model: Model = field(init=False, repr=False)
     _by_name: dict[str, Column] = field(init=False, repr=False)
 

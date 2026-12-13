@@ -38,16 +38,16 @@ reason the core can stay small enough to be correct.
 
 | Module | Lines | Responsibility |
 | --- | --- | --- |
-| `snapshot.py` | ~870 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
+| `snapshot.py` | ~885 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
 | `analysis.py` | ~430 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
-| `_linkml.py` | ~670 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
+| `_linkml.py` | ~705 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
 | `ext.py` | ~545 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
 | `registry.py` | ~1165 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
 | `api.py` | ~470 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~2990 | The 78 core rules. |
+| `rules.py` | ~3045 | The 80 core rules. |
 | `gen_sql.py` | ~985 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
-| `gen_docs.py` | ~255 | Markdown reference. |
+| `gen_docs.py` | ~260 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~905 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
 | `gen_assertions.py` | ~230 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
@@ -62,16 +62,16 @@ reason the core can stay small enough to be correct.
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
 | `cli.py` | ~1020 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**15,533 lines of source**: 9,457 of code, 2,942 of docstrings, 985 of
-comment, 2,149 blank. The prose share is deliberate and is house style —
+**15,646 lines of source**: 9,522 of code, 2,976 of docstrings, 990 of
+comment, 2,158 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
-Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
+Plus two schemas. `profile/varda.yaml` is the vocabulary — 21 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 770 tests in 13,637 lines.
+importable is kept to what is meant to be imported. And 778 tests in 13,820 lines.
 
 ### The five seams
 
@@ -894,6 +894,29 @@ generators, gets its DDL and module in that order. Tables are not ranked.
 *`test_a_rank_puts_a_column_where_the_model_says`*,
 *`test_a_rank_on_the_slot_holds_in_every_table_using_it`*,
 *`test_a_rank_of_zero_is_a_rank_and_a_tie_keeps_the_induced_order`*
+
+**Unreleased — less repetition: a target makes a foreign key, and a table
+may default its measures to non-additive.** A model with hundreds of
+measures and keys repeated the same lines on each, and LinkML has no way to
+share them: annotations do not pass down a slot's `is_a`. A column with
+`varda:references` and no role is now a `FOREIGN_KEY`, since only a foreign
+key may name a table. New **V410** refuses `varda:references` on any other
+role. Until now it passed, and the module's `info` said the column joined a
+table while the DDL declared no key and the assertions checked none. V102
+no longer fires for a column with a target. New table annotation
+`varda:default_additivity`, on a fact or bridge (V104), makes every measure
+that declares no additivity `NON_ADDITIVE`, and a measure's own still wins.
+New **V711** refuses any other default and does not apply it, so V701 still
+names each measure: under `ADDITIVE` or `SEMI_ADDITIVE` a measure nobody
+classified would be summed. The snapshot gives each measure its resolved
+additivity, so rules, generators and extensions read an ordinary value.
+`Column.additivity_from_table` says where it came from, and the docs page
+marks it "(the table's default)". 80 rules and 21 annotations.
+*`test_a_column_naming_a_table_is_a_foreign_key_without_saying_so`*,
+*`test_only_a_foreign_key_references_a_table`*,
+*`test_a_table_may_make_its_unclassified_measures_non_additive`*,
+*`test_a_default_that_would_let_a_measure_be_summed_is_refused`*,
+*`test_a_default_additivity_belongs_on_a_fact_or_bridge`*
 
 ### Next, in the order it is worth doing
 

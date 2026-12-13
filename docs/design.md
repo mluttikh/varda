@@ -439,7 +439,7 @@ LinkML's and roles are Varda's*, not on this.
 
 ## Why the vocabulary is this small
 
-Twenty annotations is not a first cut on the way to forty. It is the
+Twenty-one annotations is not a first cut on the way to forty. It is the
 deliberate size.
 
 Every annotation in the core is one a newcomer has to read before they can
@@ -516,6 +516,32 @@ then measures). The first would be vocabulary for something LinkML already
 says. The second would reorder every model that exists and impose a style.
 Tables are not ranked: they are sorted by name and by what references what,
 so moving a class in the file does not reorder the output.
+
+## Why a target makes a foreign key, and only one default additivity exists
+
+Both answer a model with hundreds of columns that repeat the same two
+lines. LinkML has no way to share them: annotations do not pass down a
+slot's `is_a`, so an abstract `position` slot carrying a role and an
+additivity gives its children neither.
+
+A foreign key wrote its role and its target, and the target already said
+which role. `varda:references` on any other role used to pass: the
+module's `info` said the column joined the table, while the DDL declared no
+key and the assertions checked none. [`V410`](reference/rules.md#v410)
+refuses it now. With that, a target means a foreign key, so the role may be
+left off, as a level's identity is derived rather than declared.
+
+A default additivity is a different kind of saving, because a default also
+classifies the measure nobody has thought about yet, the one
+[`V701`](reference/rules.md#v701) exists for. Which default is safe depends
+on what a wrong one does. `NON_ADDITIVE` refuses a sum that was allowed,
+which somebody notices. `ADDITIVE` sums a balance across time and
+`SEMI_ADDITIVE` sums a ratio across everything else, and both produce a
+plausible wrong number. So `NON_ADDITIVE` is the only default, and
+[`V711`](reference/rules.md#v711) refuses the others rather than applying
+them. A measure's own additivity still wins. Each measure reads as having
+its additivity, so no generator and no extension needs to know about the
+default; the docs page says which ones took it.
 
 ## Why uniqueness is LinkML's and roles are Varda's
 
@@ -1152,7 +1178,7 @@ The [vocabulary](reference/vocabulary.md), [rules](reference/rules.md) and
 [command line](reference/cli.md) pages are built from the package at
 docs-build time and never committed.
 
-A hand-written table of seventy-eight rules disagrees with the code within two
+A hand-written table of eighty rules disagrees with the code within two
 releases, and the disagreement is invisible because both halves look
 authoritative. Reading the same registry `varda check` reads means the docs
 and the tool cannot give different answers.

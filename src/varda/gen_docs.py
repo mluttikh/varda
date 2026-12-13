@@ -101,6 +101,10 @@ def _columns(table: Table) -> list[str]:
             phrase = ADDITIVITY[column.additivity]
             if column.additivity == Additivity.SEMI_ADDITIVE:
                 phrase = _semi_additive(column, phrase)
+            if column.additivity_from_table:
+                # Said, so a reader can tell a measure somebody classified
+                # from one its table classified for it.
+                phrase += " (the table's default)"
             notes.append(phrase)
         if column.unit:
             notes.append(f"unit: `{column.unit}`")
