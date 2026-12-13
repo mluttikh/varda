@@ -77,6 +77,7 @@ from varda import (
     gen_binding_assertions,
     gen_bindings,
     gen_comments,
+    gen_docs,
     gen_sql,
     gen_sqlalchemy,
     registry,
@@ -4098,6 +4099,22 @@ def test_generated_docs_lead_with_the_grain_sentence(
     assert "('d_key'" not in docs
 
 
+def test_each_fact_about_a_table_is_its_own_item() -> None:
+    """A list, so a renderer does not join the facts into one sentence.
+
+    They were lines with no blank between them, which Markdown reads as one
+    paragraph: every page read "`fct_sale` **Grain:** one row per…" run on.
+    Each fact a list item, and the list parted from what follows it.
+    """
+    page = generate_docs(load(RETAIL))
+    section = page.split("### FctSale\n", 1)[1].split("\n### ", 1)[0]
+    facts = [line for line in section.splitlines() if "**" in line]
+    assert facts
+    assert all(line.startswith("- **") for line in facts), facts
+    assert "\n\n- **Physical name:** `fct_sale`\n- **Grain:** " in section
+    assert "\n\n| Column |" in section
+
+
 def test_v114_rejects_a_repeated_grain_column(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -8072,6 +8089,12 @@ _UNIT_PROFILE = """
 
 def _governed(tmp_path: pathlib.Path) -> Any:
     """Import the module for a dimension that two extensions annotate."""
+    model = _governed_model(tmp_path)
+    return _module(gen_sqlalchemy.generate(model), tmp_path, "governed")
+
+
+def _governed_model(tmp_path: pathlib.Path) -> Model:
+    """Load a dimension that two extensions annotate, and one nobody owns."""
     exts = []
     for prefix, profile in (("gov", _GOV_PROFILE), ("unit", _UNIT_PROFILE)):
         path = tmp_path / f"{prefix}.yaml"
@@ -8091,8 +8114,7 @@ def _governed(tmp_path: pathlib.Path) -> Any:
     d_id = table["attributes"]["d_id"]["annotations"]
     d_id["gov:classification"] = "internal"
     d_id["unit:system"] = "ISO 4217"
-    model = build(tmp_path, {"DimThing": table}, extensions=exts)
-    return _module(gen_sqlalchemy.generate(model), tmp_path, "governed")
+    return build(tmp_path, {"DimThing": table}, extensions=exts)
 
 
 def test_an_extensions_annotations_reach_info(tmp_path: pathlib.Path) -> None:
@@ -8116,6 +8138,64 @@ def test_an_extensions_annotations_reach_info(tmp_path: pathlib.Path) -> None:
         "classification": "internal"
     }
     assert "extensions" not in table.c["d_key"].info
+
+
+def test_the_docs_page_shows_an_extensions_annotations(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A table's in a table of their own, a column's among its notes.
+
+    `docs/model.md` showed none of them, while `varda check` checked them
+    and the module's `info` carried them. A catalogue puts six or more on a
+    table, so a line apiece among the facts would run into one paragraph.
+    What `info` holds and nothing else: not Varda's own, which the page
+    says in its own words, and not one under a prefix nobody owns.
+    """
+    page = generate_docs(_governed_model(tmp_path))
+    assert (
+        "**Extension annotations:**\n\n"
+        "| Annotation | Value |\n"
+        "| --- | --- |\n"
+        "| `gov:reviewed_on` | 2026-11-30 |\n"
+        "| `gov:source` | crm.customers |\n"
+        "| `gov:stewards` | ana, bo |\n"
+        "\n| Column |"
+    ) in page
+    [row] = [line for line in page.splitlines() if line.startswith("| `d_id`")]
+    assert "`gov:classification` internal; `unit:system` ISO 4217" in row
+    assert "elsewhere" not in page
+    assert "varda:" not in page
+
+
+def test_an_extensions_value_is_written_for_a_reader(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A structured value by its fields, a flag as YAML has it, kept in a cell.
+
+    A pipe in a value would end its cell early, as in a description.
+    """
+    path = tmp_path / "gov.yaml"
+    path.write_text(textwrap.dedent(_GOV_PROFILE).strip(), encoding="utf-8")
+    table = dimension()
+    table["annotations"].update(
+        {"gov:source": "crm | legacy", "gov:stewards": ["ana"]}
+    )
+    model = build(
+        tmp_path,
+        {"DimThing": table},
+        extensions=[_bare("gov", "gov", profile=path)],
+    )
+    page = generate_docs(model)
+    assert "| `gov:source` | crm \\| legacy |" in page
+    assert gen_docs._shown({"team": "data", "on_call": True}) == (
+        "team: data, on_call: true"
+    )
+    assert gen_docs._shown([dt.date(2026, 1, 2), 3]) == "2026-01-02, 3"
+
+
+def test_a_model_without_extensions_has_no_annotation_table() -> None:
+    """Nothing to show, nothing shown: a plain model's page is as it was."""
+    assert "Extension annotations" not in generate_docs(load(RETAIL))
 
 
 def test_a_value_with_no_literal_is_refused() -> None:
