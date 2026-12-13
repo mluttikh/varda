@@ -77,7 +77,7 @@ from .claims import (
 )
 from .ext import ClaimError
 from .gen_assertions import LABEL
-from .gen_sql import quoted
+from .gen_sql import qualified, quoted
 from .snapshot import Column, Hierarchy, Table, UniqueKey, table_of
 
 if TYPE_CHECKING:
@@ -113,7 +113,7 @@ def _present(columns: tuple[Column, ...], alias: str = "") -> list[str]:
 
 def _relation(table: Table, schema: str, alias: str = "") -> str:
     """Render a table reference, aliased if ``alias`` is given."""
-    name = f"{quoted(schema)}.{quoted(table.physical)}"
+    name = qualified(schema, table.physical)
     return f"{name} AS {quoted(alias)}" if alias else name
 
 

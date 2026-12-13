@@ -77,6 +77,9 @@ target = metadata.tables[f"mart.{key.info['referenced_table']}"]
 join = fact.join(target, key == target.c[key.info["referenced_column"]])
 ```
 
+Under `--schema ""` the module's `metadata` names no schema, and a table is
+keyed by its name alone: `metadata.tables["fct_inventory"]`.
+
 Each code list is a `StrEnum` of the module, named as the schema's enum
 wherever Python takes that name, its values the codes. Under `--enums
 native` the column is typed by it and reads back as a member. Under

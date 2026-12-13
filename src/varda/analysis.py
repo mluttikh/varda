@@ -373,3 +373,13 @@ def _pending(table: Table, remaining: dict[str, Table]) -> set[str]:
         if fk.references is not None and fk.references.target is not None
     }
     return (targets & set(remaining)) - {table.name}
+
+
+def dotted(schema: str, name: str) -> str:
+    """Name a table in the run's schema as prose and JSON write it.
+
+    Unquoted: `mart.dim_customer`, or `dim_customer` where the run names no
+    schema, as `--schema ""` asks. The SQL spelling, quoted, is
+    :func:`varda.gen_sql.qualified`.
+    """
+    return f"{schema}.{name}" if schema else name

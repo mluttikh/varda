@@ -371,6 +371,8 @@ class Options:
     ignore them all.
     """
 
+    #: The schema every name is qualified by, or `""` for none: each name is
+    #: then bare, and lands in the connection's default schema.
     schema: str = "mart"
     #: Which database the output is for.
     dialect: str = "postgres"

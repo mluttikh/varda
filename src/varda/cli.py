@@ -683,7 +683,14 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
     """
     parser.add_argument("model")
     parser.add_argument("--out", default="out", help="output directory")
-    parser.add_argument("--schema", default="mart", help="SQL schema name")
+    parser.add_argument(
+        "--schema",
+        default="mart",
+        help=(
+            'SQL schema name; "" names none, so every name is bare and '
+            "lands in the connection's default schema"
+        ),
+    )
     # Not `choices`. The dialect reaches a generator as a plain string, and
     # an extension shipping its own SQL generator may know names the core
     # does not — argparse refusing them here would make the core's table the

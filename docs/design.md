@@ -619,6 +619,29 @@ choice and the wrong one: `MAX` columns cannot be key columns, so a natural
 key emitted that way takes the whole file down at its `UNIQUE` constraint,
 having read perfectly well.
 
+## Why an empty schema names none
+
+Every name is qualified by `--schema`, `mart` unless told otherwise,
+because a DDL file whose tables land wherever the connection points is one
+whose result depends on who ran it. But some warehouses want exactly that:
+a PostgreSQL database that picks the schema through `search_path`, one DDL
+deployed into a schema per tenant or per environment, SQLite in a test.
+
+`--schema ""` used to render `CREATE SCHEMA ""` and `""."dim_customer"`,
+which no engine accepts, and `sa.MetaData(schema="")`, whose tables are
+keyed `.dim_customer`. Now it means no schema, in every generator. The
+DDL creates no schema and says so in its place, and every file names its
+tables bare. The module's `metadata` is `sa.MetaData()`. The catalog
+queries in `binding_assertions.sql` ask for the engine's current schema
+instead of a named one. On SQL Server, `comments.sql` declares that schema
+once as `@schema`, because `sp_addextendedproperty` takes a name or a
+variable and not a call.
+
+It is the one flag every generator already reads, not a setting of the
+module's. The module and the DDL are checked against each other by
+building both, and a module without a schema beside a DDL file with one
+would fail that check by design.
+
 ## Why enforcement is a level, not a switch
 
 A constraint in a `CREATE TABLE` is two things at once. It is a claim about

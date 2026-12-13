@@ -44,6 +44,7 @@ from .gen_sql import (
     dialect,
     enum_types,
     literal,
+    qualified,
     quoted,
 )
 
@@ -214,7 +215,7 @@ def _retired_codes(
             f"{LABEL}{table.physical}: {column.physical} holds a retired code",
             *said,
             f'SELECT {name}, count(*) AS "row_count"',
-            f"FROM {quoted(schema)}.{quoted(table.physical)}",
+            f"FROM {qualified(schema, table.physical)}",
             f"WHERE {compared} IN (",
             f"{listed})",
             f"GROUP BY {name};",
@@ -274,7 +275,8 @@ def _drift(
 
 #: Each engine's own list of comments, as ``table_name``, ``column_name``
 #: (for columns) and ``comment``: for tables, then for columns. ``{schema}``
-#: is the schema as a literal, rendered by ``literal``, never pasted in.
+#: is the schema as a literal, rendered by ``literal``, never pasted in —
+#: or, where the run names none, the engine's own current schema.
 CATALOGS: dict[str, tuple[str, str]] = {
     "duckdb": (
         """    SELECT table_name, comment
@@ -321,7 +323,7 @@ CATALOGS: dict[str, tuple[str, str]] = {
     JOIN sys.extended_properties AS p
       ON p.class = 1 AND p.major_id = t.object_id
      AND p.minor_id = 0 AND p.name = N'MS_Description'
-    WHERE s.name = N{schema}""",
+    WHERE s.name = {schema}""",
         """    SELECT t.name AS "table_name",
            c.name AS "column_name",
            CAST(p.value AS NVARCHAR(4000)) AS "comment"
@@ -332,11 +334,27 @@ CATALOGS: dict[str, tuple[str, str]] = {
       ON p.class = 1 AND p.major_id = c.object_id
      AND p.minor_id = c.column_id
      AND p.name = N'MS_Description'
-    WHERE s.name = N{schema}""",
+    WHERE s.name = {schema}""",
     ),
+}
+
+
+#: Each engine's name for the schema an unqualified name lands in, which
+#: is where the tables are when the run names no schema.
+CURRENT_SCHEMA = {
+    "duckdb": "current_schema()",
+    "snowflake": "CURRENT_SCHEMA()",
+    "postgres": "current_schema()",
+    "sqlserver": "SCHEMA_NAME()",
 }
 
 
 def _catalog(engine: str, schema: str, *, columns: bool) -> str:
     """Render the engine's own list of comments."""
-    return CATALOGS[engine][columns].format(schema=literal(schema))
+    if not schema:
+        named = CURRENT_SCHEMA[engine]
+    else:
+        # SQL Server's names are NVARCHAR, and so is a literal compared
+        # with one, once it is marked.
+        named = ("N" if engine == "sqlserver" else "") + literal(schema)
+    return CATALOGS[engine][columns].format(schema=named)

@@ -7477,7 +7477,7 @@ def _sa_dialect(module: Any) -> Any:
 
 
 def _duckdb_catalog(
-    con: duckdb.DuckDBPyConnection,
+    con: duckdb.DuckDBPyConnection, schema: str = "mart"
 ) -> tuple[Any, Any, Any, Any]:
     """Read back what a database actually built.
 
@@ -7491,22 +7491,27 @@ def _duckdb_catalog(
     columns = con.execute(
         "select table_name, column_name, data_type, is_nullable, "
         "replace(column_default, '\"', '') "
-        "from information_schema.columns where table_schema = 'mart' "
-        "order by table_name, column_name"
+        "from information_schema.columns where table_schema = ? "
+        "order by table_name, column_name",
+        [schema],
     ).fetchall()
     constraints = con.execute(
         "select table_name, constraint_type, "
         "constraint_column_names::varchar from duckdb_constraints() "
-        "where schema_name = 'mart' "
-        "order by table_name, constraint_type, 3"
+        "where schema_name = ? "
+        "order by table_name, constraint_type, 3",
+        [schema],
     ).fetchall()
     sequences = con.execute(
         "select sequence_name, start_value, increment_by "
-        "from duckdb_sequences() where schema_name = 'mart' order by 1"
+        "from duckdb_sequences() where schema_name = ? order by 1",
+        [schema],
     ).fetchall()
     types = con.execute(
         "select type_name from duckdb_types() "
-        "where schema_name = 'mart' and logical_type = 'ENUM' order by 1"
+        "where schema_name = ? and logical_type = 'ENUM' and not internal "
+        "order by 1",
+        [schema],
     ).fetchall()
     return columns, constraints, sequences, types
 
@@ -10085,6 +10090,168 @@ def test_the_cli_asks_for_native_enums(tmp_path: pathlib.Path) -> None:
     assert 'CREATE TYPE "mart"."transport_mode" AS ENUM (' in sql
     assert "transport_mode = sa.Enum(" in module
     assert cli.main([*args, "--enums", "domain"]) != 0
+
+
+# ---------------------------------------------------------------------------
+# No schema — every name the connection's default schema's
+# ---------------------------------------------------------------------------
+
+
+def test_an_empty_schema_names_none() -> None:
+    """`--schema ""`: every name bare, wherever the connection points.
+
+    It rendered `CREATE SCHEMA ""` and `""."dim_customer"`, which no engine
+    takes. Now every SQL file names its tables bare, and each runs in
+    DuckDB's default schema — the catalog queries asking for the current
+    schema rather than one named, so applied comments find no drift.
+    """
+    model = load(RETAIL)
+    ddl = generate_sql(model, "", "duckdb", keys="sequence")
+    assert "CREATE SCHEMA" not in ddl
+    assert '""' not in ddl
+    assert "-- No schema: each name is the connection's default" in ddl
+    assert 'CREATE TABLE "dim_customer" (' in ddl
+    assert "nextval('\"dim_customer_customer_key_seq\"')" in ddl
+    conn = duckdb.connect()
+    conn.execute(ddl)
+    comments = gen_comments.generate(model, schema="", dialect_name="duckdb")
+    for script in (
+        generate_assertions(model, ""),
+        generate_expectations(model, ""),
+        comments,
+    ):
+        assert '""' not in script
+        for statement in _statements(script):
+            conn.execute(statement).fetchall()
+    held = conn.execute(
+        "select table_schema, count(*) from information_schema.tables "
+        "group by 1"
+    ).fetchall()
+    assert held == [("main", len(model.tables))]
+    drift = gen_binding_assertions.generate(
+        model, schema="", dialect_name="duckdb"
+    )
+    assert "WHERE schema_name = current_schema()" in drift
+    assert [
+        r for q in _statements(drift) for r in conn.execute(q).fetchall()
+    ] == []
+
+
+def test_the_module_without_a_schema_keys_its_tables_by_name(
+    tmp_path: pathlib.Path,
+) -> None:
+    """`sa.MetaData()`, so `metadata.tables["dim_customer"]` finds it.
+
+    `sa.MetaData(schema="")` keyed every table `.dim_customer`. Bare, the
+    module also creates its tables on SQLite, which has no schemas, with
+    nothing changed by hand.
+    """
+    model = load(RETAIL)
+    source = gen_sqlalchemy.generate(model, "")
+    assert "metadata = sa.MetaData()\n" in source
+    module = _module(source, tmp_path, "bare")
+    assert "dim_customer" in module.metadata.tables
+    engine = sa.create_engine("sqlite://")
+    module.metadata.create_all(engine)
+    inspector = sa.inspect(engine)
+    assert sorted(inspector.get_table_names()) == sorted(
+        t.physical for t in model.tables
+    )
+    assert inspector.get_foreign_keys("fct_sale")
+
+
+@pytest.mark.parametrize("keys", gen_sql.KEY_MODES)
+def test_the_module_and_the_ddl_agree_without_a_schema(
+    tmp_path: pathlib.Path, keys: str
+) -> None:
+    """The equivalence check, in the connection's own schema."""
+    model = load(RETAIL)
+    theirs = duckdb.connect()
+    theirs.execute(generate_sql(model, "", "duckdb", keys=keys))
+    source = gen_sqlalchemy.generate(model, "", keys=keys)
+    module = _module(source, tmp_path, f"bare_{keys}")
+    ours = duckdb.connect()
+    dialect = _sa_dialect(sa_postgresql)
+    for table in module.metadata.sorted_tables:
+        for column in table.columns:
+            if isinstance(column.default, sa.Sequence):
+                sequence = CreateSequence(column.default)
+                ours.execute(str(sequence.compile(dialect=dialect)))
+        ours.execute(str(CreateTable(table).compile(dialect=dialect)))
+    assert _duckdb_catalog(theirs, "main") == _duckdb_catalog(ours, "main")
+
+
+def test_native_enums_without_a_schema(tmp_path: pathlib.Path) -> None:
+    """A type is the connection's default schema's, as its table is."""
+    model = coded(tmp_path)
+    ddl = generate_sql(model, "", "duckdb", enums="native")
+    assert 'CREATE TYPE "transport_mode" AS ENUM (' in ddl
+    assert '    "mode" "transport_mode"' in ddl
+    theirs = duckdb.connect()
+    theirs.execute(ddl)
+    source = gen_sqlalchemy.generate(model, "", enums="native")
+    module = _module(source, tmp_path, "bare_enums")
+    path = tmp_path / "bare.duckdb"
+    engine = sa.create_engine(f"duckdb:///{path}")
+    try:
+        module.metadata.create_all(engine)
+    finally:
+        engine.dispose()
+    ours = duckdb.connect(str(path))
+    assert _duckdb_catalog(ours, "main")[3] == [("transport_mode",)]
+    assert _duckdb_catalog(theirs, "main") == _duckdb_catalog(ours, "main")
+
+
+def test_sql_server_comments_without_a_schema_name_the_default_one(
+    tmp_path: pathlib.Path,
+) -> None:
+    """`sp_addextendedproperty` takes a name or a variable, not a call.
+
+    So the file declares the default schema once, at its top, and every
+    statement names the variable; the catalog queries call `SCHEMA_NAME()`
+    themselves.
+    """
+    model = _documented(tmp_path)
+    script = gen_comments.generate(model, schema="", dialect_name="sqlserver")
+    assert script.count("DECLARE @schema sysname = SCHEMA_NAME();") == 1
+    assert "@level0name = @schema" in script
+    assert "OBJECT_ID(N'[dim_party]')" in script
+    assert "N''" not in script
+    drift = gen_binding_assertions.generate(
+        model, schema="", dialect_name="sqlserver"
+    )
+    assert "WHERE s.name = SCHEMA_NAME()" in drift
+    named = gen_binding_assertions.generate(model, dialect_name="sqlserver")
+    assert "WHERE s.name = N'mart'" in named
+
+
+def test_the_manifest_without_a_schema_names_tables_bare(
+    tmp_path: pathlib.Path,
+) -> None:
+    """No `schema` in the source, and each table by its name alone."""
+    model = _documented(tmp_path)
+    manifest = _valid_manifest(gen_bindings.generate(model, schema=""))
+    assert "schema" not in manifest["source"]
+    names = [t["name"] for t in manifest["tables"]]
+    assert names == [t.physical for t in model.tables]
+    joins = [
+        c["joins"]
+        for t in manifest["tables"]
+        for c in t["columns"]
+        if "joins" in c
+    ]
+    assert joins
+    assert all("." not in j for j in joins)
+
+
+def test_the_cli_takes_an_empty_schema(tmp_path: pathlib.Path) -> None:
+    """`--schema ""` reaches every generator, and `verify` agrees."""
+    out = tmp_path / "out"
+    args = [str(RETAIL), "--out", str(out), "--schema", ""]
+    assert cli.main(["generate", *args]) == 0
+    module = (out / "python" / "mart.py").read_text(encoding="utf-8")
+    assert "metadata = sa.MetaData()\n" in module
+    assert cli.main(["verify", *args]) == 0
 
 
 # ---------------------------------------------------------------------------

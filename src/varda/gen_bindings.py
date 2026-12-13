@@ -85,7 +85,7 @@ def generate(
                 "title": given.get("title") or model.title,
                 "version": given.get("version") or model.version,
                 "engine": engine,
-                "schema": schema,
+                "schema": schema or None,
                 "repository": given.get("repository"),
                 "producer": "varda",
             },
@@ -159,7 +159,7 @@ def _physical(table: Table, name: str) -> str:
 def _table(model: Model, schema: str, table: Table) -> dict[str, Any]:
     """Describe one table and its columns."""
     return {
-        "name": f"{schema}.{table.physical}",
+        "name": analysis.dotted(schema, table.physical),
         "model": table.name,
         "role": table.role.value.lower() if table.role else None,
         "title": table.title,
@@ -184,7 +184,9 @@ def _column(model: Model, schema: str, column: Column) -> dict[str, Any]:
         "role": column.role.value.lower() if column.role else None,
         "title": column.title,
         "description": column.description or None,
-        "joins": f"{schema}.{joined.table.physical}" if joined else None,
+        "joins": analysis.dotted(schema, joined.table.physical)
+        if joined
+        else None,
         "on": joined.key.physical if joined else None,
         "is": _iri(model, column.uri),
         "about": _about(model, column.mappings),
@@ -260,7 +262,7 @@ def _wanted(model: Model, schema: str) -> list[dict[str, str]]:
     """
     out: list[dict[str, str]] = []
     for table in model.tables:
-        name = f"{schema}.{table.physical}"
+        name = analysis.dotted(schema, table.physical)
         if table.unbound == UnboundReason.PENDING:
             out.append({"table": name, "description": table.description})
         for column in table.columns:

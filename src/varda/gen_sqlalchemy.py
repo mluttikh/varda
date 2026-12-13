@@ -768,7 +768,9 @@ def generate(
         *(["import enum", ""] if lists else []),
         "import sqlalchemy as sa",
         "",
-        f"metadata = sa.MetaData(schema={_quote(schema)})",
+        f"metadata = sa.MetaData(schema={_quote(schema)})"
+        if schema
+        else "metadata = sa.MetaData()",
         "",
         "",
         # A class or a function takes two blank lines before it, where an

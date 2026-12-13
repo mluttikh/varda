@@ -47,7 +47,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from . import analysis
-from .gen_sql import codes_list, quoted
+from .gen_sql import codes_list, qualified, quoted
 
 if TYPE_CHECKING:
     from .ext import Context
@@ -80,7 +80,7 @@ def _duplicates(
         [
             f"{LABEL}{table.physical}: {label} ({names})",
             f'SELECT {names}, count(*) AS "row_count"',
-            f"FROM {quoted(schema)}.{quoted(table.physical)}",
+            f"FROM {qualified(schema, table.physical)}",
             *_not_null(columns),
             f"GROUP BY {names}",
             "HAVING count(*) > 1;",
@@ -94,7 +94,7 @@ def _populated(table: Table, schema: str, column: Column) -> str:
         [
             f"{LABEL}{table.physical}: {column.physical} is populated",
             'SELECT count(*) AS "nulls"',
-            f"FROM {quoted(schema)}.{quoted(table.physical)}",
+            f"FROM {qualified(schema, table.physical)}",
             f"WHERE {quoted(column.physical)} IS NULL;",
         ]
     )
@@ -115,8 +115,8 @@ def _orphans(fk: Column, schema: str, target: Table, key: Column) -> str:
                 f"{target.physical}.{key.physical}"
             ),
             'SELECT count(*) AS "orphans"',
-            f'FROM {quoted(schema)}.{quoted(source.physical)} AS "src"',
-            f'LEFT JOIN {quoted(schema)}.{quoted(target.physical)} AS "tgt"',
+            f'FROM {qualified(schema, source.physical)} AS "src"',
+            f'LEFT JOIN {qualified(schema, target.physical)} AS "tgt"',
             (
                 f'       ON "src".{quoted(fk.physical)} '
                 f'= "tgt".{quoted(key.physical)}'
@@ -142,7 +142,7 @@ def _outside(table: Table, schema: str, column: Column) -> str:
                 f"of {column.range}"
             ),
             f'SELECT {name}, count(*) AS "row_count"',
-            f"FROM {quoted(schema)}.{quoted(table.physical)}",
+            f"FROM {qualified(schema, table.physical)}",
             f"WHERE {name} IS NOT NULL",
             f"  AND {name} NOT IN (",
             f"{codes_list(column, '      ')})",

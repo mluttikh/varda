@@ -477,6 +477,18 @@ def quoted(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def qualified(schema: str, name: str) -> str:
+    """Render a name in the run's schema, or bare where it names none.
+
+    `--schema ""` names none: every table, sequence and type is then the
+    connection's default schema's, which is how a database that sets its
+    `search_path`, or one DDL deployed into several schemas, wants them.
+    An empty quoted name is what it rendered before, and no engine takes
+    one.
+    """
+    return f"{quoted(schema)}.{quoted(name)}" if schema else quoted(name)
+
+
 def literal(text: str) -> str:
     """Render one value so SQL reads it as a string and nothing else.
 
@@ -580,8 +592,8 @@ def _reference_line(fk: Column, schema: str, rule: Enforcement) -> str | None:
         return None  # a durable key; _unenforceable says so beneath
     return (
         f"FOREIGN KEY ({quoted(fk.physical)})\n"
-        f"        REFERENCES {quoted(schema)}."
-        f"{quoted(found.table.physical)} ({quoted(found.key.physical)})"
+        f"        REFERENCES {qualified(schema, found.table.physical)} "
+        f"({quoted(found.key.physical)})"
         f"{rule.suffix}"
     )
 
@@ -752,7 +764,7 @@ def _table(
     for column in table.columns:
         if column not in storage.drawn:
             continue
-        name = f"{quoted(schema)}.{quoted(storage.drawn[column])}"
+        name = qualified(schema, storage.drawn[column])
         # START WITH said, because SQL Server's sequence otherwise starts at
         # the smallest value its type holds: -2147483648, then upwards.
         lines.append(f"CREATE SEQUENCE {name} START WITH 1;")
@@ -765,7 +777,7 @@ def _table(
         lines += _comment(table.grain_statement, "Grain: ")
     if table.scd:
         lines += _comment(table.scd, "Slowly-changing: ")
-    lines.append(f"CREATE TABLE {quoted(schema)}.{quoted(table.physical)} (")
+    lines.append(f"CREATE TABLE {qualified(schema, table.physical)} (")
 
     body = [
         _column_line(
@@ -792,15 +804,13 @@ def _typed(
     """Name the enum type a column's code list is stored as, or nothing."""
     if column.enum is None or column.enum.name not in natives:
         return None
-    return f"{quoted(schema)}.{quoted(natives[column.enum.name])}"
+    return qualified(schema, natives[column.enum.name])
 
 
 def _enum_type(name: str, schema: str, codes: tuple[str, ...]) -> str:
     """Render one code list as a type, one code a line as in a `CHECK`."""
     listed = ",\n".join(f"    {literal(c)}" for c in codes)
-    return (
-        f"CREATE TYPE {quoted(schema)}.{quoted(name)} AS ENUM (\n{listed}\n);"
-    )
+    return f"CREATE TYPE {qualified(schema, name)} AS ENUM (\n{listed}\n);"
 
 
 def generate(  # noqa: PLR0913 — one keyword per option, all optional
@@ -835,11 +845,16 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
             else []
         ),
         "",
+        # Without a schema there is nothing to create, and the file says so:
+        # a DDL file whose tables land wherever the connection points reads
+        # like one somebody forgot to qualify.
         sql.create_schema.format(
             quoted=name,
             literal=literal(schema),
             exec_body=literal(f"CREATE SCHEMA {name}"),
-        ),
+        )
+        if schema
+        else "-- No schema: each name is the connection's default schema's.",
         "",
         "",
     ]
