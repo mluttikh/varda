@@ -60,6 +60,36 @@ the lines of one transaction and has no attributes worth a table.
 The versioning roles and the **durable key** belong to
 [history](#history-what-happens-when-a-value-changes), below.
 
+### Column order
+
+A table's columns are in the order LinkML gives them: the class's own
+`slots:`, then its own `attributes:`, then each parent's. So a slot shared
+between tables, such as a foreign key declared once at the top of the
+schema, comes before every attribute beside it. Give a column a `rank` to
+put it elsewhere, on the slot itself for every table using it, or in
+`slot_usage` for one:
+
+```yaml
+  FctSale:
+    slots:
+      - store_key
+    slot_usage:
+      sale_id:
+        rank: 1
+      store_key:
+        rank: 2
+    attributes:
+      sale_id:
+        ...
+```
+
+Ranked columns come first, lowest first, and the rest follow in their usual
+order. So ranking the first few is enough. Ranking one column in the middle
+moves it to the front: to place a column between two others, rank the ones
+before it too. The DDL, the module and the docs all follow this order.
+LinkML's own SQL and pydantic generators ignore `rank`, so theirs can
+differ.
+
 ## Grain: what one row is
 
 A fact declares its grain twice, in two forms that do different jobs.
