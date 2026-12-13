@@ -57,10 +57,15 @@ if TYPE_CHECKING:
         Hierarchy,
         Level,
         Model,
+        PermissibleValue,
         Ref,
         Table,
     )
     from .vocabulary import Declared, Target, Vocabulary
+
+    #: What carries annotations: a table and its columns, an enum and its
+    #: values.
+    Annotated = Table | Column | Enumeration | PermissibleValue
 
 RULES = RuleSet(tag="V")
 
@@ -93,14 +98,14 @@ def _annotated(
 
     Yields ``(subject, target, tag, value)``. One shared walk rather than one
     per rule, because the three V0xx rules all need the same traversal and
-    three copies of it is three places to forget a new kind of object.
+    three copies of it is three places to forget a new kind of object —
+    which is what happened: an enum's annotations and its values' were read
+    by LinkML and checked by nothing, so `varda:max_length: oops` on a
+    value passed with no finding.
     """
-    for table in model.tables:
-        for tag, value in table.annotations.items():
-            yield table, "table", tag, value
-        for column in table.columns:
-            for tag, value in column.annotations.items():
-                yield column, "column", tag, value
+    for subject, target in _subjects(model):
+        for tag, value in subject.annotations.items():
+            yield subject, target, tag, value
 
 
 def _shown(value: str | None) -> str:
@@ -108,7 +113,7 @@ def _shown(value: str | None) -> str:
     return "None" if value is None else repr(str(value))
 
 
-def _declares(element: Table | Column, name: str) -> bool:
+def _declares(element: Annotated, name: str) -> bool:
     """Flag whether an element declares one Varda annotation at all.
 
     Asked of the annotation rather than the typed field. A value outside its
@@ -128,12 +133,9 @@ def _instantiated(
     rather than an annotation, and an element may declare one without the
     other.
     """
-    for table in model.tables:
-        for curie in table.instantiates:
-            yield table, "table", curie
-        for column in table.columns:
-            for curie in column.instantiates:
-                yield column, "column", curie
+    for subject, target in _subjects(model):
+        for curie in subject.instantiates:
+            yield subject, target, curie
 
 
 @RULES.rule("V001", "error", "Annotations are declared in a profile")
@@ -149,7 +151,7 @@ def v001(model: Model) -> Iterator[Finding]:
         where = vocabulary.profile_filename(prefix)
         yield Finding(
             subject,
-            f"unknown {target} annotation {tag!r}; "
+            f"unknown {target.replace('_', ' ')} annotation {tag!r}; "
             f"declare it in {where} or fix the typo",
         )
 
@@ -178,9 +180,15 @@ def v005(model: Model) -> Iterator[Finding]:
             continue
         yield Finding(
             subject,
-            f"instantiates {curie!r}, which governs a {governs} and this "
-            f"is a {target}",
+            f"instantiates {curie!r}, which governs {_a(governs)} and this "
+            f"is {_a(target)}",
         )
+
+
+def _a(target: Target) -> str:
+    """Name a target with its article, as a message reads it."""
+    spoken = target.replace("_", " ")
+    return f"{'an' if spoken[0] in 'aeiou' else 'a'} {spoken}"
 
 
 @RULES.rule("V002", "error", "Annotation values come from the declared enum")
@@ -347,7 +355,7 @@ def _blank(value: Any) -> bool:
 
 def _faults(
     model: Model,
-    subject: Table | Column,
+    subject: Annotated,
     target: Target,
 ) -> Iterator[_Fault]:
     """Walk one element's annotations against what their profiles declare."""
@@ -359,7 +367,7 @@ def _faults(
                 "missing",
                 f"{target} {tag}",
                 f"no {tag}; {vocabulary.profile_filename(tag.split(':')[0])} "
-                f"requires it on every {target}",
+                f"requires it on every {target.replace('_', ' ')}",
             )
     for tag, value in annotations.items():
         declared = vocabulary.declaration(target, tag)
@@ -490,12 +498,21 @@ def _type_problem(declared: Declared, item: Any) -> str | None:
     return None
 
 
-def _subjects(model: Model) -> Iterator[tuple[Table | Column, Target]]:
-    """Walk every table and column, with the target each one is."""
+def _subjects(model: Model) -> Iterator[tuple[Annotated, Target]]:
+    """Walk everything that carries annotations, with the target it is.
+
+    Every table and its columns, then every enum the model reads and its
+    values — an imported one too, as an imported table is, so that
+    `--skip-imported` is what leaves its findings out and not this walk.
+    """
     for table in model.tables:
         yield table, "table"
         for column in table.columns:
             yield column, "column"
+    for enum in model.enums:
+        yield enum, "enum"
+        for value in enum.values:
+            yield value, "permissible_value"
 
 
 @RULES.rule("V006", "error", "Required annotations are present")

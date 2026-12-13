@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import pathlib
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -173,9 +174,11 @@ def read(path: str | pathlib.Path, registry: Registry) -> Model:
     view = SchemaView(str(source), importmap=dict(registry.importmap))
     schema_id = str(view.schema.id or "")
     files = _schema_files(view)
+    enums = _enums(view, _Read(schema_id, files, {}))
+    by_name = {e.name: e for e in enums}
 
     tables = [
-        _table(view, str(name), cls, schema_id, files)
+        _table(view, str(name), cls, _Read(schema_id, files, by_name))
         for name, cls in view.all_classes().items()
         if is_model_object(cls)
     ]
@@ -192,7 +195,7 @@ def read(path: str | pathlib.Path, registry: Registry) -> Model:
             str(p) for p in (view.schema.prefixes or {})
         ),
         prefixes=_prefixes(view),
-        enums=_enums(view),
+        enums=enums,
         declared_types=frozenset(str(t) for t in view.all_types()),
         declared_classes=frozenset(str(c) for c in view.all_classes()),
         declared_enums=frozenset(str(e) for e in view.all_enums()),
@@ -270,7 +273,7 @@ def type_root(view: SchemaView, name: str) -> str | None:
     return root if origin.startswith("https://w3id.org/linkml/") else None
 
 
-def _enumeration(name: str, enum: Any) -> Enumeration:
+def _enumeration(name: str, enum: Any, read: _Read) -> Enumeration:
     """Read one enum, its values in the order the schema wrote them."""
     return Enumeration(
         name=name,
@@ -283,15 +286,20 @@ def _enumeration(name: str, enum: Any) -> Enumeration:
                 title=_optional(value.title),
                 meaning=_optional(value.meaning),
                 mappings=_mappings(value),
+                instantiates=tuple(str(x) for x in (value.instantiates or [])),
+                annotations=Annotations(annotations_of(value)),
             )
             for text, value in (enum.permissible_values or {}).items()
         ),
+        origin=read.origin(enum),
+        instantiates=tuple(str(x) for x in (enum.instantiates or [])),
+        annotations=Annotations(annotations_of(enum)),
     )
 
 
-def _enums(view: SchemaView) -> tuple[Enumeration, ...]:
+def _enums(view: SchemaView, read: _Read) -> tuple[Enumeration, ...]:
     """Read every enum the schema can see, sorted by name."""
-    out = [_enumeration(str(n), e) for n, e in view.all_enums().items()]
+    out = [_enumeration(str(n), e, read) for n, e in view.all_enums().items()]
     return tuple(sorted(out, key=lambda e: e.name))
 
 
@@ -315,20 +323,29 @@ def _mappings(obj: Any) -> Mappings:
     )
 
 
-def _table(
-    view: SchemaView,
-    name: str,
-    cls: Any,
-    schema_id: str,
-    files: dict[str, str],
-) -> Table:
+@dataclass(frozen=True)
+class _Read:
+    """What every table is read against, gathered once for the model."""
+
+    #: The IRI of the schema the run was pointed at.
+    schema_id: str
+    #: Every reachable schema's IRI, and the file it was read from.
+    files: dict[str, str]
+    #: Every enum the model reads, by name, so a column ranged on one holds
+    #: the model's own and not a copy of it.
+    enums: dict[str, Enumeration]
+
+    def origin(self, element: Any) -> str | None:
+        """Name the file an element was imported from, or ``None``."""
+        declared_in = str(element.from_schema or "")
+        if not declared_in or declared_in == self.schema_id:
+            return None
+        return self.files.get(declared_in, declared_in)
+
+
+def _table(view: SchemaView, name: str, cls: Any, read: _Read) -> Table:
     """Read one class as a table, everything but cross-table references."""
-    declared_in = str(cls.from_schema or "")
-    origin = (
-        files.get(declared_in, declared_in)
-        if declared_in and declared_in != schema_id
-        else None
-    )
+    origin = read.origin(cls)
     physical = text(cls, "varda:physical_name")
     table = Table(
         name=name,
@@ -353,7 +370,7 @@ def _table(
         annotations=Annotations(annotations_of(cls)),
     )
     columns = tuple(
-        _column(view, str(s.name), s, table)
+        _column(view, str(s.name), s, table, read.enums)
         for s in view.class_induced_slots(name)
     )
     by_name = {c.name: c for c in reversed(columns)}
@@ -369,11 +386,16 @@ def _table(
     return table
 
 
-def _column(view: SchemaView, name: str, slot: Any, table: Table) -> Column:
+def _column(
+    view: SchemaView,
+    name: str,
+    slot: Any,
+    table: Table,
+    enums: dict[str, Enumeration],
+) -> Column:
     """Read one induced slot as a column."""
     rng = str(slot.range or "string")
-    enums = view.all_enums()
-    enum = _enumeration(rng, enums[rng]) if rng in enums else None
+    enum = enums.get(rng)
     if enum is not None:
         # An enum is stored as its codes, which are text: the chain ends in
         # `string` so every generator types the column the way it types

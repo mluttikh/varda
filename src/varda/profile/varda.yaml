@@ -389,8 +389,10 @@ enums:
 # lets `varda check` produce "unknown annotation" errors from the profile
 # itself.
 #
-# `varda:applies_to` names which kind of object the annotations may appear on.
-# The registry reads it to decide whether `varda:grain` is legal on a slot.
+# `varda:applies_to` names which kind of object the annotations may appear on:
+# `table`, `column`, `enum` or `permissible_value`. The registry reads it to
+# decide whether `varda:grain` is legal on a slot. Varda itself declares
+# none for an enum or a value, so any `varda:` annotation there is refused.
 # ---------------------------------------------------------------------------
 
 classes:

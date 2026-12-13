@@ -22,6 +22,9 @@ from .ext import ExtensionError, Options, RuleError
 from .registry import Config, Registry, find_config
 from .vocabulary import TARGETS
 
+#: How `varda extensions` labels a target too long for its column.
+TARGET_LABELS = {"permissible_value": "enum value"}
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -648,7 +651,8 @@ def cmd_ext(args: argparse.Namespace) -> int:
                     if t.startswith(f"{active.prefix}:")
                 )
                 if tags:
-                    print(f"    {target:<11} {', '.join(tags)}")
+                    label = TARGET_LABELS.get(target, target)
+                    print(f"    {label:<11} {', '.join(tags)}")
         if active.generators:
             names = ", ".join(g.name for g in active.generators)
             print(f"    generators  {names}")

@@ -83,7 +83,7 @@ from .snapshot import Column, Hierarchy, Table, UniqueKey, table_of
 if TYPE_CHECKING:
     from .claims import Claim
     from .ext import Context
-    from .snapshot import Element, Model
+    from .snapshot import Model, TableElement
 
 #: The artifact this generator writes.
 ARTIFACT = "sql/expectations.sql"
@@ -132,7 +132,7 @@ def _same(columns: tuple[Column, ...], left: str, right: str) -> list[str]:
     ]
 
 
-def _where(subject: Element) -> str:
+def _where(subject: TableElement) -> str:
     """Name what a claim is about the way its label shows it."""
     table = table_of(subject)
     match subject:

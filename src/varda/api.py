@@ -25,7 +25,7 @@ from .ext import (
     Severity,
 )
 from .registry import Output, Registry, path_fault
-from .snapshot import table_of
+from .snapshot import origin_of
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -100,8 +100,7 @@ def check(
             continue
         ran += 1
         for finding in _run(registry, rule, model):
-            table = table_of(finding.subject)
-            if table.is_imported and skip_imported:
+            if skip_imported and origin_of(finding.subject) is not None:
                 continue
             issues.append(
                 _issue(rule, finding, overrides.get(rule.code, rule.severity))
@@ -137,7 +136,7 @@ def _issue(rule: Rule, finding: Finding, severity: Severity) -> Issue:
         severity=severity,
         subject=finding.subject,
         message=finding.message,
-        origin=table_of(finding.subject).origin or "",
+        origin=origin_of(finding.subject) or "",
     )
 
 
