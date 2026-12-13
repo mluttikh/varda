@@ -43,6 +43,7 @@ from .snapshot import (
     FACETS,
     ORDERED_AGGREGATES,
     VERSIONING_ROLES,
+    Additivity,
     ColumnRole,
     HierarchyKind,
 )
@@ -568,7 +569,9 @@ def v101(model: Model) -> Iterator[Finding]:
 def v102(model: Model) -> Iterator[Finding]:
     for table in model.tables:
         for column in table.columns:
-            if not _declares(column, "role"):
+            if not _declares(column, "role") and not _declares(
+                column, "references"
+            ):
                 yield Finding(
                     column,
                     "no varda:role; a column with no declared role is one "
@@ -616,7 +619,11 @@ def v104(model: Model) -> Iterator[Finding]:
 
     V103 is this check for column roles. This is the same one a level up.
     """
-    misplaced = {"fact_type": ("FACT",), "scd": ("DIMENSION",)}
+    misplaced = {
+        "fact_type": ("FACT",),
+        "scd": ("DIMENSION",),
+        "default_additivity": ("FACT", "BRIDGE"),
+    }
     for table in model.tables:
         if table.role is None:
             continue  # V101 already said so
@@ -1179,6 +1186,32 @@ def v407(model: Model) -> Iterator[Finding]:
                 f"range is {found.key.range!r}; a foreign key holds the "
                 f"value of the key it points at, so declare it with the "
                 f"same range",
+            )
+
+
+@RULES.rule("V410", "error", "Only a foreign key references a table")
+def v410(model: Model) -> Iterator[Finding]:
+    """Flag `varda:references` on a column whose role is not a foreign key.
+
+    It used to pass. The module's ``info`` then said the column joins the
+    table, while the DDL declared no key and the assertions checked none:
+    half a foreign key, and nobody told. With this refused, a target means
+    a foreign key, which is why a column naming one may leave its role off.
+    """
+    for table in model.tables:
+        for column in table.columns:
+            role = column.role
+            if (
+                not _declares(column, "references")
+                or role is None  # V002: a role outside its enum
+                or role == ColumnRole.FOREIGN_KEY
+            ):
+                continue
+            yield Finding(
+                column,
+                f"varda:references on a column whose role is {role}; only "
+                "a FOREIGN_KEY references another table. Drop the role to "
+                "make this one, or the reference if it is not",
             )
 
 
@@ -1933,7 +1966,9 @@ def _bridge_problems(hierarchy: Hierarchy) -> Iterator[str]:
 def v701(model: Model) -> Iterator[Finding]:
     for table in model.tables:
         for column in table.measures:
-            if not _declares(column, "additivity"):
+            if column.additivity is None and not _declares(
+                column, "additivity"
+            ):
                 yield Finding(
                     column,
                     "no varda:additivity; a measure nobody has classified "
@@ -2090,6 +2125,29 @@ def v708(model: Model) -> Iterator[Finding]:
                 f"varda:semi_additive_aggregate on {what}; it says what a "
                 "SEMI_ADDITIVE measure takes in place of the sum",
             )
+
+
+@RULES.rule("V711", "error", "A table's default additivity is NON_ADDITIVE")
+def v711(model: Model) -> Iterator[Finding]:
+    """Refuse a default under which a forgotten measure would be summed.
+
+    A default classifies every measure that declares nothing, including one
+    added later by somebody who never thought about it. Under
+    `NON_ADDITIVE` that measure is refused a sum, which is noticed. Under
+    `ADDITIVE` a balance would be summed across time, and under
+    `SEMI_ADDITIVE` a ratio across everything else: the wrong number V701
+    exists to prevent. So only the one is applied.
+    """
+    for table in model.tables:
+        found = table.default_additivity
+        if found is None or found == Additivity.NON_ADDITIVE:
+            continue
+        yield Finding(
+            table,
+            f"varda:default_additivity is {found}; only NON_ADDITIVE may be "
+            "a default, because under any other a measure nobody classified "
+            f"would be summed. Declare {found} on each measure instead",
+        )
 
 
 @RULES.rule("V709", "error", "FIRST and LAST order by one dimension")

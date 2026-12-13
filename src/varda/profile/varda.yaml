@@ -47,7 +47,7 @@ description: >-
   here would otherwise appear in every generator's output as though it were
   part of the model.
 
-  **Scope.** This is the deliberately small core: twenty annotations that
+  **Scope.** This is the deliberately small core: twenty-one annotations that
   describe a standard star schema and nothing else. Anything specific to one
   organization — cost centers, retention, data classification, ownership —
   belongs in an extension under that organization's own prefix. See
@@ -509,6 +509,15 @@ classes:
           into two dimensions, or handle it in an extension.
         range: SlowlyChangingType
 
+      default_additivity:
+        description: >-
+          The additivity of every measure of this fact or bridge that declares
+          none, for a table whose measures are mostly positions or ratios.
+          `NON_ADDITIVE` only: under it a measure nobody classified is refused
+          a sum, which is noticed, where under any other it would be summed
+          wrongly. A measure's own `additivity` still wins.
+        range: Additivity
+
       physical_name:
         description: >-
           The table name to emit, when it differs from the class name. Without
@@ -535,16 +544,18 @@ classes:
 
       role:
         description: >-
-          What part this column plays. Required on every column.
+          What part this column plays. Required on every column but one that
+          declares `references`: only a foreign key names another table, so
+          that column is a `FOREIGN_KEY` without saying so.
         range: ColumnRole
         required: true
 
       references:
         description: >-
           The name of the class this foreign key points at. Required on every
-          column whose role is `FOREIGN_KEY`, and checked: it must name a
-          class that exists and that is a dimension. The table holding the
-          key may be any of the three.
+          column whose role is `FOREIGN_KEY`, refused on any other role, and
+          checked: it must name a class that exists and that is a dimension.
+          The table holding the key may be any of the three.
         range: string
 
       lands_on:

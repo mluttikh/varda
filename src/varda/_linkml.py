@@ -374,6 +374,9 @@ def _table(view: SchemaView, name: str, cls: Any, read: _Read) -> Table:
         role=_member(TableRole, text(cls, "varda:role")),
         fact_type=_member(FactType, text(cls, "varda:fact_type")),
         scd=_member(SlowlyChangingType, text(cls, "varda:scd")),
+        default_additivity=_member(
+            Additivity, text(cls, "varda:default_additivity")
+        ),
         grain=(),
         grain_statement=text(cls, "varda:grain_statement"),
         hierarchies=(),
@@ -432,7 +435,7 @@ def _column(
         name=name,
         physical=physical or physical_name(name),
         physical_declared=bool(physical),
-        role=_member(ColumnRole, text(slot, "varda:role")),
+        role=_role(slot),
         range=rng,
         type_chain=chain,
         enum=enum,
@@ -440,7 +443,7 @@ def _column(
         references=None,
         lands_on=_member(ReferencedKey, text(slot, "varda:lands_on")),
         previous_of=None,
-        additivity=_member(Additivity, text(slot, "varda:additivity")),
+        additivity=_additivity(slot, table),
         semi_additive_keys=(),
         semi_additive_aggregate=_member(
             SemiAdditiveAggregate,
@@ -461,6 +464,38 @@ def _column(
     )
     _set(column, table=table, **{f: _facet(column, f) for f in FACETS})
     return column
+
+
+def _role(slot: Any) -> ColumnRole | None:
+    """Read a column's role, or a foreign key's from its target.
+
+    `varda:references` names another table, which only a foreign key does,
+    and V410 refuses it on any other role. So with no role declared beside
+    it, the role is not in doubt, and declaring it is repetition.
+    """
+    declared = text(slot, "varda:role")
+    if declared is None and text(slot, "varda:references") is not None:
+        return ColumnRole.FOREIGN_KEY
+    return _member(ColumnRole, declared)
+
+
+def _additivity(slot: Any, table: Table) -> Additivity | None:
+    """Read a measure's additivity, or its table's default where it has none.
+
+    The default only where it is `NON_ADDITIVE`: under it a measure nobody
+    classified is refused a sum, a mistake anybody notices. Any other
+    default would let one be summed wrongly, which V701 exists to stop, so
+    V711 refuses it and it is not applied.
+    """
+    declared = text(slot, "varda:additivity")
+    if declared is not None:
+        return _member(Additivity, declared)
+    if (
+        _role(slot) == ColumnRole.MEASURE
+        and table.default_additivity == Additivity.NON_ADDITIVE
+    ):
+        return Additivity.NON_ADDITIVE
+    return None
 
 
 def _resolve_references(model: Model, table: Table, column: Column) -> None:

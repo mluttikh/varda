@@ -8708,6 +8708,189 @@ def test_every_finding_names_a_table_the_model_has(
 
 
 # ---------------------------------------------------------------------------
+# Less repetition — a foreign key's role, a table's default additivity
+# ---------------------------------------------------------------------------
+
+
+def _untyped_key(**annotations: Any) -> dict[str, Any]:
+    """Build `_sale`'s fact with its key's role replaced by ``annotations``."""
+    fact = _sale("DimShared")
+    key = fact["attributes"]["d_key"]
+    key["annotations"] = {"varda:references": "DimShared", **annotations}
+    return fact
+
+
+def test_a_column_naming_a_table_is_a_foreign_key_without_saying_so(
+    tmp_path: pathlib.Path,
+) -> None:
+    """`varda:references` says it; the role said it a second time.
+
+    Only a foreign key may name a table, so the role is not in doubt, and
+    the model generates exactly as it does with the role written out.
+    """
+    bare = build(
+        tmp_path, {"DimShared": dimension(), "FctSale": _untyped_key()}
+    )
+    table = bare.table("FctSale")
+    assert table is not None
+    key = table.column("d_key")
+    assert key is not None
+    assert key.role == "FOREIGN_KEY"
+    assert "V102" not in codes(bare)
+    spelled = build(
+        tmp_path,
+        {
+            "DimShared": dimension(),
+            "FctSale": _untyped_key(**{"varda:role": "FOREIGN_KEY"}),
+        },
+    )
+    assert codes(bare) == codes(spelled)
+    assert generate_sql(bare) == generate_sql(spelled)
+    assert "FOREIGN KEY" in generate_sql(bare)
+
+
+@pytest.mark.parametrize("role", ["ATTRIBUTE", "DEGENERATE_DIMENSION"])
+def test_only_a_foreign_key_references_a_table(
+    tmp_path: pathlib.Path, role: str
+) -> None:
+    """V410: half a foreign key used to pass.
+
+    The module's `info` said the column joins the table, the DDL declared
+    no key, and the assertions checked none, with nothing reported.
+    """
+    fact = _untyped_key(**{"varda:role": role})
+    fact["attributes"]["store"] = {
+        "range": "integer",
+        "annotations": {
+            "varda:role": "FOREIGN_KEY",
+            "varda:references": "DimShared",
+        },
+    }
+    model = build(tmp_path, {"DimShared": dimension(), "FctSale": fact})
+    found = [f for f in findings(model) if f.code == "V410"]
+    assert [str(f.subject) for f in found] == ["FctSale.d_key"]
+    assert found[0].message.startswith(
+        f"varda:references on a column whose role is {role}; only a "
+        "FOREIGN_KEY references"
+    )
+
+
+def test_a_column_with_neither_role_nor_target_still_needs_a_role(
+    tmp_path: pathlib.Path,
+) -> None:
+    """V102 is unchanged for every column that does not name a table."""
+    fact = _sale("DimShared")
+    del fact["attributes"]["order_id"]["annotations"]["varda:role"]
+    model = build(tmp_path, {"DimShared": dimension(), "FctSale": fact})
+    assert [str(f.subject) for f in findings(model) if f.code == "V102"] == [
+        "FctSale.order_id"
+    ]
+
+
+def _positions(**table: Any) -> dict[str, Any]:
+    """Build a snapshot fact of positions and ratios, most unclassified."""
+    fact = _sale("DimShared")
+    fact["annotations"].update(table)
+    measure = {"range": "float", "annotations": {"varda:role": "MEASURE"}}
+    fact["attributes"]["amount"] = dict(measure)
+    fact["attributes"]["ratio"] = dict(measure)
+    fact["attributes"]["count"] = {
+        "range": "integer",
+        "annotations": {
+            "varda:role": "MEASURE",
+            "varda:additivity": "ADDITIVE",
+        },
+    }
+    return fact
+
+
+def test_a_table_may_make_its_unclassified_measures_non_additive(
+    tmp_path: pathlib.Path,
+) -> None:
+    """For a table of 500 positions and coefficients, one line, not 500.
+
+    A measure's own additivity still wins, and each one reads as an
+    ordinary additivity to every rule and generator; only the docs page
+    says where it came from.
+    """
+    model = build(
+        tmp_path,
+        {
+            "DimShared": dimension(),
+            "FctSale": _positions(
+                **{"varda:default_additivity": "NON_ADDITIVE"}
+            ),
+        },
+    )
+    assert "V701" not in codes(model)
+    table = model.table("FctSale")
+    assert table is not None
+    amount, ratio, count = (
+        table.column(n) for n in ("amount", "ratio", "count")
+    )
+    assert amount is not None
+    assert ratio is not None
+    assert count is not None
+    assert amount.additivity == ratio.additivity == "NON_ADDITIVE"
+    assert amount.additivity_from_table
+    assert count.additivity == "ADDITIVE"
+    assert not count.additivity_from_table
+    page = generate_docs(model)
+    assert "never sum; recompute from components (the table's default)" in page
+    assert page.count("(the table's default)") == 2
+    source = gen_sqlalchemy.generate(model)
+    module = _module(source, tmp_path, "positions")
+    created = module.metadata.tables["mart.fct_sale"]
+    assert created.c["ratio"].info["additivity"] == "NON_ADDITIVE"
+
+
+@pytest.mark.parametrize("default", ["ADDITIVE", "SEMI_ADDITIVE"])
+def test_a_default_that_would_let_a_measure_be_summed_is_refused(
+    tmp_path: pathlib.Path, default: str
+) -> None:
+    """V711, and not applied, so V701 still names each measure.
+
+    Under ADDITIVE a balance nobody classified is summed across time; under
+    SEMI_ADDITIVE a ratio across everything else.
+    """
+    model = build(
+        tmp_path,
+        {
+            "DimShared": dimension(),
+            "FctSale": _positions(**{"varda:default_additivity": default}),
+        },
+    )
+    said = sorted((f.code, str(f.subject)) for f in findings(model))
+    assert ("V711", "FctSale") in said
+    assert ("V701", "FctSale.amount") in said
+    assert ("V701", "FctSale.ratio") in said
+    table = model.table("FctSale")
+    assert table is not None
+    amount = table.column("amount")
+    assert amount is not None
+    assert amount.additivity is None
+
+
+def test_a_default_additivity_belongs_on_a_fact_or_bridge(
+    tmp_path: pathlib.Path,
+) -> None:
+    """V104, as `fact_type` on a dimension is; and V002 for a bad value."""
+    misplaced = dimension()
+    misplaced["annotations"]["varda:default_additivity"] = "NON_ADDITIVE"
+    model = build(tmp_path, {"DimThing": misplaced})
+    assert [f.code for f in findings(model)] == ["V104"]
+    bogus = build(
+        tmp_path,
+        {
+            "DimShared": dimension(),
+            "FctSale": _positions(**{"varda:default_additivity": "SUMMED"}),
+        },
+    )
+    assert "V002" in codes(bogus)
+    assert "V711" not in codes(bogus)
+
+
+# ---------------------------------------------------------------------------
 # Column order — as LinkML induces it, or by rank
 # ---------------------------------------------------------------------------
 
