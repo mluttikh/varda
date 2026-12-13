@@ -185,18 +185,33 @@ def v005(model: Model) -> Iterator[Finding]:
 
 @RULES.rule("V002", "error", "Annotation values come from the declared enum")
 def v002(model: Model) -> Iterator[Finding]:
+    """Flag an enum annotation's value that its enum does not declare.
+
+    A `multivalued` annotation's list is read value by value, each bad one
+    its own finding; a scalar where a list is allowed is one value of it. A
+    list where one value is declared is reported as a list, because its
+    text is not a value anybody wrote.
+    """
     for subject, target, tag, value in _annotated(model):
         enum = model.vocabulary.enum_of(target, tag)
         if enum is None:
             continue
+        if isinstance(value, list):
+            declared = model.vocabulary.declaration(target, tag)
+            if declared is None or not declared.multivalued:
+                yield Finding(subject, f"{tag} is a list; it takes one {enum}")
+                continue
         allowed = model.vocabulary.permitted(enum)
-        if str(value) in allowed:
-            continue
-        yield Finding(
-            subject,
-            f"{tag} is {str(value)!r}, which is not a value of {enum}; "
-            f"expected one of {', '.join(allowed)}",
-        )
+        items = value if isinstance(value, list) else [value]
+        for i, item in enumerate(items):
+            if str(item) in allowed:
+                continue
+            at = f"{tag}[{i}]" if isinstance(value, list) else tag
+            yield Finding(
+                subject,
+                f"{at} is {str(item)!r}, which is not a value of {enum}; "
+                f"expected one of {', '.join(allowed)}",
+            )
 
 
 @RULES.rule("V003", "warning", "Annotation prefixes belong to something")

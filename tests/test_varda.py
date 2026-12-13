@@ -2550,6 +2550,93 @@ def test_extension_enum_is_checked(tmp_path: pathlib.Path) -> None:
     assert "Sensitivity" in found[0].message
 
 
+_MULTI_PROFILE = """
+    id: https://example.org/some_extension
+    name: some_extension
+    prefixes:
+      linkml: https://w3id.org/linkml/
+      some_extension: https://example.org/some_extension/
+    default_prefix: some_extension
+    default_range: string
+    imports: [linkml:types]
+    enums:
+      Letter:
+        permissible_values:
+          A: {}
+          B: {}
+          C: {}
+    classes:
+      SomeColumnAnnotations:
+        annotations:
+          some_extension:applies_to: column
+        attributes:
+          multi_value_enum:
+            range: Letter
+            multivalued: true
+          single_value_enum:
+            range: Letter
+"""
+
+
+def _multi(tmp_path: pathlib.Path, tag: str, value: object) -> list[Issue]:
+    """Check one column annotated with ``some_extension:<tag>: value``."""
+    profile = tmp_path / "some_extension.yaml"
+    profile.write_text(
+        textwrap.dedent(_MULTI_PROFILE).strip(), encoding="utf-8"
+    )
+    ext = _bare(
+        "some_extension", "some_extension", profile=profile, rule_tag="SOME"
+    )
+    table = dimension()
+    table["attributes"]["d_id"]["annotations"][f"some_extension:{tag}"] = value
+    model = build(tmp_path, {"DimThing": table}, extensions=[ext])
+    return [f for f in findings(model) if f.code in {"V002", "V007"}]
+
+
+def test_v002_reads_each_value_of_a_multivalued_enum(
+    tmp_path: pathlib.Path,
+) -> None:
+    """`multi_value_enum: [A, B]` is two values of `Letter`, each legal.
+
+    V002 read the list as one value, its text `"['A', 'B']"`, which no enum
+    has, so every multivalued enum annotation was an error however right.
+    """
+    assert _multi(tmp_path, "multi_value_enum", ["A", "B"]) == []
+    # A scalar where a list is allowed is one value of it, as everywhere.
+    assert _multi(tmp_path, "multi_value_enum", "C") == []
+
+
+def test_v002_reports_each_bad_value_of_a_multivalued_enum(
+    tmp_path: pathlib.Path,
+) -> None:
+    """One finding per value outside the enum, naming that value."""
+    found = _multi(tmp_path, "multi_value_enum", ["A", "X", "B", "Y"])
+    assert [f.code for f in found] == ["V002", "V002"]
+    assert [f.message for f in found] == [
+        f"some_extension:multi_value_enum[{i}] is {bad!r}, which is not a "
+        "value of Letter; expected one of A, B, C"
+        for i, bad in ((1, "X"), (3, "Y"))
+    ]
+
+
+def test_v002_reports_a_list_where_one_enum_value_is_declared(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The shape is wrong, not the values: one finding that says so.
+
+    V002 reported `"['A', 'B']"` as a bad value, which names no mistake
+    anybody made. Still V002's rather than V007's, which stands aside for
+    every enum, and for `varda:role` on V101's and V102's word.
+    """
+    found = _multi(tmp_path, "single_value_enum", ["A", "B"])
+    assert [(f.code, f.message) for f in found] == [
+        (
+            "V002",
+            "some_extension:single_value_enum is a list; it takes one Letter",
+        )
+    ]
+
+
 def test_extension_severity_default_applies(tmp_path: pathlib.Path) -> None:
     """Acme raises V705 from warning to error."""
     from acme_ext import EXTENSION  # noqa: PLC0415
