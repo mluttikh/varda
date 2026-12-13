@@ -43,8 +43,8 @@ reason the core can stay small enough to be correct.
 | `_linkml.py` | ~610 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
 | `ext.py` | ~535 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
-| `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions and malformed generator settings are refused. |
-| `api.py` | ~410 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
+| `registry.py` | ~965 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
+| `api.py` | ~470 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
 | `rules.py` | ~2955 | The 78 core rules. |
 | `gen_sql.py` | ~885 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~255 | Markdown reference. |
@@ -60,10 +60,10 @@ reason the core can stay small enough to be correct.
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
-| `cli.py` | ~985 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
+| `cli.py` | ~990 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**14,756 lines of source**: 9,031 of code, 2,738 of docstrings, 934 of
-comment, 2,053 blank. The prose share is deliberate and is house style —
+**14,978 lines of source**: 9,176 of code, 2,785 of docstrings, 940 of
+comment, 2,077 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 687 tests in 12,613 lines.
+importable is kept to what is meant to be imported. And 706 tests in 12,773 lines.
 
 ### The five seams
 
@@ -747,6 +747,41 @@ other.
 *`test_the_module_and_the_ddl_agree_without_a_schema`*,
 *`test_the_module_without_a_schema_keys_its_tables_by_name`*,
 *`test_sql_server_comments_without_a_schema_name_the_default_one`*
+
+**Unreleased — where each file goes.** An `[output]` table in
+`varda.toml` moves a generator's output from under `--out` to where its
+reader looks, for example `sqlalchemy = "src/warehouse/tables.py"`. The key
+is the generator's name, as `--only` takes it. A generator that declares
+several artifacts has a table of its own, `[output.<name>]`, mapping each
+declared path to its target. The target is relative to `varda.toml`, so
+`generate` and `verify` place it the same from any directory. A directory
+claim moves whole, to a directory. Generators are unchanged:
+`api.write` and `api.compare` apply the move through
+`Generation.where`, so an extension's generator moves as the core's do.
+Refused at load:
+- a name no generator has, or an artifact the generator does not
+  declare;
+- a single path for a generator that declares several;
+- a path inside a directory claim;
+- a target that leaves `varda.toml`'s directory or is spelled more than
+  one way;
+- a file moved to a directory, or the reverse;
+- two moves that overlap, ignoring case.
+
+A move onto a file still under `--out`, or into a directory another
+generator claims there, raises `api.PlacementError` when the run is
+written or compared, and nothing is written. Moving a file claims only
+that file, so a hand-written `__init__.py` beside a moved module is left
+alone. The DDL's notes and the module's header named
+`assertions.sql`, `comments.sql` and `sql/mart.sql` by path, which a
+move would make wrong. They now say what each file is. This replaces a
+module-name setting for the SQLAlchemy generator, which would have
+answered the same question for one generator.
+*`test_output_moves_an_artifact_where_its_reader_looks`*,
+*`test_output_moves_a_claimed_directory_whole`*,
+*`test_output_moves_each_file_of_a_generator_that_writes_several`*,
+*`test_output_refuses_a_move_that_cannot_work`*,
+*`test_output_refuses_a_move_onto_a_file_left_under_out`*
 
 ### Next, in the order it is worth doing
 

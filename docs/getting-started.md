@@ -156,6 +156,52 @@ would hold a number there.
 $ varda generate mart.yaml --out out/ --dialect sqlserver
 ```
 
+Each file goes under `--out` by default. When a file has a reader that looks
+somewhere else, `[output]` in `varda.toml` moves it there. Two examples: a
+module your loaders import from a package, and a page your docs site
+builds. Each key is a generator, by the name `--only` takes, and each
+value is where its output goes, relative to `varda.toml`:
+
+```toml title="varda.toml"
+[output]
+sqlalchemy = "src/warehouse/tables.py"
+docs = "site/reference/model.md"
+```
+
+```console
+$ varda generate mart.yaml --out out/
+wrote out/sql/mart.sql
+...
+wrote site/reference/model.md
+wrote src/warehouse/tables.py
+```
+
+`verify` looks for each file where `[output]` put it, so one `generate`
+and one `verify` cover all of them, from any directory. A file you write
+yourself beside a moved one, such as an `__init__.py`, is left alone.
+
+Every generator Varda ships writes one file. An extension's generator
+may write a directory of files, one per table, which moves as a whole to a
+directory: `acme-pages = "site/tables/"`. One that writes several
+separate files gets a table of its own, naming where each goes:
+
+```toml title="varda.toml"
+[output.acme-export]
+"acme/inventory.csv" = "data/inventory.csv"
+"acme/summary.md" = "docs/summary.md"
+```
+
+Varda refuses an `[output]` that cannot work before it generates anything:
+
+- a name no generator has, or a file the generator doesn't write;
+- a single path for a generator that writes several files;
+- a target outside the directory `varda.toml` is in;
+- a file moved to a directory, or a directory to a file;
+- two files moved onto one.
+
+A move onto a file still under `--out` is refused when the run starts, and
+nothing is written.
+
 ## Add a drill path
 
 A dimension can say how it is drilled. Add this to `DimCustomer`, coarsest
@@ -209,7 +255,8 @@ out/sql/mart.sql differs
 1 of 8 artifacts from 8 generators out of date; run `varda generate` with the same options to update them
 ```
 
-`--diff` prints how each file would change. Line endings are not compared,
+Files moved by `[output]` are compared where they are. `--diff` prints
+how each file would change. Line endings are not compared,
 so a checkout with CRLF passes, and files no generator declares, such as a
 hand-written README beside the output, are left alone.
 

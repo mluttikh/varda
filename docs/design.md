@@ -137,6 +137,56 @@ keys it reads and their types, and the file is refused for anything else —
 a misspelled setting would otherwise do nothing while reading exactly like
 one that works.
 
+## Why a file is moved by varda.toml and not by its generator
+
+Every file a run writes has a reader, and the readers look in different
+places:
+
+- a loader imports the module from a package;
+- a docs site builds the model page from its own tree;
+- a pipeline runs the assertions beside its other SQL.
+
+One `--out` tree suits none of them. Running `generate` once per reader,
+with `--only` and a different `--out`, works until CI has to repeat each
+invocation exactly.
+
+`[output]` names a generator, by the name `--only` takes, and says where
+its output goes: `sqlalchemy = "src/warehouse/tables.py"`. The first draft
+keyed it by the path the generator declares, and the result read as one
+path assigned to another. The generator's name is what a user already
+types. A generator that writes several separate files has a table of its
+own, `[output.<name>]`, mapping each declared path to its target, because
+a single target would not say which file it was for. It does not add a
+setting to the generator. Moving a file is a question about the
+project, not about the generator, so the core answers it once, and an
+extension's generator is moved exactly as the core's are. Generators still
+produce the paths they declare. The move happens only when a run is
+written and compared, so no generator knows where its output lands, and
+none has to.
+
+A target is relative to `varda.toml`, not to `--out` or to where the
+command runs. That is the argument for settings over flags, one level up:
+`verify` must find the file `generate` wrote, and the file in the
+repository is the one answer both commands read. A target may not leave
+that directory, so a moved file stays in the repository it describes.
+
+The checks a declaration gets at load apply to a move too: a name or a
+file nothing declares, a path spelled two ways, two moves onto one file,
+ignoring case.
+One check cannot run at load. A file still under `--out` is placed only
+once `--out` is known, so a move onto it, or into a directory another
+generator claims, is refused when the run starts, before anything is
+written.
+
+Moving one file claims only that file. A hand-written `__init__.py`
+beside a moved module is left alone, which a directory claim could not
+allow. A directory claim moves whole and stays whole.
+
+A generated file that named another by path would be wrong after a move,
+so none does. The DDL says *the assertions* check a code list, and the
+module points to *the DDL generated with* `--dialect sqlserver`. Neither
+names `sql/assertions.sql` or `sql/mart.sql`.
+
 ## Why a foreign key is an annotation and not a LinkML reference
 
 A foreign key could be written the LinkML way: `range: DimCustomer`, with the

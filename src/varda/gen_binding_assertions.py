@@ -100,8 +100,8 @@ def generate(
         "--",
         "-- Where the data has not caught up with the ontology: rows holding",
         "-- a code the ontology has retired, and comments that differ from",
-        "-- the ones comments.sql sets. Each query returns nothing when all",
-        "-- is well.",
+        "-- the ones the comments script sets. Each query returns nothing",
+        "-- when all is well.",
         "",
         "",
     ]
@@ -256,7 +256,7 @@ def _drift(
     what = "column" if columns else "table"
     return "\n".join(
         [
-            f"{LABEL}Each {what} whose comment differs from comments.sql",
+            f"{LABEL}Each {what} whose comment is not the one set",
             "SELECT " + ", ".join(f'"expected"."{k}"' for k in keys),
             "FROM (VALUES",
             ",\n".join(rows),

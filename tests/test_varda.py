@@ -7879,7 +7879,7 @@ def test_the_module_names_no_database() -> None:
     source = gen_sqlalchemy.generate(loaded)
     for engine in ("mssql", "postgresql", "duckdb", "snowflake", "variant"):
         assert engine not in source.replace("sqlserver", ""), engine
-    assert "sql/mart.sql" in source
+    assert "the DDL generated\nwith --dialect sqlserver" in source
 
 
 @pytest.mark.parametrize("level", ["enforced", "asserted", "none"])
@@ -9457,6 +9457,166 @@ def test_a_directory_claim_reads_as_declared() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Output — where varda.toml puts each artifact
+# ---------------------------------------------------------------------------
+
+#: A project's own layout: the module inside a package, the model's page in
+#: a docs site, everything else under `--out`.
+MOVED = """
+[output]
+sqlalchemy = "src/warehouse/tables.py"
+docs = "site/reference/model.md"
+"""
+
+
+def test_output_moves_an_artifact_where_its_reader_looks(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Relative to varda.toml, so `verify` finds it wherever it is run from.
+
+    One `generate` and one `verify` for every file, wherever each goes, and
+    a file somebody writes beside a moved one is not Varda's to judge.
+    """
+    monkeypatch.setenv("VARDA_CONFIG", str(write_config(tmp_path, MOVED)))
+    out = tmp_path / "out"
+    args = [str(RETAIL), "--out", str(out)]
+    assert cli.main(["generate", *args]) == 0
+    module = tmp_path / "src" / "warehouse" / "tables.py"
+    assert "metadata = sa.MetaData(" in module.read_text(encoding="utf-8")
+    assert (tmp_path / "site" / "reference" / "model.md").is_file()
+    assert not (out / "python").exists()
+    assert not (out / "docs").exists()
+    assert (out / "sql" / "mart.sql").is_file()
+    (module.parent / "__init__.py").write_text("", encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert cli.main(["verify", *args]) == 0
+    module.write_text("# edited\n", encoding="utf-8")
+    capsys.readouterr()
+    assert cli.main(["verify", *args]) == 1
+    assert f"{module} differs" in capsys.readouterr().out
+
+
+def test_output_moves_a_claimed_directory_whole(tmp_path: pathlib.Path) -> None:
+    """A file per table, all of them moved, and one left over still found."""
+    config = Config.load(write_config(tmp_path, '[output]\nper = "pages/"'))
+    registry = Registry.of(
+        _bare("a", "one", generators=(_per_table(),)), config=config
+    )
+    generation = api.generate(api.load(RETAIL, registry), only=["per"])
+    out = tmp_path / "out"
+    written = api.write(generation, out)
+    assert written
+    assert all(p.parent == tmp_path / "pages" for p in written)
+    assert api.compare(generation, out).clean
+    (tmp_path / "pages" / "stray.md").write_text("x\n", encoding="utf-8")
+    assert api.compare(generation, out).extra == ("per/stray.md",)
+
+
+def _two_files() -> Generator:
+    """Build a generator declaring two files, which a path alone cannot move."""
+
+    def run(_ctx: Context) -> dict[str, str]:
+        return {"two/a.txt": "a\n", "two/b.txt": "b\n"}
+
+    return Generator(name="two", artifacts=("two/a.txt", "two/b.txt"), run=run)
+
+
+def _moving(tmp_path: pathlib.Path, body: str) -> Registry:
+    """Build a registry under a varda.toml with this `[output]`."""
+    config = Config.load(write_config(tmp_path, f"[output]\n{body}"))
+    extension = _bare("a", "one", generators=(_per_table(), _two_files()))
+    return Registry.of(extension, config=config)
+
+
+def test_output_moves_each_file_of_a_generator_that_writes_several(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A table of its own, naming each file, because a path names one."""
+    registry = _moving(
+        tmp_path, '[output.two]\n"two/b.txt" = "elsewhere/b.txt"'
+    )
+    generation = api.generate(api.load(RETAIL, registry), only=["two"])
+    out = tmp_path / "out"
+    assert api.write(generation, out) == [
+        out / "two" / "a.txt",
+        tmp_path / "elsewhere" / "b.txt",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        ('nope = "x.py"', "'nope' is no generator; registered:"),
+        ('two = "x.txt"', "name where each goes in [output.two]"),
+        ('[output.two]\n"c.txt" = "x.txt"', "two declares no 'c.txt'"),
+        ('[output.per]\n"per/x.md" = "x.md"', "move the directory instead"),
+        ('sqlalchemy = "../x.py"', "leaves the directory varda.toml"),
+        ('sqlalchemy = "/x.py"', "leaves the directory varda.toml"),
+        ('sqlalchemy = "a//x.py"', "not spelled one way only"),
+        ('sqlalchemy = "lib/"', "a directory moves to a directory"),
+        ('per = "pages"', "a directory moves to a directory"),
+        ("sqlalchemy = 3", "expected a path or a table"),
+        ('[output.two]\n"two/a.txt" = 3', "expected a path"),
+        ('sqlalchemy = "lib/x.py"\ndocs = "LIB/X.py"', "onto one another"),
+        ('sqlalchemy = "pages/x.py"\nper = "pages/"', "onto one another"),
+    ],
+)
+def test_output_refuses_a_move_that_cannot_work(
+    tmp_path: pathlib.Path, body: str, said: str
+) -> None:
+    """Refused at load, before a run, like a misspelled setting."""
+    with pytest.raises(ExtensionError, match=re.escape(said)):
+        _moving(tmp_path, body)
+
+
+def test_output_must_be_a_table(tmp_path: pathlib.Path) -> None:
+    config = Config.load(write_config(tmp_path, 'output = "elsewhere"'))
+    with pytest.raises(ExtensionError, match="each generator's output goes"):
+        Registry.of(config=config)
+
+
+def test_output_refuses_a_move_onto_a_file_left_under_out(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Refused once `--out` is known, and nothing is written.
+
+    A file left under `--out` is only placed then, so this is the one move
+    load cannot refuse. It stops the run as a failing generator does.
+    """
+    body = '[output]\nsqlalchemy = "out/sql/mart.sql"'
+    monkeypatch.setenv("VARDA_CONFIG", str(write_config(tmp_path, body)))
+    out = tmp_path / "out"
+    assert cli.main(["generate", str(RETAIL), "--out", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert "'python/mart.py' and 'sql/mart.sql' would both be written" in err
+    assert "nothing was written" in err
+    assert not out.exists()
+    assert cli.main(["verify", str(RETAIL), "--out", str(out)]) == 2
+
+
+def test_output_refuses_a_move_into_a_directory_claimed_under_out(
+    tmp_path: pathlib.Path,
+) -> None:
+    """`verify` would call the moved file left over, so it is not allowed."""
+    body = '[output]\nsqlalchemy = "out/per/mart.py"'
+    config = Config.load(write_config(tmp_path, body))
+    registry = Registry.of(
+        _bare("a", "one", generators=(_per_table(),)), config=config
+    )
+    generation = api.generate(
+        api.load(RETAIL, registry), only=["per", "sqlalchemy"]
+    )
+    with pytest.raises(api.PlacementError, match="inside directory 'per/'"):
+        api.write(generation, tmp_path / "out")
+
+
+# ---------------------------------------------------------------------------
 # Settings — what a generator reads from varda.toml
 # ---------------------------------------------------------------------------
 
@@ -9718,7 +9878,7 @@ def test_a_code_list_left_to_the_loader_is_an_assertion(
     assert "CHECK" not in ddl.split(");")[0]
     assert (
         "-- mode holds a code of TransportMode; this level leaves it to the "
-        "loader, so\n-- assertions.sql checks it."
+        "loader, so\n-- the assertions check it."
     ) in ddl
     con = duckdb.connect()
     con.execute(ddl)

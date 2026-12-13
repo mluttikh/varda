@@ -24,7 +24,7 @@ from .ext import (
     RuleError,
     Severity,
 )
-from .registry import Registry, path_fault
+from .registry import Output, Registry, path_fault
 from .snapshot import table_of
 
 if TYPE_CHECKING:
@@ -178,6 +178,14 @@ class GeneratorFailedError(Exception):
     """A generator raised, or produced a path it never declared."""
 
 
+class PlacementError(Exception):
+    """Two artifacts would be written to one file, once ``[output]`` moved one.
+
+    Found when a run is written or compared rather than at load, because an
+    artifact left under ``--out`` is only placed once ``--out`` is known.
+    """
+
+
 @dataclass(frozen=True)
 class Generation:
     """What one run produced, before anything is written."""
@@ -192,6 +200,12 @@ class Generation:
     #: Every path the generators that ran declare, produced or not. A
     #: directory claim appears as declared, ending in ``/``.
     declared: tuple[str, ...] = ()
+    #: Where ``varda.toml`` moves an artifact to, from ``[output]``.
+    output: Output = field(default_factory=Output)
+
+    def where(self, rel: str, out: str | pathlib.Path) -> pathlib.Path:
+        """Say where one artifact is written: under ``out``, or moved."""
+        return self.output.place(rel, pathlib.Path(out))
 
 
 def generate(  # noqa: PLR0913 — one keyword per CLI flag, all optional
@@ -228,6 +242,7 @@ def generate(  # noqa: PLR0913 — one keyword per CLI flag, all optional
         artifacts=_collect(chosen, model, options or Options()),
         generators=tuple(g.name for g in chosen),
         declared=tuple(p for g in chosen for p in g.artifacts),
+        output=model.registry.output,
     )
 
 
@@ -308,11 +323,15 @@ def _check_produced(gen: Generator, path: str, folded: dict[str, str]) -> None:
 def write(
     generation: Generation, out: str | pathlib.Path
 ) -> list[pathlib.Path]:
-    """Write a run's artifacts under ``out``, in path order."""
-    root = pathlib.Path(out)
+    """Write a run's artifacts under ``out``, or where ``[output]`` moves them.
+
+    In artifact path order. Nothing is written when two would land on one
+    file: :func:`placed` refuses first.
+    """
+    places = placed(generation, out)
     written: list[pathlib.Path] = []
     for rel, content in sorted(generation.artifacts.items()):
-        target = root / rel
+        target = places[rel]
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         written.append(target)
@@ -346,6 +365,47 @@ class Drift:
         return not (self.changed or self.missing or self.extra)
 
 
+def placed(
+    generation: Generation, out: str | pathlib.Path
+) -> dict[str, pathlib.Path]:
+    """Say where each artifact of a run goes, or refuse a run that collides.
+
+    ``[output]`` was checked at load against itself, but an artifact it
+    leaves under ``--out`` is placed only now. So a moved file may land on
+    one that stayed, or inside a directory another generator claims, where
+    `verify` would call it left over. Paths are compared resolved and
+    case-folded, because macOS and Windows fold case.
+    """
+    places = {rel: generation.where(rel, out) for rel in generation.artifacts}
+    seen: dict[str, str] = {}
+    for rel, path in sorted(places.items()):
+        prior = seen.setdefault(_key(path), rel)
+        if prior != rel:
+            msg = (
+                f"{prior!r} and {rel!r} would both be written to {path}; "
+                "change [output] in varda.toml"
+            )
+            raise PlacementError(msg)
+    for claim in generation.declared:
+        if not claim.endswith("/"):
+            continue
+        inside = _key(generation.where(claim, out)) + "/"
+        for rel, path in sorted(places.items()):
+            if not rel.startswith(claim) and _key(path).startswith(inside):
+                msg = (
+                    f"{rel!r} would be written to {path}, inside directory "
+                    f"{claim!r}, which another generator claims whole; "
+                    "change [output] in varda.toml"
+                )
+                raise PlacementError(msg)
+    return places
+
+
+def _key(path: pathlib.Path) -> str:
+    """Spell a path so two spellings of one file compare equal."""
+    return path.resolve().as_posix().casefold()
+
+
 def compare(generation: Generation, out: str | pathlib.Path) -> Drift:
     """Compare a run's artifacts with what is already under ``out``.
 
@@ -355,11 +415,11 @@ def compare(generation: Generation, out: str | pathlib.Path) -> Drift:
     not compared, because git may check a file out with CRLF on Windows and
     a file that differs only in that says the same thing.
     """
-    root = pathlib.Path(out)
+    places = placed(generation, out)
     changed: list[str] = []
     missing: list[str] = []
     for rel, content in sorted(generation.artifacts.items()):
-        on_disk = read_committed(root / rel)
+        on_disk = read_committed(places[rel])
         if on_disk is None:
             missing.append(rel)
         elif on_disk != content:
@@ -368,30 +428,30 @@ def compare(generation: Generation, out: str | pathlib.Path) -> Drift:
     left = {
         rel
         for rel in declared - set(generation.artifacts)
-        if not rel.endswith("/") and (root / rel).is_file()
+        if not rel.endswith("/") and generation.where(rel, out).is_file()
     }
     left |= {
         rel
         for claim in declared
         if claim.endswith("/")
-        for rel in _files_under(root, claim)
+        for rel in _files_under(generation.where(claim, out), claim)
         if rel not in generation.artifacts
     }
     return Drift(tuple(changed), tuple(missing), tuple(sorted(left)))
 
 
-def _files_under(root: pathlib.Path, claim: str) -> set[str]:
+def _files_under(base: pathlib.Path, claim: str) -> set[str]:
     """List the files on disk under a claimed directory, as artifact paths.
 
     Every one of them is the claiming generator's, so one the run did not
     produce was left by an earlier run — a table since removed from the
-    model — and is drift that rerunning `generate` does not fix.
+    model — and is drift that rerunning `generate` does not fix. ``base``
+    is where the claim is on disk, under ``--out`` or moved.
     """
-    base = root / claim
     if not base.is_dir():
         return set()
     return {
-        found.relative_to(root).as_posix()
+        claim + found.relative_to(base).as_posix()
         for found in base.rglob("*")
         if found.is_file()
     }

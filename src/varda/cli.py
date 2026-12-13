@@ -220,9 +220,13 @@ def cmd_generate(args: argparse.Namespace) -> int:
     generation = _generation(args)
     if isinstance(generation, int):
         return generation
-    written = api.write(generation, args.out)
+    try:
+        written = api.write(generation, args.out)
+    except api.PlacementError as exc:
+        print(f"{exc}\nnothing was written", file=sys.stderr)
+        return EXIT_USAGE
     for target in written:
-        print(f"wrote {target}")
+        print(f"wrote {_shown(target)}")
     print(
         f"\n{len(written)} artifacts from "
         f"{len(generation.generators)} generators"
@@ -237,7 +241,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
 
 def _diff(generation: api.Generation, out: pathlib.Path, rel: str) -> str:
     """Show how a file on disk differs from what the model produces."""
-    on_disk = api.read_committed(out / rel) or ""
+    on_disk = api.read_committed(generation.where(rel, out)) or ""
     return "".join(
         difflib.unified_diff(
             on_disk.splitlines(keepends=True),
@@ -259,16 +263,21 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if isinstance(generation, int):
         return generation
     out = pathlib.Path(args.out)
-    drift = api.compare(generation, out)
+    try:
+        drift = api.compare(generation, out)
+    except api.PlacementError as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_USAGE
     for rel in drift.changed:
-        print(f"{out / rel} differs")
+        print(f"{_shown(generation.where(rel, out))} differs")
         if args.diff:
             print(_diff(generation, out, rel), end="")
     for rel in drift.missing:
-        print(f"{out / rel} is missing")
+        print(f"{_shown(generation.where(rel, out))} is missing")
     for rel in drift.extra:
         # `generate` writes and never deletes, so it cannot fix this one.
-        print(f"{out / rel} is no longer generated; delete it")
+        where = _shown(generation.where(rel, out))
+        print(f"{where} is no longer generated; delete it")
     ran = f"from {len(generation.generators)} generators"
     codes = _stale_codes(
         _registry(args, pathlib.Path(args.model).parent).config

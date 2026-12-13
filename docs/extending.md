@@ -303,6 +303,15 @@ generation fail closed. Paths are declared up front so that two extensions
 claiming the same output file are caught at load rather than by one silently
 overwriting the other.
 
+A declared path is where the file goes under `--out` unless the project's
+`varda.toml` moves it with `[output]`, by the generator's name. A
+generator declaring several files is moved file by file, in
+`[output.<name>]`. Varda applies the move when it writes the file, so a
+generator returns the paths it declares and never needs to know where
+its output lands. Name a file for what it is, not for where it
+sits, and don't refer to another artifact by its path in what you write:
+after a move, that path is wrong.
+
 An extension that declares a **type** — not an annotation, an actual LinkML
 type a model will name as a range — puts it in a separate schema and points
 `Extension.types` at it. That schema, and only that schema, goes into the
