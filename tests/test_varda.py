@@ -66,7 +66,7 @@ import yaml
 from linkml_runtime.utils.schemaview import SchemaView
 from sqlalchemy.dialects import mssql as sa_mssql
 from sqlalchemy.dialects import postgresql as sa_postgresql
-from sqlalchemy.schema import CreateTable
+from sqlalchemy.schema import CreateSequence, CreateTable
 from sqlglot import expressions as sqlglot_exp
 
 from varda import (
@@ -7476,10 +7476,17 @@ def _sa_dialect(module: Any) -> Any:
     return factory()
 
 
-def _duckdb_catalog(con: duckdb.DuckDBPyConnection) -> tuple[Any, Any]:
-    """Read back what a database actually built, columns and constraints."""
+def _duckdb_catalog(con: duckdb.DuckDBPyConnection) -> tuple[Any, Any, Any]:
+    """Read back what a database actually built.
+
+    Columns with their defaults, constraints, and sequences. A default is
+    compared without its double quotes: the DDL quotes every identifier and
+    SQLAlchemy only the ones that need it, so `nextval('"mart"."s"')` and
+    `nextval('mart.s')` name one sequence.
+    """
     columns = con.execute(
-        "select table_name, column_name, data_type, is_nullable "
+        "select table_name, column_name, data_type, is_nullable, "
+        "replace(column_default, '\"', '') "
         "from information_schema.columns where table_schema = 'mart' "
         "order by table_name, column_name"
     ).fetchall()
@@ -7489,13 +7496,18 @@ def _duckdb_catalog(con: duckdb.DuckDBPyConnection) -> tuple[Any, Any]:
         "where schema_name = 'mart' "
         "order by table_name, constraint_type, 3"
     ).fetchall()
-    return columns, constraints
+    sequences = con.execute(
+        "select sequence_name, start_value, increment_by "
+        "from duckdb_sequences() where schema_name = 'mart' order by 1"
+    ).fetchall()
+    return columns, constraints, sequences
 
 
+@pytest.mark.parametrize("keys", gen_sql.KEY_MODES)
 @pytest.mark.parametrize("model", [RETAIL, SNOWFLAKE])
 @pytest.mark.parametrize("level", gen_sql.LEVELS)
 def test_the_module_and_the_ddl_build_the_same_database(
-    model: pathlib.Path, level: str, tmp_path: pathlib.Path
+    model: pathlib.Path, level: str, keys: str, tmp_path: pathlib.Path
 ) -> None:
     """The check the whole generator rests on.
 
@@ -7508,22 +7520,240 @@ def test_the_module_and_the_ddl_build_the_same_database(
     about what to emit — and one of them did. Under `none` a surrogate key
     keeps `NOT NULL`, and a model whose surrogate keys are not declared
     `required` was what told the two apart.
+
+    Every surrogate key mode, because a sequence is two more things the two
+    could disagree on: whether it exists, and whether the key defaults to it.
     """
     loaded = load(model)
     module = _module(
-        gen_sqlalchemy.generate(loaded, "mart", level),
+        gen_sqlalchemy.generate(loaded, "mart", level, keys),
         tmp_path,
-        f"mart_{level}",
+        f"mart_{level}_{keys}",
     )
     theirs = duckdb.connect()
-    theirs.execute(generate_sql(loaded, "mart", "duckdb", level))
+    theirs.execute(generate_sql(loaded, "mart", "duckdb", level, keys))
     ours = duckdb.connect()
     ours.execute("CREATE SCHEMA mart;")
+    dialect = _sa_dialect(sa_postgresql)
+    drawn = {
+        column.default.name: column.default
+        for table in module.metadata.sorted_tables
+        for column in table.columns
+        if isinstance(column.default, sa.Sequence)
+    }
+    assert bool(drawn) == (keys == "sequence")
+    for sequence in drawn.values():
+        ours.execute(str(CreateSequence(sequence).compile(dialect=dialect)))
     for table in module.metadata.sorted_tables:
-        ours.execute(
-            str(CreateTable(table).compile(dialect=_sa_dialect(sa_postgresql)))
-        )
+        ours.execute(str(CreateTable(table).compile(dialect=dialect)))
     assert _duckdb_catalog(theirs) == _duckdb_catalog(ours)
+
+
+def _sequenced_table() -> dict[str, Any]:
+    """Build a type-2 dimension whose key is named as an adopted mart's.
+
+    `id` is what PostgreSQL's serial columns are called, so `dim_thing_id_seq`
+    is what a database built that way already holds. The durable key is
+    there because it must not draw from anything.
+    """
+    table = versioned(
+        valid_from=_col("VALID_FROM"),
+        valid_to=_col("VALID_TO"),
+        is_current=_col("CURRENT_FLAG", "boolean"),
+        d_durable={
+            "range": "integer",
+            "required": True,
+            "annotations": {"varda:role": "DURABLE_KEY"},
+        },
+    )
+    table["attributes"]["d_key"]["annotations"]["varda:physical_name"] = "id"
+    # A length, or SQL Server refuses to generate a bare VARCHAR.
+    table["attributes"]["d_id"]["annotations"]["varda:max_length"] = 40
+    return table
+
+
+def _sequenced(tmp_path: pathlib.Path) -> Model:
+    """Load :func:`_sequenced_table` alone."""
+    return build(tmp_path, {"DimThing": _sequenced_table()})
+
+
+def test_a_sequence_assigns_a_key_the_load_leaves_out(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A default, not an identity: a key the load gives is kept.
+
+    An unknown-member row at `-1`, which V408 asks for, and a date
+    dimension keyed `20240101` both give their own. Only the surrogate key
+    draws: a durable key is shared by a member's versions, and a default
+    would give each version its own.
+    """
+    model = _sequenced(tmp_path)
+    assert gen_sql.sequences(model, "loader") == {}
+    ddl = generate_sql(model, "mart", "duckdb", keys="sequence")
+    assert "-- Surrogate keys: sequence" in ddl
+    con = duckdb.connect()
+    con.execute(ddl)
+    keyless = (
+        "insert into mart.dim_thing "
+        "(d_id, d_durable, valid_from, is_current) values "
+        "(?, 7, timestamp '2026-01-01', true)"
+    )
+    con.execute(keyless, ["a"])
+    con.execute(
+        "insert into mart.dim_thing "
+        "(id, d_id, d_durable, valid_from, is_current) values "
+        "(-1, 'unknown', -1, timestamp '1900-01-01', true)"
+    )
+    con.execute(keyless, ["b"])
+    assert con.execute(
+        "select id, d_id from mart.dim_thing order by id"
+    ).fetchall() == [(-1, "unknown"), (1, "a"), (2, "b")]
+    defaults = dict(
+        con.execute(
+            "select column_name, column_default from "
+            "information_schema.columns where table_name = 'dim_thing'"
+        ).fetchall()
+    )
+    assert defaults["id"] == """nextval('"mart"."dim_thing_id_seq"')"""
+    assert defaults["d_durable"] is None
+
+
+@pytest.mark.parametrize(
+    ("dialect", "expected"),
+    [
+        (
+            "postgres",
+            """DEFAULT nextval('"mart"."dim_thing_id_seq"') PRIMARY""",
+        ),
+        ("snowflake", 'DEFAULT "mart"."dim_thing_id_seq".NEXTVAL PRIMARY'),
+        (
+            "sqlserver",
+            'DEFAULT NEXT VALUE FOR "mart"."dim_thing_id_seq" PRIMARY',
+        ),
+    ],
+)
+def test_each_dialect_spells_the_next_value_its_own_way(
+    tmp_path: pathlib.Path, dialect: str, expected: str
+) -> None:
+    """`nextval` takes a name as text; the other two do not.
+
+    Only DuckDB's is executed here, so the others are pinned as written and
+    their `START WITH 1` with them: SQL Server's sequence otherwise starts
+    at the least value its type holds.
+    """
+    ddl = generate_sql(_sequenced(tmp_path), "mart", dialect, keys="sequence")
+    assert 'CREATE SEQUENCE "mart"."dim_thing_id_seq" START WITH 1;' in ddl
+    assert expected in ddl
+
+
+def test_a_sequence_may_not_take_a_tables_name(tmp_path: pathlib.Path) -> None:
+    """A sequence and a table share one namespace in PostgreSQL.
+
+    The DDL would stop at the second of them, so generation stops first.
+    """
+    taken = dimension()
+    taken["annotations"]["varda:physical_name"] = "dim_thing_d_key_seq"
+    model = build(tmp_path, {"DimThing": dimension(), "DimOther": taken})
+    with pytest.raises(
+        GenerationError, match="already table dim_thing_d_key_seq"
+    ):
+        generate_sql(model, keys="sequence")
+    with pytest.raises(GenerationError, match="Known modes: loader, sequence"):
+        generate_sql(model, keys="identity")
+
+
+def test_the_module_draws_keys_on_a_database_it_did_not_create(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A mart adopted from a running DuckDB, whose sequences already count.
+
+    `create_all` creates what is missing and alters nothing, so an existing
+    table has no database default, and with `server_default` alone
+    SQLAlchemy leaves the key out of the insert and `NOT NULL` refuses it.
+    The column's own default draws from the sequence instead — the one that
+    was there, from where it had got to. A table the module does create
+    gets the database default too, for a loader that is not SQLAlchemy.
+    """
+    # Not `mart.duckdb`: DuckDB names the catalog after the file, and one
+    # named as the schema makes every `mart.` ambiguous.
+    path = tmp_path / "adopted.duckdb"
+    con = duckdb.connect(str(path))
+    con.execute(
+        "create schema mart; "
+        "create sequence mart.dim_thing_id_seq start with 1; "
+        "create table mart.dim_thing (id integer primary key, "
+        "d_id varchar not null, d_durable integer not null, "
+        "valid_from timestamp not null, valid_to timestamp, "
+        "is_current boolean not null)"
+    )
+    for name in ("a", "b", "c"):
+        con.execute(
+            "insert into mart.dim_thing values "
+            "(nextval('mart.dim_thing_id_seq'), ?, 1, now(), null, true)",
+            [name],
+        )
+    con.close()
+
+    other = dimension()
+    other["attributes"]["d_key"]["annotations"]["varda:physical_name"] = "id"
+    model = build(tmp_path, {"DimThing": _sequenced_table(), "DimOther": other})
+    source = gen_sqlalchemy.generate(model, keys="sequence")
+    module = _module(source, tmp_path, "adopted")
+    engine = sa.create_engine(f"duckdb:///{path}")
+    try:
+        module.metadata.create_all(engine)
+        thing = module.metadata.tables["mart.dim_thing"]
+        other_table = module.metadata.tables["mart.dim_other"]
+        with engine.begin() as db:
+            db.execute(
+                thing.insert().values(
+                    d_id="d",
+                    d_durable=1,
+                    valid_from=dt.datetime(2026, 1, 1),
+                    is_current=True,
+                )
+            )
+            db.execute(other_table.insert().values(d_id="x"))
+            ids = db.execute(sa.select(thing.c.id).order_by(thing.c.id))
+            assert list(ids.scalars()) == [1, 2, 3, 4]
+    finally:
+        engine.dispose()
+    con = duckdb.connect(str(path))
+    con.execute("insert into mart.dim_other (d_id) values ('raw')")
+    assert con.execute(
+        "select id, d_id from mart.dim_other order by id"
+    ).fetchall() == [(1, "x"), (2, "raw")]
+
+
+def test_the_module_says_it_needs_sequences(tmp_path: pathlib.Path) -> None:
+    """The one choice that costs the module an engine, said where it is read.
+
+    SQLAlchemy cannot create a table whose default is a sequence on an
+    engine without them; SQLite is the one in every Python.
+    """
+    model = _sequenced(tmp_path)
+    loader = gen_sqlalchemy.generate(model)
+    assert "Surrogate keys: loader" in loader
+    assert "sa.Sequence" not in loader
+    source = gen_sqlalchemy.generate(model, keys="sequence")
+    assert "Surrogate keys: sequence" in source
+    assert "SQLite, MySQL" in source
+    module = _module(source, tmp_path, "needs_sequences")
+    module.metadata.schema = None
+    with pytest.raises(NotImplementedError, match="sequence"):
+        module.metadata.create_all(sa.create_engine("sqlite://"))
+
+
+def test_the_cli_asks_for_sequences(tmp_path: pathlib.Path) -> None:
+    """One flag, read by both generators, so the two cannot disagree."""
+    out = tmp_path / "out"
+    args = ["generate", str(RETAIL), "--out", str(out)]
+    assert cli.main([*args, "--surrogate-keys", "sequence"]) == 0
+    sql = (out / "sql" / "mart.sql").read_text(encoding="utf-8")
+    module = (out / "python" / "mart.py").read_text(encoding="utf-8")
+    assert 'CREATE SEQUENCE "mart"."dim_date_date_key_seq"' in sql
+    assert "dim_date_date_key_seq = sa.Sequence(" in module
+    assert cli.main([*args, "--surrogate-keys", "identity"]) != 0
 
 
 def test_the_type_tables_cover_the_same_ranges() -> None:
@@ -7919,18 +8149,20 @@ def test_a_description_becomes_a_database_comment(
     assert any("COMMENT ON COLUMN mart.dim_customer" in c for c in comments)
 
 
+@pytest.mark.parametrize("keys", gen_sql.KEY_MODES)
 def test_the_emitted_module_is_already_formatted(
-    tmp_path: pathlib.Path,
+    tmp_path: pathlib.Path, keys: str
 ) -> None:
     """Generated Python is read by people and lands in somebody's repository.
 
     A module that reformats on its reader's first commit produces a diff
     nobody asked for, so the generator emits what `ruff format` would. The
     drill paths of the date dimension are what force the wrapping: written
-    flat they run to 192 columns.
+    flat they run to 192 columns. Under each key mode, because a sequence
+    is a statement of its own ahead of its table.
     """
     loaded = load(RETAIL)
-    source = gen_sqlalchemy.generate(loaded)
+    source = gen_sqlalchemy.generate(loaded, keys=keys)
     assert max(len(line) for line in source.splitlines()) <= 80
     written = tmp_path / "mart.py"
     written.write_text(source, encoding="utf-8")

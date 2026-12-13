@@ -71,6 +71,11 @@ dev = [
     # foreign key target both read fine and both fail in a database.
     # DuckDB is one wheel with no server, so the check costs a second.
     "duckdb>=1.0",
+    # SQLAlchemy's DuckDB driver, for the one check that needs SQLAlchemy
+    # to talk to a database that already exists rather than compile against
+    # one: a sequence-drawn surrogate key on a table `create_all` did not
+    # create, which is how a mart adopted from a running DuckDB looks.
+    "duckdb-engine>=0.17",
     # Cross-checks the dialect tables. DuckDB is the only engine the suite
     # can execute, so the other three would otherwise be lookup tables
     # nobody has ever run — which is how `TIMESTAMP` came to be emitted for

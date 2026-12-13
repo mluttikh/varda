@@ -41,14 +41,14 @@ reason the core can stay small enough to be correct.
 | `snapshot.py` | ~790 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
 | `analysis.py` | ~375 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
 | `_linkml.py` | ~610 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
-| `ext.py` | ~525 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
+| `ext.py` | ~530 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions and malformed generator settings are refused. |
 | `api.py` | ~410 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
 | `rules.py` | ~2955 | The 78 core rules. |
-| `gen_sql.py` | ~620 | SQL DDL, the dialects it is spelled in, and how much of it the database is asked to police. |
+| `gen_sql.py` | ~725 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, and who assigns a surrogate key. |
 | `gen_docs.py` | ~255 | Markdown reference. |
-| `gen_sqlalchemy.py` | ~630 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
+| `gen_sqlalchemy.py` | ~735 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
 | `gen_assertions.py` | ~215 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_bindings.py` | ~275 | The binding manifest, `bindings.json`: what each table and column means, for the ontology's side to read. |
@@ -60,10 +60,10 @@ reason the core can stay small enough to be correct.
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
 | `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
-| `cli.py` | ~945 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
+| `cli.py` | ~960 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**14,121 lines of source**: 8,637 of code, 2,645 of docstrings, 845 of
-comment, 1,994 blank. The prose share is deliberate and is house style —
+**14,333 lines of source**: 8,768 of code, 2,670 of docstrings, 885 of
+comment, 2,010 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 20 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 647 tests in 11,868 lines.
+importable is kept to what is meant to be imported. And 662 tests in 12,100 lines.
 
 ### The five seams
 
@@ -673,6 +673,28 @@ as a call to `datetime` the module does not import.
 *`test_the_info_contract_is_written_down`*,
 *`test_an_extensions_annotations_reach_info`*,
 *`test_info_names_what_the_database_holds`*
+
+**Unreleased — a key the database assigns.** `--surrogate-keys sequence`,
+read by `sql` and `sqlalchemy` from `Options.surrogate_keys` so the two
+cannot disagree, gives each surrogate key a sequence named
+`<table>_<column>_seq` and makes it the key's default: `CREATE SEQUENCE …
+START WITH 1` ahead of the table, and `nextval`, `NEXT VALUE FOR` or
+`.NEXTVAL` as the dialect spells it. `loader` stays the default. A
+default rather than an identity column, because DuckDB has none and SQL
+Server's refuses a key it did not assign — which an unknown-member row at
+`-1` and a date key `20240101` both are. The derived name is PostgreSQL's
+own for a serial column, so a mart adopted from a database built that way
+meets the sequences it already has; a name that another table already has
+stops generation. The module names the sequence as the column's default as
+well as its `server_default`, because `create_all` alters no existing
+table and an adopted table has no database default — held by a test that
+adopts a DuckDB whose sequence has already counted, through
+`duckdb-engine`, now a dev dependency. A durable key never draws. Every
+header names the mode, and the module's says that an engine without
+sequences, such as SQLite, cannot create its tables in this mode.
+*`test_the_module_draws_keys_on_a_database_it_did_not_create`*,
+*`test_a_sequence_assigns_a_key_the_load_leaves_out`*,
+*`test_the_module_and_the_ddl_build_the_same_database`*
 
 ### Next, in the order it is worth doing
 

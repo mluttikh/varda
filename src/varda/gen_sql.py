@@ -104,6 +104,11 @@ class Dialect:
     #: an enum column's code list is left to `assertions.sql`, and the DDL
     #: says so beneath the table.
     checks: bool = True
+    #: The expression that draws a sequence's next value, given `{name}`,
+    #: the sequence as a qualified identifier, and `{literal}`, the same as
+    #: a string. PostgreSQL's `nextval` takes the name as text; DuckDB
+    #: follows it.
+    next_value: str = "nextval({literal})"
 
     def type_of(self, rng: str) -> str | None:
         """Give this dialect's name for a range, or ``None`` if it has none."""
@@ -133,7 +138,15 @@ DIALECTS: dict[str, Dialect] = {
     #
     # It has no `CHECK` constraint at all — not unenforced, absent — so an
     # enum column's code list goes to `assertions.sql` at every level.
-    "snowflake": Dialect("snowflake", unenforced="RELY", checks=False),
+    #
+    # A sequence's next value is a pseudo-column of the sequence rather
+    # than a function given its name.
+    "snowflake": Dialect(
+        "snowflake",
+        unenforced="RELY",
+        checks=False,
+        next_value="{name}.NEXTVAL",
+    ),
     "sqlserver": Dialect(
         "sqlserver",
         types={
@@ -157,6 +170,7 @@ DIALECTS: dict[str, Dialect] = {
         # express two depths of quoting.
         create_schema="IF SCHEMA_ID({literal}) IS NULL EXEC({exec_body});",
         sizes_strings=True,
+        next_value="NEXT VALUE FOR {name}",
     ),
 }
 
@@ -255,6 +269,62 @@ def enforcement(level: str, sql: Dialect) -> Enforcement:
     return Enforcement(
         keys=True, unique=False, references=False, documented=True
     )
+
+
+#: Who assigns a surrogate key's value, the default first.
+#:
+#: `loader` is the dimensional default and what Varda assumed before there
+#: was a choice: the load assigns each key, and a row arriving without one
+#: is refused by `NOT NULL` rather than quietly given one.
+#:
+#: `sequence` gives every surrogate key a sequence of its own, named
+#: `<table>_<column>_seq` — PostgreSQL's own name for a serial column's, so
+#: a database built that way is met rather than duplicated — and makes the
+#: sequence the column's default. A default, not an identity: a key the
+#: load does give is kept, which is what an unknown-member row at `-1`
+#: (V408) and a date dimension keyed `20240101` both need. A sequence
+#: rather than an identity column because DuckDB has no identity column at
+#: all, and SQL Server's refuses a key it did not assign; every dialect
+#: here has sequences.
+#:
+#: Only a surrogate key. A durable key is shared by every version of a
+#: type-2 member, and a default would give each version its own.
+KEY_MODES = ("loader", "sequence")
+
+#: The mode assumed when none is named.
+DEFAULT_KEYS = "loader"
+
+
+def sequences(model: Model, keys: str) -> dict[Column, str]:
+    """Name the sequence each surrogate key draws from, or none.
+
+    Empty under `loader`. Raises listing the modes for one Varda does not
+    know, and naming both when a sequence would take a name a table or
+    another sequence already has: in PostgreSQL a sequence and a table
+    share one namespace, so the DDL would stop at the second.
+    """
+    if keys not in KEY_MODES:
+        known = ", ".join(KEY_MODES)
+        msg = f"unknown surrogate key mode {keys!r}. Known modes: {known}"
+        raise GenerationError(msg)
+    if keys == "loader":
+        return {}
+    taken = {t.physical: f"table {t.physical}" for t in model.tables}
+    out: dict[Column, str] = {}
+    for table in model.tables:
+        for column in table.columns:
+            if column.role != ColumnRole.SURROGATE_KEY:
+                continue
+            name = f"{table.physical}_{column.physical}_seq"
+            if name in taken:
+                msg = (
+                    f"{column}: its sequence would be named {name!r}, "
+                    f"which is already {taken[name]}"
+                )
+                raise GenerationError(msg)
+            taken[name] = f"the sequence of {column}"
+            out[column] = name
+    return out
 
 
 def dialect(name: str) -> Dialect:
@@ -393,7 +463,9 @@ def _ordered(model: Model, *, references: bool) -> tuple[Table, ...]:
     return analysis.creation_order(model)
 
 
-def _column_line(column: Column, sql: Dialect, rule: Enforcement) -> str:
+def _column_line(
+    column: Column, sql: Dialect, rule: Enforcement, default: str | None
+) -> str:
     """Render one column, with whatever the level lets it carry.
 
     `NOT NULL` is not conditional. It is not a claim about which rows go
@@ -402,8 +474,13 @@ def _column_line(column: Column, sql: Dialect, rule: Enforcement) -> str:
     means. A surrogate key that loses its `PRIMARY KEY` under `none` picks
     `NOT NULL` up instead, because half of what a primary key says is that
     the column is populated and that half is free.
+
+    ``default`` is the expression a surrogate key draws its value from, or
+    ``None`` where the loader assigns it.
     """
     parts = [f"    {quoted(column.physical)}", sql_type(column, sql)]
+    if default is not None:
+        parts.append(f"DEFAULT {default}")
     if column.role == ColumnRole.SURROGATE_KEY:
         parts.append(f"PRIMARY KEY{rule.suffix}" if rule.keys else "NOT NULL")
     elif column.required:
@@ -558,9 +635,30 @@ def _unchecked(table: Table, sql: Dialect, rule: Enforcement) -> list[str]:
     return out
 
 
-def _table(table: Table, schema: str, sql: Dialect, rule: Enforcement) -> str:
-    """Render one CREATE TABLE, with its grain as a comment."""
+def _table(
+    table: Table,
+    schema: str,
+    sql: Dialect,
+    rule: Enforcement,
+    drawn: Mapping[Column, str],
+) -> str:
+    """Render one CREATE TABLE, with its grain as a comment.
+
+    Preceded by the sequences its surrogate keys draw from, if any, which
+    must exist before a default can name them.
+    """
     lines: list[str] = []
+    defaults: dict[Column, str] = {}
+    for column in table.columns:
+        if column not in drawn:
+            continue
+        name = f"{quoted(schema)}.{quoted(drawn[column])}"
+        # START WITH said, because SQL Server's sequence otherwise starts at
+        # the smallest value its type holds: -2147483648, then upwards.
+        lines.append(f"CREATE SEQUENCE {name} START WITH 1;")
+        defaults[column] = sql.next_value.format(
+            name=name, literal=literal(name)
+        )
     if table.description:
         lines += _comment(table.description)
     if table.grain_statement:
@@ -569,7 +667,7 @@ def _table(table: Table, schema: str, sql: Dialect, rule: Enforcement) -> str:
         lines += _comment(table.scd, "Slowly-changing: ")
     lines.append(f"CREATE TABLE {quoted(schema)}.{quoted(table.physical)} (")
 
-    body = [_column_line(c, sql, rule) for c in table.columns]
+    body = [_column_line(c, sql, rule, defaults.get(c)) for c in table.columns]
     body += [f"    {claim}" for claim in _claims(table, schema, rule, sql)]
 
     lines.append(",\n".join(body))
@@ -585,10 +683,12 @@ def generate(
     schema: str = "mart",
     dialect_name: str = DEFAULT_DIALECT,
     level: str = DEFAULT_LEVEL,
+    keys: str = DEFAULT_KEYS,
 ) -> str:
     """Render the whole model as one runnable DDL script."""
     sql = dialect(dialect_name)
     rule = enforcement(level, sql)
+    drawn = sequences(model, keys)
     name = quoted(schema)
     header = [
         "-- Generated by varda. Do not edit.",
@@ -598,6 +698,7 @@ def generate(
         # which mode produced the file only when the mode is unusual is one
         # a reader cannot trust when it is silent.
         f"-- Constraints: {level}",
+        f"-- Surrogate keys: {keys}",
         "",
         sql.create_schema.format(
             quoted=name,
@@ -608,7 +709,7 @@ def generate(
         "",
     ]
     tables = _ordered(model, references=rule.references)
-    blocks = [_table(t, schema, sql, rule) for t in tables]
+    blocks = [_table(t, schema, sql, rule, drawn) for t in tables]
     return "\n".join(header) + "\n\n".join(blocks) + "\n"
 
 
@@ -617,6 +718,10 @@ def run(ctx: Context) -> dict[str, str]:
     opts = ctx.options
     return {
         "sql/mart.sql": generate(
-            ctx.model, opts.schema, opts.dialect, opts.constraints
+            ctx.model,
+            opts.schema,
+            opts.dialect,
+            opts.constraints,
+            opts.surrogate_keys,
         )
     }

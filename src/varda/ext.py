@@ -363,11 +363,11 @@ class Report:
 class Options:
     """How a run asks for its artifacts, as opposed to what they are of.
 
-    ``dialect`` and ``constraints`` are names rather than types, so that
-    this module stays free of SQL: the SQL generator owns the dialects and
-    the levels and looks these up, an extension's own SQL generator may know
-    engines the core does not, and a generator emitting something other than
-    DDL is free to ignore both.
+    ``dialect``, ``constraints`` and ``surrogate_keys`` are names rather
+    than types, so that this module stays free of SQL: the SQL generator
+    owns the dialects, the levels and the key modes and looks these up, an
+    extension's own SQL generator may know engines the core does not, and a
+    generator emitting something other than DDL is free to ignore all three.
     """
 
     schema: str = "mart"
@@ -376,6 +376,9 @@ class Options:
     #: How much of the model the database is asked to police — one of
     #: `enforced`, `asserted`, `none`.
     constraints: str = "enforced"
+    #: Who assigns a surrogate key's value — `loader`, or `sequence` for a
+    #: database sequence the key draws from by default.
+    surrogate_keys: str = "loader"
 
 
 #: A value a generator's setting may hold: what a TOML scalar reads as.

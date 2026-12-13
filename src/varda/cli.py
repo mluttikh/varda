@@ -43,6 +43,11 @@ def _levels() -> str:
     return ", ".join(gen_sql.LEVELS)
 
 
+def _key_modes() -> str:
+    """Name the surrogate key modes, for the flag's help text."""
+    return ", ".join(gen_sql.KEY_MODES)
+
+
 def _registry(
     args: argparse.Namespace, start: pathlib.Path | None = None
 ) -> Registry:
@@ -169,6 +174,7 @@ def _generation(args: argparse.Namespace) -> api.Generation | int:
         schema=args.schema,
         dialect=args.dialect,
         constraints=args.constraints,
+        surrogate_keys=args.surrogate_keys,
     )
     try:
         generation = api.generate(
@@ -692,6 +698,16 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
         help=(
             f"how much the database is asked to police ({_levels()}); "
             f"weaker levels move the claims into sql/assertions.sql"
+        ),
+    )
+    # Not `choices`, for the same reason.
+    parser.add_argument(
+        "--surrogate-keys",
+        default=gen_sql.DEFAULT_KEYS,
+        metavar="MODE",
+        help=(
+            f"who assigns a surrogate key's value ({_key_modes()}); "
+            f"sequence gives each one a database sequence as its default"
         ),
     )
     parser.add_argument(
