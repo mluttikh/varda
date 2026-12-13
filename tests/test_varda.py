@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import datetime as dt
 import decimal
 import importlib
 import importlib.metadata
@@ -6917,7 +6918,7 @@ def test_a_tree_and_its_closure_are_read(tmp_path: pathlib.Path) -> None:
     source = gen_sqlalchemy.generate(model)
     assert '"kind": "PARENT_CHILD"' in source
     assert '"parent": "boss_key"' in source
-    assert '"bridge": "BridgeOrg"' in source
+    assert '"bridge": "bridge_org"' in source
     assert '"strict"' not in source
 
 
@@ -7638,24 +7639,213 @@ def test_the_module_names_no_database() -> None:
     assert "sql/mart.sql" in source
 
 
-def test_a_weaker_level_records_the_claims_it_drops(
-    tmp_path: pathlib.Path,
+@pytest.mark.parametrize("level", ["enforced", "asserted", "none"])
+def test_the_unique_claims_are_in_info_at_every_level(
+    tmp_path: pathlib.Path, level: str
 ) -> None:
     """A claim that vanishes without a word is one nobody knows is made.
 
-    The DDL writes them into a comment block. Here they are data, which is
-    the one place this module has to put them — and the more useful of the
-    two, since a consumer can read it.
+    `unique_unenforced` held them only under `asserted`: under `enforced` a
+    consumer read `UniqueConstraint`s instead, and under `none` nothing in
+    the module said them at all. One key at every level is one place to
+    read, whatever the database was asked to police.
     """
     loaded = load(RETAIL)
     module = _module(
-        gen_sqlalchemy.generate(loaded, "mart", "asserted"),
+        gen_sqlalchemy.generate(loaded, "mart", level),
         tmp_path,
-        "asserted_claims",
+        f"claims_{level}",
     )
     bridge = module.metadata.tables["mart.bridge_customer_segment"]
-    assert not bridge.constraints - {bridge.primary_key}
-    assert bridge.info["unique_unenforced"] == [["customer_key", "segment_key"]]
+    assert bridge.info["unique_keys"] == [["customer_key", "segment_key"]]
+    declared = bridge.constraints - {bridge.primary_key}
+    assert bool(declared) == (level == "enforced")
+
+
+def test_info_names_what_the_database_holds(tmp_path: pathlib.Path) -> None:
+    """Every table and column in `info` is named as the `sa.Table` is.
+
+    `grain` named model columns and `unique_unenforced` physical ones in
+    the same mapping, and `references` named the model's class: under the
+    weaker levels there is no `ForeignKey`, and a consumer holding
+    `dim_thing` could not tell it was `DimThing` without Varda's naming
+    rule. `references` stays the model's name; the physical table and the
+    column the join lands on are beside it.
+    """
+    fact = {
+        "annotations": {
+            "varda:role": "FACT",
+            "varda:fact_type": "PERIODIC_SNAPSHOT",
+            "varda:grain": ["d_key", "day_key"],
+        },
+        "attributes": {
+            "d_key": {
+                "range": "integer",
+                "required": True,
+                "annotations": {
+                    "varda:role": "FOREIGN_KEY",
+                    "varda:references": "DimThing",
+                    "varda:physical_name": "thing_ref",
+                },
+            },
+            "day_key": {
+                "range": "integer",
+                "required": True,
+                "annotations": {
+                    "varda:role": "DEGENERATE",
+                    "varda:physical_name": "snapshot_day",
+                },
+            },
+            "balance": {
+                "range": "decimal",
+                "annotations": {
+                    "varda:role": "MEASURE",
+                    "varda:additivity": "SEMI_ADDITIVE",
+                    "varda:semi_additive_over": "day_key",
+                    "varda:semi_additive_aggregate": "LAST",
+                },
+            },
+        },
+    }
+    model = build(tmp_path, {"DimThing": dimension(), "FctThing": fact})
+    module = _module(
+        gen_sqlalchemy.generate(model, "mart", "asserted"), tmp_path, "named"
+    )
+    table = module.metadata.tables["mart.fct_thing"]
+    assert table.info["grain"] == ["thing_ref", "snapshot_day"]
+    assert table.info["unique_keys"] == [["thing_ref", "snapshot_day"]]
+    key = table.c["thing_ref"]
+    assert not key.foreign_keys
+    assert key.info["references"] == "DimThing"
+    assert key.info["referenced_table"] == "dim_thing"
+    assert key.info["referenced_column"] == "d_key"
+    assert table.c["balance"].info["semi_additive_over"] == ["snapshot_day"]
+
+
+_GOV_PROFILE = """
+    id: https://example.org/gov
+    name: gov
+    prefixes:
+      linkml: https://w3id.org/linkml/
+      gov: https://example.org/gov/
+    default_prefix: gov
+    default_range: string
+    imports: [linkml:types]
+    classes:
+      GovTableAnnotations:
+        annotations:
+          gov:applies_to: table
+        attributes:
+          source: {}
+          reviewed_on: {range: date}
+          stewards: {multivalued: true}
+      GovColumnAnnotations:
+        annotations:
+          gov:applies_to: column
+        attributes:
+          classification: {}
+"""
+
+_UNIT_PROFILE = """
+    id: https://example.org/unit
+    name: unit
+    prefixes:
+      linkml: https://w3id.org/linkml/
+      unit: https://example.org/unit/
+    default_prefix: unit
+    default_range: string
+    imports: [linkml:types]
+    classes:
+      UnitColumnAnnotations:
+        annotations:
+          unit:applies_to: column
+        attributes:
+          system: {}
+"""
+
+
+def _governed(tmp_path: pathlib.Path) -> Any:
+    """Import the module for a dimension that two extensions annotate."""
+    exts = []
+    for prefix, profile in (("gov", _GOV_PROFILE), ("unit", _UNIT_PROFILE)):
+        path = tmp_path / f"{prefix}.yaml"
+        path.write_text(textwrap.dedent(profile).strip(), encoding="utf-8")
+        exts.append(_bare(prefix, prefix, profile=path))
+    table = dimension()
+    table["annotations"].update(
+        {
+            "gov:source": "crm.customers",
+            "gov:reviewed_on": dt.date(2026, 11, 30),
+            "gov:stewards": ["ana", "bo"],
+            # A prefix nothing installed owns: V003's warning, not contract.
+            "elsewhere:note": "not ours to publish",
+        }
+    )
+    table["attributes"]["d_id"]["unit"] = {"symbol": "EUR"}
+    d_id = table["attributes"]["d_id"]["annotations"]
+    d_id["gov:classification"] = "internal"
+    d_id["unit:system"] = "ISO 4217"
+    model = build(tmp_path, {"DimThing": table}, extensions=exts)
+    return _module(gen_sqlalchemy.generate(model), tmp_path, "governed")
+
+
+def test_an_extensions_annotations_reach_info(tmp_path: pathlib.Path) -> None:
+    """Varda's own annotations reached runtime and an extension's could not.
+
+    An extension may add a generator but not write into this module, so the
+    core held a privilege the mechanism did not offer (I3). Each extension
+    has its own mapping under `extensions`, sorted, and an unquoted YAML
+    date, whose `repr` is a call to a module the file does not import, is
+    written as ISO 8601 text.
+    """
+    table = _governed(tmp_path).metadata.tables["mart.dim_thing"]
+    assert table.info["extensions"] == {
+        "gov": {
+            "reviewed_on": "2026-11-30",
+            "source": "crm.customers",
+            "stewards": ["ana", "bo"],
+        }
+    }
+    assert table.c["d_id"].info["extensions"]["gov"] == {
+        "classification": "internal"
+    }
+    assert "extensions" not in table.c["d_key"].info
+
+
+def test_a_value_with_no_literal_is_refused() -> None:
+    """A YAML `.nan` would be written as `nan`, a name the module lacks."""
+    with pytest.raises(GenerationError, match="no literal"):
+        gen_sqlalchemy._data([1.0, float("nan")], "DimThing: gov:score")
+
+
+def test_an_extensions_prefix_cannot_take_a_varda_key(
+    tmp_path: pathlib.Path,
+) -> None:
+    """`unit` is a legal prefix, and Varda's `unit` is a key consumers read.
+
+    At the top level, the prefix would overwrite it. Nested, it cannot:
+    Varda owns the top level, and each prefix one mapping under it.
+    """
+    column = _governed(tmp_path).metadata.tables["mart.dim_thing"].c["d_id"]
+    assert column.info["unit"] == "EUR"
+    assert column.info["extensions"]["unit"] == {"system": "ISO 4217"}
+
+
+def test_the_info_contract_is_written_down() -> None:
+    """`docs/sqlalchemy-info.md` names exactly the keys the module writes.
+
+    A contract a consumer relies on and nothing checks is a guess with a
+    page number. A key added to the generator and not the page, or the
+    reverse, fails here.
+    """
+    page = (ROOT / "docs" / "sqlalchemy-info.md").read_text(encoding="utf-8")
+    for heading, keys in (
+        ("## On a table", gen_sqlalchemy.TABLE_INFO),
+        ("## On a column", gen_sqlalchemy.COLUMN_INFO),
+    ):
+        section = page.split(heading, 1)[1].split("\n## ", 1)[0]
+        documented = re.findall(r"^\| `(\w+)` \|", section, re.MULTILINE)
+        assert documented == list(keys), heading
 
 
 def test_a_surrogate_key_is_not_generated_by_the_database(
@@ -9350,9 +9540,11 @@ def test_the_sqlalchemy_module_checks_the_codes(tmp_path: pathlib.Path) -> None:
         con.execute(table.insert().values(d_key=1, d_id="a", mode="SEA"))
     with pytest.raises(sa.exc.IntegrityError), engine.begin() as con:
         con.execute(table.insert().values(d_key=2, d_id="b", mode="BIKE"))
-    asserted = gen_sqlalchemy.generate(model, level="asserted")
-    assert "CheckConstraint" not in asserted
-    assert '"codes_unenforced": ["mode"]' in asserted
+    assert '"codes_unenforced"' not in gen_sqlalchemy.generate(model)
+    for level in ("asserted", "none"):
+        weaker = gen_sqlalchemy.generate(model, level=level)
+        assert "CheckConstraint" not in weaker
+        assert '"codes_unenforced": ["mode"]' in weaker, level
 
 
 # ---------------------------------------------------------------------------

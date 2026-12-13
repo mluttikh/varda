@@ -104,6 +104,7 @@ nav:
       - Vocabulary: reference/vocabulary.md
       - Rules: reference/rules.md
       - Command line: reference/cli.md
+      - SQLAlchemy info: sqlalchemy-info.md
   - Extending: extending.md
   - Design notes: design.md
 
