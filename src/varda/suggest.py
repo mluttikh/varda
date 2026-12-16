@@ -8,14 +8,15 @@ gave no reason not to, with ``varda:unbound``), looks for what it means:
 - **A foreign key** joining a table whose rows are a class: the ontology's
   relationship from this table's class to that one. ``carrier_key`` in a
   table of Shipments, joining the Carriers, is *has carrier*.
-- **Names**, read as words (``total_gross_weight_kg`` is *total gross
-  weight*, the unit left out): a table whose name is a class's is that
-  class (``class_uri``); one whose name is a term's, or a synonym's, is
-  about that term (``exact_mappings``); a table of ``… type`` lists kinds of
-  a term. A column whose name is a property's holds that property
-  (``slot_uri``), checked against the property's domain and its kind of
-  value. A name with more in it than the ontology's — *total* gross weight,
-  inventory *snapshot* — is a close match (``close_mappings``).
+- **Names**, read as words (``total_gross_weight_kg`` is *total gross weight*,
+  the unit left out): a table whose name is a class's is that class
+  (``class_uri``); one whose name is a term's, a synonym's or a search-only
+  name's (``searchNames``: misspellings and other words people search with) is
+  about that term (``exact_mappings``); a table of ``… type`` lists kinds of a
+  term. A column whose name is a property's holds that property
+  (``slot_uri``), checked against the property's domain and its kind of value.
+  A name with more in it than the ontology's — *total* gross weight, inventory
+  *snapshot* — is a close match (``close_mappings``).
 - **What every table has**: a natural key is the row's identifier
   (``dcterms:identifier``), a ``…_name`` its label (``rdfs:label``), a
   ``…_description`` its description (``dcterms:description``).
@@ -218,12 +219,16 @@ class Entity:
     iri: str
     kind: str
     raw: Mapping[str, Any]
-    #: The words of its name, its synonyms and its IRI's local name.
+    #: The words of its name, its synonyms, its search-only names and its
+    #: IRI's local name.
     names: tuple[tuple[str, ...], ...]
     label: str
     #: Its name in the digest's language, for a reason.
     name: str = ""
     draft: bool = False
+    #: Those of ``names`` that are only search-only names: found by, but
+    #: no name of its own, so a reason says so.
+    search_only: frozenset[tuple[str, ...]] = frozenset()
 
     @property
     def note(self) -> str:
@@ -258,7 +263,14 @@ class Index:
                 names += [words(n) for n in other.get(digest.language, [])]
                 if kind != "term":  # hasCarrier: its IRI is a name too
                     names.append(words(re.split(r"[#/]", iri)[-1]))
-                found = tuple(dict.fromkeys(n for n in names if n))
+                hidden = raw.get("searchNames") or {}  # termloom 0.5
+                only = [
+                    w
+                    for w in (words(n) for n in hidden.get(digest.language, []))
+                    if w and w not in names
+                ]
+                search_only = frozenset(only)
+                found = tuple(dict.fromkeys([*(n for n in names if n), *only]))
                 entity = Entity(
                     iri,
                     kind,
@@ -267,6 +279,7 @@ class Index:
                     pinned.label(iri),
                     digest.text(raw.get("name")) or digest.curie(iri),
                     status == "draft",
+                    search_only,
                 )
                 self.entities[iri] = entity
                 for name in found:
@@ -395,8 +408,13 @@ class Proposer:
             return None
         entity, name = close
         extra = " ".join(w for w in subject if w not in name)
+        whose = (
+            f"a search-only name of the {entity.kind} {entity.name}"
+            if name in entity.search_only
+            else f"the {entity.kind}'s"
+        )
         why = (
-            f"its name has the {entity.kind}'s, {' '.join(name)}, and more: "
+            f"its name has {whose}, {' '.join(name)}, and more: "
             f"{extra}{entity.note}"
         )
         return self.suggestion(table, None, "close_mappings", entity, why)
@@ -432,7 +450,13 @@ class Proposer:
                     return self.suggestion(
                         table, None, "class_uri", modelled, why
                     )
-                why = f"its name is the term's: {said}{term.note}"
+                if name in term.search_only:
+                    why = (
+                        f"its name is a search-only name of the term "
+                        f"{term.name}: {said}{term.note}"
+                    )
+                else:
+                    why = f"its name is the term's: {said}{term.note}"
                 return self.suggestion(table, None, "exact_mappings", term, why)
         if len(subject) > 1 and subject[-1] in KIND_WORDS:
             kinds = " ".join(subject[:-1])

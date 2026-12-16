@@ -59,10 +59,10 @@ reason the core can stay small enough to be correct.
 | `bind.py` | ~1120 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
-| `suggest.py` | ~905 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
+| `suggest.py` | ~930 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
 | `cli.py` | ~1035 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**16,100 lines of source**: 9,801 of code, 3,071 of docstrings, 1,023 of
+**16,124 lines of source**: 9,821 of code, 3,072 of docstrings, 1,026 of
 comment, 2,205 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 21 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 809 tests in 14,310 lines.
+importable is kept to what is meant to be imported. And 810 tests in 14,348 lines.
 
 ### The five seams
 

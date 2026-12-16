@@ -14130,6 +14130,44 @@ def test_suggest_proposes_by_join_by_name_and_with_a_reason(
     assert not any("later" in x for x in (*plan.left, *_proposed(plan)))
 
 
+def test_suggest_finds_a_term_by_a_search_only_name(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A table named by a term's search-only name is about that term.
+
+    termloom's digests carry ``searchNames`` (skos:hiddenLabel) since 0.5:
+    misspellings and other words people search with. The reason says the
+    name is one, as it is no name of the term's own.
+    """
+    pallet = _term(
+        "pallet",
+        otherNames={"en": ["skid"]},
+        searchNames={"en": ["palet", "skid"], "nl": ["pallet bord"]},
+    )
+    config = pinned(tmp_path, [*_ontology(), pallet])
+    classes = {
+        "DimPalet": dimension(),
+        "DimSkid": dimension(),
+        "FctPaletMovement": dimension(),
+    }
+    path = _bound_schema(tmp_path, classes, ())
+    model = api.load(path, Registry.of(config=Config.load(config)))
+    plan = suggest_module.plan(model, model.registry.bind)
+    proposed = _proposed(plan)
+    assert proposed["DimPalet"] == "exact_mappings acme:pallet"
+    assert proposed["DimSkid"] == "exact_mappings acme:pallet"
+    assert proposed["FctPaletMovement"] == "close_mappings acme:pallet"
+    why = {s.where: s.why for s in plan.found}
+    assert why["DimPalet"] == (
+        "its name is a search-only name of the term Pallet: palet"
+    )
+    assert why["DimSkid"] == "its name is the term's: skid"  # a synonym too
+    assert why["FctPaletMovement"] == (
+        "its name has a search-only name of the term Pallet, palet, and "
+        "more: movement"
+    )
+
+
 def test_suggest_proposes_the_identifier_and_label_every_table_has(
     tmp_path: pathlib.Path,
 ) -> None:
