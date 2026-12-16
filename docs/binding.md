@@ -212,8 +212,9 @@ What it looks for:
   one whose name is the column's.
 - **Names**, read as words, without a table's `Dim` or `Fct`, a key's `_key`
   or a unit at the end. A table named as a class is that class (`class_uri`);
-  one named as a term, or one of its synonyms, is about that term
-  (`exact_mappings`); a `… type` table lists the kinds of a term. A column
+  one named as a term, one of its synonyms or one of its search-only names
+  (misspellings and other words people search with: `searchNames` in
+  termloom's digests from 0.5 on) is about that term (`exact_mappings`); a `… type` table lists the kinds of a term. A column
   named as a property holds it (`slot_uri`), if its kind of value fits; when
   the property's domain is another class, the match is close. A name with
   more in it, as *total* gross weight or inventory *snapshot*, is a close
