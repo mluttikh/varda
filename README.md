@@ -201,7 +201,7 @@ load rather than warning.
 | `varda check MODEL` | validate; `--strict` fails on warnings too, `--skip-imported` leaves another schema's findings to that schema |
 | `varda generate MODEL --out DIR` | validate, then write artifacts; `--force` to build from a model that does not conform |
 | `varda verify MODEL --out DIR` | fail if the files under `DIR` are not what `generate` would write; `--diff` to show how |
-| `varda bind enums [TERM]` | write the code lists `[bind.enums]` in `varda.toml` names, from the ontology's pinned digest; given a term, add its list first |
+| `varda bind enums [TERM]` | write the code lists `[bind.enums]` in `varda.toml` names, from the ontology's pinned digest; given a term (or a group of terms), add its list first |
 | `varda bind pull NAME VERSION` | pin a release of an ontology's digest, write the code lists again, and say what changed; `--model` says what changed for a model |
 | `varda bind suggest MODEL` | propose bindings for the tables and columns the model leaves unbound, each with its reason, from names, joins and codes; `--apply` writes them, `--accept` the ones you name |
 | `varda bind fix MODEL` | write the IRIs that replace renamed ones the model still binds, in the model and `[bind.enums]`; `--replaced` follows a deprecated term to its one replacement too |

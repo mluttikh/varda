@@ -12017,6 +12017,7 @@ def pinned(
     tmp_path: pathlib.Path,
     entities: Sequence[dict[str, Any]] | None = None,
     enums: str = 'TransportModeCode = "acme:transport-mode"\n',
+    groups: Sequence[dict[str, Any]] = (),
 ) -> pathlib.Path:
     """Write a digest and a `varda.toml` pinning it; return the file."""
     digest = {
@@ -12030,6 +12031,7 @@ def pinned(
             "modules": [],
         },
         "entities": list(_entities() if entities is None else entities),
+        **({"groups": list(groups)} if groups else {}),
     }
     (tmp_path / "meaning").mkdir(exist_ok=True)
     (tmp_path / "meaning" / "acme-1.4.0.digest.json").write_text(
@@ -12689,9 +12691,10 @@ def against(
     *,
     bind: str = "",
     imports: Sequence[str] = (),
+    groups: Sequence[dict[str, Any]] = (),
 ) -> Model:
     """Load a model under a `varda.toml` pinning :func:`_ontology`."""
-    config = pinned(tmp_path, _ontology())
+    config = pinned(tmp_path, _ontology(), groups=groups)
     if bind:
         text = config.read_text(encoding="utf-8")
         config.write_text(
@@ -13190,6 +13193,110 @@ def test_fix_follows_a_renamed_code_list_term(
     assert "enum_uri: acme:mode-of-transport" in (
         tmp_path / "codes.yaml"
     ).read_text(encoding="utf-8")
+
+
+def _group(name: str, *members: str, ordered: bool = False) -> dict[str, Any]:
+    """Build one group of terms of a digest."""
+    return {
+        "iri": f"{ACME}{name}",
+        "id": name,
+        "name": {"en": name.replace("-", " ").capitalize()},
+        "definition": {"en": f"What {name} is for."},
+        "ordered": ordered,
+        "members": [f"{ACME}{m}" for m in members],
+        "page": f"g/{name}.html",
+    }
+
+
+#: The modes a booking screen offers, in its order; and the same with a
+#: group inside it, and a group that is unordered.
+_GROUPS = [
+    _group(
+        "booking-modes",
+        "sea-transport",
+        "pipeline-transport",
+        "road-transport",
+        "fast-modes",
+        "multimodal",
+        ordered=True,
+    ),
+    _group("fast-modes", "rail-transport", "road-transport", "booking-modes"),
+    _group("plain-modes", "sea-transport", "road-transport"),
+]
+
+
+def test_a_code_list_is_the_codes_of_a_group(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A group of terms gives a code list of its members' codes.
+
+    The choices a screen offers, picked from any level: an ordered group's
+    codes keep its order, a group in it gives its own in its place (each
+    code once, a loop stopped), a retired member is left out and said so,
+    and a member with no code is skipped. An unordered group's codes are
+    sorted. The enum means the group, which V902 and V908 accept.
+    """
+    config = pinned(
+        tmp_path,
+        enums='BookingModeCode = "acme:booking-modes"\n'
+        'PlainModeCode = "acme:plain-modes"\n',
+        groups=_GROUPS,
+    )
+    assert _bind(config) == 0
+    out = capsys.readouterr().out
+    assert (
+        "BookingModeCode: 3 codes in acme:booking-modes (SEA, ROAD, RAIL)"
+    ) in out
+    assert "left out PIPE: acme:pipeline-transport is deprecated" in out
+    assert "PlainModeCode: 2 codes in acme:plain-modes (ROAD, SEA)" in out
+    view = SchemaView(str(tmp_path / "codes.yaml"))
+    enum = view.get_enum("BookingModeCode")
+    assert str(enum.enum_uri) == "acme:booking-modes"
+    assert enum.title == "Booking modes"
+    assert enum.description == "What booking-modes is for."
+    assert list(enum.permissible_values) == ["SEA", "ROAD", "RAIL"]
+
+    fact = {
+        "FctShipment": _shipments(
+            mode=_attribute(
+                range="BookingModeCode", role="DEGENERATE_DIMENSION"
+            )
+        )
+    }
+    model = against(tmp_path, fact, imports=["codes"], groups=_GROUPS)
+    assert not _bound_said(model, "V901", "V902", "V907", "V908")
+
+    codes_file = tmp_path / "codes.yaml"
+    schema = yaml.safe_load(codes_file.read_text(encoding="utf-8"))
+    values = schema["enums"]["BookingModeCode"]["permissible_values"]
+    values["SSS"] = {"meaning": "acme:short-sea"}
+    del values["RAIL"]
+    codes_file.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    model = against(tmp_path, fact, imports=["codes"], groups=_GROUPS)
+    assert sorted(_bound_said(model, "V908")["FctShipment.mode"]) == [
+        (
+            'BookingModeCode: SSS means "Short sea" (acme:short-sea), which '
+            'is not in "Booking modes" (acme:booking-modes)'
+        ),
+        (
+            'BookingModeCode: no value for "Rail transport" '
+            "(acme:rail-transport), whose code is RAIL"
+        ),
+    ]
+
+
+def test_a_group_with_no_coded_member_gives_no_code_list(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A group whose members have no live code is refused, as a term is."""
+    config = pinned(
+        tmp_path,
+        enums="",
+        groups=[_group("odd-modes", "multimodal", "pipeline-transport")],
+    )
+    assert _bind(config, "acme:odd-modes") == 1
+    assert "no member of acme:odd-modes has a code" in capsys.readouterr().err
+    assert "[bind.enums]" not in config.read_text(encoding="utf-8")
 
 
 def test_a_code_list_agrees_with_the_ontology(tmp_path: pathlib.Path) -> None:
