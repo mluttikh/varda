@@ -19,7 +19,8 @@ reviews rather than as a build that turned red overnight.
 
 This module reads both, and writes the code lists. Business codes live in
 the ontology, as a ``skos:notation`` on each term, so the list of codes a
-column may hold is the codes of the terms below one term. ``varda bind
+column may hold is the codes of the terms below one term, or of a group of
+terms' members (a list that isn't a branch of the hierarchy). ``varda bind
 enums`` writes each list ``[bind.enums]`` names as a LinkML enum, into one
 generated file the model imports; from there an enum is an ordinary column
 type (see :class:`~varda.snapshot.Enumeration`). A generated file rather than
@@ -190,8 +191,9 @@ class CodeList:
     """One entry of ``[bind.enums]``: an enum, and the term it lists."""
 
     name: str
-    #: The term whose narrower terms' codes are the list, as written: a
-    #: CURIE against a digest's prefixes, or an IRI.
+    #: The term whose narrower terms' codes are the list, or the group of
+    #: terms whose members' codes are, as written: a CURIE against a
+    #: digest's prefixes, or an IRI.
     term: str
     #: The code system to take codes from, as written, or ``None`` to take
     #: the only one the terms below use.
@@ -507,6 +509,11 @@ class Digest:
     entities: Mapping[str, Mapping[str, Any]]
     #: Each term's narrower terms: the terms naming it in ``broader``.
     narrower: Mapping[str, tuple[str, ...]]
+    #: Each group of terms (``groups``, since termloom 0.8), by IRI, with
+    #: ``kind`` "group": members in the group's order when it has one.
+    groups: Mapping[str, Mapping[str, Any]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     @classmethod
     def load(cls, name: str, path: pathlib.Path) -> Digest:
@@ -539,6 +546,11 @@ class Digest:
             for broader in entity.get("broader", []):
                 below.setdefault(str(broader), []).append(iri)
         languages = ontology.get("languages") or ["en"]
+        groups = {
+            str(g["iri"]): {**g, "kind": "group"}
+            for g in raw.get("groups", [])
+            if isinstance(g, dict) and "iri" in g
+        }
         return cls(
             name=name,
             path=path,
@@ -551,7 +563,34 @@ class Digest:
             narrower=MappingProxyType(
                 {k: tuple(sorted(v)) for k, v in below.items()}
             ),
+            groups=MappingProxyType(groups),
         )
+
+    def thing(self, iri: str) -> Mapping[str, Any] | None:
+        """Find an entity or a group of terms by IRI."""
+        return self.entities.get(iri) or self.groups.get(iri)
+
+    def members(self, iri: str) -> list[str]:
+        """List a group's terms, in its order.
+
+        A group in it gives its own terms in its place. Each term comes
+        once; a group holding itself stops there.
+        """
+        out: list[str] = []
+        seen: set[str] = set()
+
+        def walk(group: str) -> None:
+            if group in seen:
+                return
+            seen.add(group)
+            for member in self.groups[group].get("members", []):
+                if member in self.groups:
+                    walk(member)
+                elif member not in out:
+                    out.append(member)
+
+        walk(iri)
+        return out
 
     @property
     def label(self) -> str:
@@ -643,7 +682,7 @@ class Pinned:
     def find(self, iri: str) -> tuple[Digest, Mapping[str, Any]] | None:
         """Find an entity, and the digest it is in."""
         for digest in self.digests:
-            entity = digest.entities.get(iri)
+            entity = digest.thing(iri)
             if entity is not None:
                 return digest, entity
         return None
@@ -706,6 +745,15 @@ class Pinned:
         """List every term below one, at any depth."""
         found = self.find(term)
         return found[0].below(term) if found else []
+
+    def members(self, group: str) -> list[str]:
+        """List a group's terms, in its order."""
+        found = self.find(group)
+        return (
+            found[0].members(group)
+            if found and group in found[0].groups
+            else []
+        )
 
     def like(self, iri: str) -> list[str]:
         """Guess what an IRI no digest holds was meant to be.
@@ -787,14 +835,16 @@ class Resolved:
     @property
     def title(self) -> str:
         """The term's name, the enum's title."""
-        return self.digest.text(self.digest.entities[self.term].get("name"))
+        return self.digest.text(
+            (self.digest.thing(self.term) or {}).get("name")
+        )
 
 
 def _find(found: Sequence[Digest], written: str) -> tuple[Digest, str]:
     """Find the digest holding an entity, from a CURIE or an IRI."""
     expanded = [(d, d.expand(written)) for d in found]
     for digest, iri in expanded:
-        if iri is not None and iri in digest.entities:
+        if iri is not None and digest.thing(iri) is not None:
             return digest, iri
     if not any(iri for _, iri in expanded):
         names = ", ".join(sorted({p for d in found for p in d.prefixes}))
@@ -815,14 +865,20 @@ def resolve(found: Sequence[Digest], wanted: CodeList) -> Resolved:
     of warehouse kinds holds the kinds of a kind too. A term with no code is
     skipped — the ontology's own checks say whether it should have one — and
     a retired one is left out and reported.
+
+    Or the codes of a group of terms' members: the choices a system offers,
+    picked from any level. An ordered group's codes keep its order (the
+    steps of a process); any other list is sorted by code.
     """
     digest, term = _find(found, wanted.term)
-    entity = digest.entities[term]
+    entity = digest.thing(term) or {}
     kind = entity.get("kind")
-    if kind != "term":
+    group = kind == "group"
+    if kind not in {"term", "group"}:
         msg = (
             f"{wanted.name}: {wanted.term} is a {kind}, not a term; a code "
-            "list is the codes of the terms below a term"
+            "list is the codes of the terms below a term, or of a group of "
+            "terms' members"
         )
         raise BindError(msg)
     if entity.get("status") in RETIRED:
@@ -832,13 +888,17 @@ def resolve(found: Sequence[Digest], wanted: CodeList) -> Resolved:
         )
         raise BindError(msg)
 
-    by_system = _by_system(digest, term)
+    terms = digest.members(term) if group else digest.below(term)
+    by_system = _by_system(digest, terms)
     system = _system(digest, wanted, by_system)
-    codes = sorted(by_system.get(system, []), key=lambda c: c.code)
+    codes = by_system.get(system, [])
+    if not (group and entity.get("ordered")):
+        codes = sorted(codes, key=lambda c: c.code)
     live = tuple(c for c in codes if c.status not in RETIRED)
     if not live:
         within = f" in {digest.curie(system)}" if system else ""
-        msg = f"{wanted.name}: no term below {wanted.term} has a code{within}"
+        which = "member of" if group else "term below"
+        msg = f"{wanted.name}: no {which} {wanted.term} has a code{within}"
         raise BindError(msg)
     seen: dict[str, Code] = {}
     for code in live:
@@ -860,10 +920,12 @@ def resolve(found: Sequence[Digest], wanted: CodeList) -> Resolved:
     )
 
 
-def _by_system(digest: Digest, term: str) -> dict[str | None, list[Code]]:
-    """Group the codes of every term below one by their code system."""
+def _by_system(
+    digest: Digest, terms: Sequence[str]
+) -> dict[str | None, list[Code]]:
+    """Sort the codes of some terms by their code system, in their order."""
     out: dict[str | None, list[Code]] = {}
-    for iri in digest.below(term):
+    for iri in terms:
         below = digest.entities.get(iri, {})
         for notation in below.get("notations", []):
             out.setdefault(notation.get("system"), []).append(
@@ -896,12 +958,18 @@ def _system(
             for s in sorted(by_system, key=str)
         )
         msg = (
-            f"{wanted.name}: the terms below {wanted.term} have codes in "
+            f"{wanted.name}: the terms {_where(digest, wanted.term)} "
+            f"{wanted.term} have codes in "
             f"{len(by_system)} systems ({names}); say which, as in "
             f'{wanted.name} = {{ term = "{wanted.term}", system = "…" }}'
         )
         raise BindError(msg)
     return next(iter(by_system), None)
+
+
+def _where(digest: Digest, term: str) -> str:
+    """Say where a list's terms are: in a group, or below a term."""
+    return "in" if (digest.expand(term) or "") in digest.groups else "below"
 
 
 def resolve_all(settings: Settings) -> tuple[Resolved, ...]:
@@ -954,7 +1022,9 @@ def render(resolved: Sequence[Resolved]) -> str:
     body: list[str] = []
     for found in resolved:
         digest = found.digest
-        definition = digest.text(digest.entities[found.term].get("definition"))
+        definition = digest.text(
+            (digest.thing(found.term) or {}).get("definition")
+        )
         body += [
             f"  {found.wanted.name}:",
             f"    title: {_scalar(found.title)}",
@@ -1050,7 +1120,7 @@ def add(
     found = digests(settings)
     digest, iri = _find(found, term)
     if name is None:
-        name = enum_name(digest.text(digest.entities[iri].get("name")))
+        name = enum_name(digest.text((digest.thing(iri) or {}).get("name")))
         if name is None:
             msg = f"{term}: its name makes no enum name; give one with --name"
             raise BindError(msg)
@@ -1111,7 +1181,8 @@ def describe(found: Resolved) -> Iterable[str]:
     codes = ", ".join(c.code for c in found.codes)
     n = len(found.codes)
     yield (
-        f"{found.wanted.name}: {n} code{'s' if n != 1 else ''} below "
+        f"{found.wanted.name}: {n} code{'s' if n != 1 else ''} "
+        f"{_where(found.digest, found.term)} "
         f"{found.digest.curie(found.term)} ({codes})"
     )
     for code in found.retired:

@@ -2659,7 +2659,7 @@ def v901(model: Model) -> Iterator[Finding]:
 _EXPECTED: Mapping[str, tuple[frozenset[str], str]] = {
     "class_uri": (frozenset({"class"}), "a class"),
     "slot_uri": (bind.PROPERTY_KINDS, "a property"),
-    "enum_uri": (frozenset({"term"}), "a term"),
+    "enum_uri": (frozenset({"term", "group"}), "a term"),
     "meaning": (frozenset({"term", "individual"}), "a term"),
 }
 
@@ -2671,6 +2671,7 @@ _KIND_NAMES: Mapping[str, str] = {
     "annotation": "an annotation property",
     "property": "a property",
     "individual": "an individual",
+    "group": "a group of terms",
 }
 
 
@@ -2982,6 +2983,9 @@ def v908(model: Model) -> Iterator[Finding]:
     the same. Where `[bind.enums]` names the list's code system, codes in
     other systems do not count.
 
+    Or it names a group of terms, and its codes are its members' codes,
+    as `varda bind enums` writes them from a group.
+
     Terms below with no code in the ontology are not asked for: the
     ontology's own checks say whether they should have one.
     """
@@ -2996,7 +3000,10 @@ def v908(model: Model) -> Iterator[Finding]:
         if term is None or found is None:
             continue
         digest, entity = found
-        if entity.get("kind") != "term" or entity.get("status") in bind.RETIRED:
+        if (
+            entity.get("kind") not in {"term", "group"}
+            or entity.get("status") in bind.RETIRED
+        ):
             continue  # V902's or V907's
         written = systems.get(enum.name)
         system = digest.expand(written) if written else None
@@ -3027,8 +3034,10 @@ def _codes_against(  # noqa: PLR0913 — the one call site names them all
     term: str,
     system: str | None,
 ) -> Iterator[Finding]:
-    """Compare one code list with the codes of the terms below its term."""
-    below = set(pinned.below(term))
+    """Compare one code list with the codes its term or group gives."""
+    group = pinned.kind(term) == "group"
+    below = set(pinned.members(term) if group else pinned.below(term))
+    where = "in" if group else "below"
     meant: set[str] = set()
     lead = f"{enum.name}: "
     for value in enum.values:
@@ -3036,7 +3045,7 @@ def _codes_against(  # noqa: PLR0913 — the one call site names them all
             yield Finding(
                 column,
                 f"{lead}{value.text} means no term; give it the meaning of "
-                f"the term below {pinned.curie(term)} it stands for",
+                f"the term {where} {pinned.curie(term)} it stands for",
             )
             continue
         meaning = model.expand(value.meaning)
@@ -3048,7 +3057,7 @@ def _codes_against(  # noqa: PLR0913 — the one call site names them all
             yield Finding(
                 column,
                 f"{lead}{value.text} means {pinned.label(meaning)}, which is "
-                f"not below {pinned.label(term)}",
+                f"not {where} {pinned.label(term)}",
             )
             continue
         codes = _codes_of(found[1], system)

@@ -10,7 +10,8 @@ something isn't bound.
 A column that holds a code (`ROAD`, `RAIL`, `SEA`) holds one of a list somebody
 decided. When that list is decided in an ontology, the codes belong there too.
 Each term carries its code as a `skos:notation`, and the list a column may
-hold is the codes of the terms below one term. Varda reads that list from the
+hold is the codes of the terms below one term, or of the members of a group of
+terms. Varda reads that list from the
 ontology and writes it into the model as a LinkML enum. From there it is an
 ordinary column type: a `CHECK` in the DDL, a `CheckConstraint` in the
 SQLAlchemy module, and a query in `sql/assertions.sql` where the database
@@ -118,6 +119,27 @@ What goes into a list:
   (your own and a customs authority's, say), choose one:
   `varda bind enums acme:transport-mode --system acme:customs-codes`, or in the
   file, `TransportModeCode = { term = "acme:transport-mode", system = "acme:customs-codes" }`.
+
+### From a group of terms
+
+A list that isn't a branch of the hierarchy, such as the load carriers a
+warehouse system offers or the steps of a process, can be a *group of terms*
+in the ontology (`skos:Collection`, as termloom keeps them). Name the group
+instead of a term:
+
+```console
+$ varda bind enums acme:load-carriers
+added LoadCarriersCode to [bind.enums] in varda.toml
+LoadCarriersCode: 3 codes in acme:load-carriers (CTR, EUR, PLT)
+```
+
+The list is the codes of the group's members. A group inside it adds its own
+members in its place. When the group's order matters (`skos:OrderedCollection`,
+"ordered" in the digest), the codes keep that order; otherwise they are sorted.
+Retired members are left out and named, as for a term. The enum's `enum_uri` is
+the group, and `varda check` holds a hand-written list to the group's members
+in the same way. This needs a digest with `groups`, which termloom writes from
+0.8 on.
 
 The command refuses a term that gives no list: a class rather than a term, a
 retired term (it names the replacement), a term with no coded terms below it,
@@ -255,7 +277,7 @@ lists columns hold. The IRIs are read as the model wrote them:
 | V905 | error | A foreign key bound to a datatype property (a date key bound to `acmeo:shipDate`) when the referenced table's one natural key doesn't hold that kind of value. |
 | V906 | error | A column of values bound to an object property (unless it holds codes, which name things), or to a datatype property of another kind of value. |
 | V907 | error | A binding to a deprecated or withdrawn term, naming what replaced it and why. A renamed one says that the new IRI means the same. |
-| V908 | warning | A code list that disagrees with the ontology: a code whose meaning isn't below the list's term, a code that isn't its term's code, a code meaning nothing, a coded term with no value. |
+| V908 | warning | A code list that disagrees with the ontology: a code whose meaning isn't below the list's term (or in its group), a code that isn't its term's code, a code meaning nothing, a coded term with no value. |
 | V909 | warning | A table or column bound to nothing that doesn't say why (see above). |
 | V910 | info | A binding to a term still in draft. |
 

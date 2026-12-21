@@ -45,7 +45,7 @@ reason the core can stay small enough to be correct.
 | `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
 | `registry.py` | ~1165 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
 | `api.py` | ~470 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~3110 | The 82 core rules. |
+| `rules.py` | ~3120 | The 82 core rules. |
 | `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~330 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~955 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
@@ -56,14 +56,14 @@ reason the core can stay small enough to be correct.
 | `gen_binding_assertions.py` | ~365 | `sql/binding_assertions.sql`: rows holding a code the ontology retired, and comments the database holds differently from `comments.sql`. |
 | `gen_expectations.py` | ~395 | Renders every active extension's claims, Varda's included, as queries over the data. |
 | `generators.py` | ~95 | Varda's generators, registered through the public interface. |
-| `bind.py` | ~1120 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them. |
+| `bind.py` | ~1190 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them (from a term, or a group of terms). |
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
 | `suggest.py` | ~930 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
 | `cli.py` | ~1035 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
 
-**16,124 lines of source**: 9,821 of code, 3,072 of docstrings, 1,026 of
-comment, 2,205 blank. The prose share is deliberate and is house style —
+**16,204 lines of source**: 9,872 of code, 3,088 of docstrings, 1,029 of
+comment, 2,215 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
@@ -71,7 +71,7 @@ Plus two schemas. `profile/varda.yaml` is the vocabulary — 21 annotations,
 9 enums — which the registry reads off disk and no model imports.
 `profile/types.yaml` holds the one type a model may need to name, and is all
 that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 810 tests in 14,348 lines.
+importable is kept to what is meant to be imported. And 812 tests in 14,455 lines.
 
 ### The five seams
 
