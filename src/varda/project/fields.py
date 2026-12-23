@@ -12,6 +12,7 @@ import functools
 import pathlib
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,6 +23,26 @@ CORE = pathlib.Path(__file__).parent / "core.yaml"
 
 #: The kinds of table, by the word a file starts with.
 KINDS = ("dimension", "fact", "bridge")
+#: Where a table lists the columns of its own, by its kind.
+COLUMNS = {
+    "dimension": "attributes",
+    "fact": "degenerate_dimensions",
+    "bridge": "attributes",
+}
+#: The sections that hold named entries, and which fields those have.
+SECTIONS = {
+    "dimensions": "link",
+    "degenerate_dimensions": "column",
+    "attributes": "column",
+    "measures": "measure",
+    "values": "value",
+}
+#: How much a field is asked for: a gap is an error, a warning, or nothing.
+LEVELS = {
+    "required": "An error until it is filled in, and nothing is generated.",
+    "recommended": "A warning until it is filled in.",
+    "optional": "Nobody asks for it.",
+}
 
 #: What a project's own field may hold. Varda's own use a few more.
 SIMPLE_TYPES = (
@@ -61,16 +82,16 @@ DATATYPE = re.compile(r"([A-Za-z_]\w*)(?:\((\d+)(?:\s*,\s*(\d+))?\))?")
 #: LinkML name of each and what the editor calls it.
 DATATYPES = {
     "text": ("string", "Text"),
-    "integer": ("integer", "Whole number"),
-    "decimal": ("decimal", "Number with decimals"),
+    "integer": ("integer", "Integer"),
+    "decimal": ("decimal", "Decimal"),
     "date": ("date", "Date"),
-    "timestamp": ("datetime", "Date and time"),
-    "time": ("time", "Time of day"),
-    "boolean": ("boolean", "Yes or no"),
-    "uuid": ("uuid", "Unique identifier (UUID)"),
-    "float": ("float", "Approximate number"),
-    "double": ("double", "Approximate number, more precise"),
-    "uri": ("uri", "Web address"),
+    "timestamp": ("datetime", "Timestamp"),
+    "time": ("time", "Time"),
+    "boolean": ("boolean", "Boolean"),
+    "uuid": ("uuid", "UUID"),
+    "float": ("float", "Float"),
+    "double": ("double", "Double"),
+    "uri": ("uri", "URI"),
 }
 
 DRILL_KEYS = (
@@ -87,8 +108,9 @@ REASONS = {
     "external": "It means something defined elsewhere",
     "out_of_scope": "The vocabulary leaves it out on purpose",
 }
+#: The SCD type that keeps every version of a member.
+VERSIONED = 2
 VERSION_COLUMNS = ("valid_from", "valid_to", "is_current", "version_number")
-TAKES = ("last", "first", "min", "max", "average")
 UNIT_KEYS = (
     "symbol",
     "ucum_code",
@@ -107,12 +129,19 @@ class Field:
     type: str = "text"
     help: str = ""
     example: str = ""
-    required: bool = False
+    #: How much it is asked for, until a project says otherwise.
+    level: str = "optional"
+    #: Whether varda cannot do without it, so that no project can either.
+    locked: bool = False
     essential: bool = False
+    #: Each choice with what it means, and with what it is called.
     choices: Mapping[str, str] = field(default_factory=dict)
+    labels: Mapping[str, str] = field(default_factory=dict)
     pattern: str = ""
     #: The kinds of table it is for; empty for all of them.
     kinds: tuple[str, ...] = ()
+    #: Another title or help on one kind of table.
+    on: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     show: str = ""
 
     def applies(self, kind: str) -> bool:
@@ -134,18 +163,25 @@ class Group:
 
 def _field(name: str, raw: Mapping[str, Any]) -> Field:
     kinds = raw.get("for", ())
-    choices = raw.get("choices") or {}
+    choices = {
+        str(k): v if isinstance(v, Mapping) else {"help": v}
+        for k, v in (raw.get("choices") or {}).items()
+    }
+    level = "required" if raw.get("required") is True else "optional"
     return Field(
         name=name,
         title=str(raw.get("title") or name.replace("_", " ").capitalize()),
         type=str(raw.get("type", "choice" if choices else "text")),
         help=str(raw.get("help") or ""),
         example=str(raw.get("example") or ""),
-        required=raw.get("required") is True,
+        level=str(raw.get("level") or level),
+        locked=raw.get("locked") is True,
         essential=raw.get("essential") is True,
-        choices={str(k): str(v or k) for k, v in choices.items()},
+        choices={k: str(v.get("help") or "") for k, v in choices.items()},
+        labels={k: str(v.get("title") or k) for k, v in choices.items()},
         pattern=str(raw.get("pattern") or ""),
         kinds=(kinds,) if isinstance(kinds, str) else tuple(kinds),
+        on=raw.get("on") or {},
         show=str(raw.get("show") or ""),
     )
 
@@ -244,7 +280,44 @@ class Names:
     dimensions: Sequence[str] = ()
     #: Named types and code lists, which a column's type may name.
     types: Sequence[str] = ()
+    #: The code lists bound to the vocabulary, which say what a column means.
+    bound: Sequence[str] = ()
+    #: What each named type gives a column besides its type, such as a unit.
+    given: Mapping[str, Iterable[str]] = field(default_factory=dict)
     groups: Sequence[Group] = ()
+
+
+@dataclass(frozen=True)
+class Needs:
+    """How much each field is asked for, in one folder of the project.
+
+    The answers of ``requirements:``, the project's first and then those of
+    each folder down to this one. The last that mentions a field decides.
+    """
+
+    said: tuple[Mapping[str, Any], ...] = ()
+
+    def level(
+        self, declared: Field, part: str, kind: str = "", group: str = ""
+    ) -> str:
+        """Say how much a field is asked for.
+
+        ``part`` is ``table`` or ``codes`` for a field of the file itself,
+        and the section's name for one of an entry. What is said of one kind
+        of table goes before what the same place says of every table.
+        """
+        found = declared.level
+        if declared.locked:
+            return found
+        parts = (part, kind) if part == "table" and kind else (part,)
+        for rules in self.said:
+            for name in parts:
+                at = rules.get(name)
+                if group:
+                    at = at.get(group) if isinstance(at, Mapping) else None
+                if isinstance(at, Mapping) and at.get(declared.name) in LEVELS:
+                    found = str(at[declared.name])
+        return found
 
 
 def closest(name: str, known: Iterable[str]) -> str:
@@ -265,25 +338,55 @@ def _or(words: Sequence[str]) -> str:
     return f"{', '.join(words[:-1])} or {words[-1]}"
 
 
+#: What the first version of this format called some fields. Whoever tried
+#: it has files with these words, and no way to guess the new ones.
+RENAMED = {
+    "kind": "fact_type",
+    "history": "scd_type",
+    "unique": "grain_columns",
+    "key": "natural_key",
+    "keys": "alternate_keys",
+    "drill": "hierarchies",
+    "versioned_by": "version_columns",
+    "by": "joins_on",
+    "at_least": "minimum",
+    "at_most": "maximum",
+    "previous": "previous_of",
+    "stored_as": "physical_name",
+}
+
+
+def _now(key: str, known: Sequence[str]) -> str:
+    """Find what a field is called now, if it had another name before."""
+    if key == "columns":
+        return next((c for c in COLUMNS.values() if c in known), "")
+    if key == "sum":
+        return next((n for n in known if n.endswith("additivity")), "")
+    found = RENAMED.get(key, "")
+    return found if found in known else ""
+
+
 def _unknown(
     data: Mapping[str, Any], known: Iterable[str], path: Path, where: str
 ) -> Iterator[Problem]:
     known = list(known)
     for key in data:
         if key not in known:
-            message = f"there is no field {key} {where}{closest(key, known)}"
+            now = _now(key, known)
+            guess = f"; it is {now} now" if now else closest(key, known)
+            message = f"there is no field {key} {where}{guess}"
             yield Problem((*path, key), message)
 
 
 def _meant(data: Mapping[str, Any], known: Iterable[str]) -> set[str]:
     """Collect what misspelled fields were meant to be: not missing too."""
     known = list(known)
-    return {
-        guess
-        for key in data
-        if key not in known
-        for guess in difflib.get_close_matches(key, known, n=1, cutoff=0.6)
-    }
+    out: set[str] = set()
+    for key in data:
+        if key not in known:
+            out.add(_now(key, known))
+            out |= set(difflib.get_close_matches(key, known, n=1, cutoff=0.6))
+    return out
 
 
 def kind_of(data: Mapping[str, Any]) -> str | None:
@@ -291,17 +394,24 @@ def kind_of(data: Mapping[str, Any]) -> str | None:
     return next((k for k in KINDS if k in data), None)
 
 
+def columns_in(data: Mapping[str, Any]) -> str:
+    """Name the section where a table lists the columns of its own."""
+    return COLUMNS.get(kind_of(data) or "", "attributes")
+
+
 def names_in(data: Mapping[str, Any]) -> list[str]:
     """List the dimensions, columns and measures a table names."""
     out: list[str] = []
-    for part in ("dimensions", "columns", "measures"):
+    for part in ("dimensions", columns_in(data), "measures"):
         found = data.get(part)
         if isinstance(found, Mapping):
             out += [str(k) for k in found]
     return out
 
 
-def check_table(data: Mapping[str, Any], names: Names) -> Iterator[Problem]:
+def check_table(
+    data: Mapping[str, Any], names: Names, needs: Needs
+) -> Iterator[Problem]:
     """Check everything one table file says, against the fields there are."""
     kinds = [k for k in KINDS if k in data]
     if len(kinds) != 1:
@@ -326,36 +436,73 @@ def check_table(data: Mapping[str, Any], names: Names) -> Iterator[Problem]:
     for key in data:
         if key in others:
             wanted = _or(core()["table"][key].kinds)
-            yield Problem((key,), f"{key} is for a {wanted}, not a {kind}")
+            instead = COLUMNS[kind]
+            use = f"; use {instead}" if key in COLUMNS.values() else ""
+            yield Problem((key,), f"{key} is for a {wanted}, not a {kind}{use}")
     rest = {k: v for k, v in data.items() if k not in others and k != kind}
-    yield from _check(rest, fields, (), names, data, "on a table")
-    if kind == "dimension" and not data.get("key") and not data.get("keys"):
+    # Something else in the file says it already.
+    said = {"natural_key"} if data.get("alternate_keys") else set()
+    at = _Place((), "table", names, needs, data, said)
+    yield from _check(rest, fields, at, "on a table")
+    yield from _check_entries(data, names, needs)
+
+
+@dataclass(frozen=True)
+class _Place:
+    """Where a set of fields is, and what checking it takes."""
+
+    path: Path
+    #: ``table``, ``codes``, or the section an entry is in.
+    part: str
+    names: Names
+    needs: Needs
+    table: Mapping[str, Any]
+    #: Fields that need no filling in here, whatever a project asks for.
+    said: AbstractSet[str] = frozenset()
+
+    def gap(
+        self, declared: Field, group: Group | None = None
+    ) -> Iterator[Problem]:
+        """Report a field that is not filled in, if anybody asks for it."""
+        level = self.needs.level(
+            declared,
+            self.part,
+            kind_of(self.table) or "",
+            group.name if group else "",
+        )
+        if level == "optional" or (not group and declared.name in self.said):
+            return
+        path = (*self.path, group.name) if group else self.path
         yield Problem(
-            (),
-            "say how you recognize one: add key: and the column",
-            missing="key",
+            path,
+            _missing(declared, group),
+            severity="error" if level == "required" else "warning",
+            missing=declared.name,
         )
 
 
-def _check(  # noqa: PLR0913, PLR0917
+def _check(
     data: Mapping[str, Any],
     fields: Mapping[str, Field],
-    path: Path,
-    names: Names,
-    table: Mapping[str, Any],
+    place: _Place,
     where: str,
 ) -> Iterator[Problem]:
     """Check one set of fields, a project's own groups included."""
-    part = "table" if path == () else "column"
-    groups = {g.name: g for g in names.groups if getattr(g, part)}
+    path, names, table = place.path, place.names, place.table
+    of = "table" if place.part == "table" else "column"
+    groups = {
+        g.name: g
+        for g in names.groups
+        if getattr(g, of) and place.part not in {"codes", "values"}
+    }
     yield from _unknown(data, [*fields, *groups], path, where)
     meant = _meant(data, [*fields, *groups])
     for name, declared in fields.items():
         value = data.get(name)
         at = (*path, name)
         if value in (None, "", [], {}):
-            if declared.required and name not in meant:
-                yield Problem(path, _missing(declared), missing=name)
+            if name not in meant:
+                yield from place.gap(declared)
             continue
         yield from _value(value, declared, at, names, table)
     for name, group in groups.items():
@@ -364,14 +511,14 @@ def _check(  # noqa: PLR0913, PLR0917
         if not isinstance(values, Mapping):
             yield Problem(at, f"write the fields of {name} under it")
             continue
-        declared_here: Mapping[str, Field] = getattr(group, part)
+        declared_here: Mapping[str, Field] = getattr(group, of)
         yield from _unknown(values, declared_here, at, f"in {group.title}")
         meant = _meant(values, declared_here)
         for key, declared in declared_here.items():
             value = values.get(key)
             if value in (None, "", [], {}):
-                if declared.required and key not in meant:
-                    yield Problem(at, _missing(declared, group), missing=key)
+                if key not in meant:
+                    yield from place.gap(declared, group)
                 continue
             yield from _value(value, declared, (*at, key), names, table)
 
@@ -463,14 +610,18 @@ def _is_columns(
 ) -> Iterator[Problem]:
     listed = value if isinstance(value, list) else [value]
     allowed = names_in(table)
-    if declared.name == "key":
-        allowed = [str(k) for k in table.get("columns") or {}]
+    what = "column"
+    if declared.name in {"natural_key", "previous_of"}:
+        allowed = [str(k) for k in table.get(columns_in(table)) or {}]
+        what = "attribute"
+    elif declared.name == "not_additive_over":
+        allowed = [str(k) for k in table.get("dimensions") or {}]
+        what = "dimension"
     seen: set[str] = set()
     for name in map(str, listed):
         if name in seen:
             yield Problem(path, f"{name} is listed twice")
         elif name not in allowed:
-            what = "column" if declared.name == "key" else "dimension or column"
             yield Problem(
                 path,
                 f"{name} is not a {what} of this table"
@@ -533,41 +684,6 @@ def _is_unit(
         yield from _unknown(value, UNIT_KEYS, path, "in a unit")
 
 
-def _is_sum(
-    value: Any, declared: Field, path: Path, names: Names, table: Any
-) -> Iterator[Problem]:
-    if not isinstance(value, Mapping):
-        if str(value) not in declared.choices:
-            yield Problem(
-                path,
-                f"{value} is not an answer; use always, never, or "
-                "{except: date, take: last}",
-            )
-        return
-    yield from _unknown(value, ("except", "take"), path, "in sum")
-    over = value.get("except")
-    links = list(table.get("dimensions") or {})
-    if over is None:
-        yield Problem(path, "say which dimension it may not be added up over")
-    for name in over if isinstance(over, list) else [over] if over else []:
-        if name not in links:
-            yield Problem(
-                (*path, "except"),
-                f"{name} is not a dimension of this table"
-                f"{closest(str(name), links)}",
-            )
-    if value.get("take") is None:
-        yield Problem(
-            path,
-            "say what to take instead of adding up: " + _or(TAKES),
-            severity="warning",
-        )
-    elif value["take"] not in TAKES:
-        yield Problem(
-            (*path, "take"), _not_one_of(str(value["take"]), TAKES, "an answer")
-        )
-
-
 def _entries(
     value: Any, path: Path, short: str
 ) -> Iterator[tuple[str, Path, Mapping[str, Any]]]:
@@ -580,43 +696,89 @@ def _entries(
 def _is_entries(
     value: Any, declared: Field, path: Path, names: Names, table: Any
 ) -> Iterator[Problem]:
-    """Check dimensions, columns or measures: names with details."""
+    """Check that a section holds names with details, in the right words."""
     if not isinstance(value, Mapping):
         yield Problem(path, f"write each of the {path[-1]} as a name, then :")
-        return
-    links = declared.type == "links"
-    part = "link" if links else str(path[-1]).removesuffix("s")
-    fields = core()[part]
-    short = "to" if links else "type"
+
+
+def _check_entries(
+    table: Mapping[str, Any], names: Names, needs: Needs
+) -> Iterator[Problem]:
+    """Check every dimension, column and measure of a table."""
+    kind = kind_of(table) or ""
     everything = names_in(table)
     derived = _derived(table)
-    for name, at, details in _entries(value, path, short):
-        if not WORD.fullmatch(name):
-            yield Problem(at, f"write {name} in lowercase, with _ for a space")
-        if everything.count(name) > 1:
-            yield Problem(at, f"{name} is used twice in this table")
-        if name in derived:
-            # A column varda makes, listed to describe it.
-            fields_here = {
-                k: Field(**{**f.__dict__, "required": False})
-                for k, f in fields.items()
-            }
-        else:
-            fields_here = dict(fields)
-        if (
-            part == "measure"
-            and not details.get("sum")
-            and not table.get("sum")
+    for section in ("dimensions", COLUMNS[kind], "measures"):
+        value = table.get(section)
+        if not isinstance(value, Mapping) or (
+            not core()["table"][section].applies(kind)
         ):
-            yield Problem(
-                at,
-                "say whether it may be added up: sum: always, sum: never, or "
-                "sum: {except: date, take: last}",
-                missing="sum",
-            )
-        yield from _check(
-            details, fields_here, at, names, table, f"on a {part}"
+            continue
+        part = SECTIONS[section]
+        fields = core()[part]
+        short = "to" if part == "link" else "type"
+        one = section.removesuffix("s").replace("_", " ")
+        for name, at, details in _entries(value, (section,), short):
+            if not WORD.fullmatch(name):
+                yield Problem(
+                    at, f"write {name} in lowercase, with _ for a space"
+                )
+            if everything.count(name) > 1:
+                yield Problem(at, f"{name} is used twice in this table")
+            said = _said_elsewhere(details, names, table)
+            if name in derived:
+                # A column varda makes, listed to describe it.
+                said = {*fields}
+            place = _Place(at, section, names, needs, table, said)
+            yield from _check(details, fields, place, f"on a {one}")
+            if part == "measure":
+                yield from _additivity(details, at)
+
+
+def _said_elsewhere(
+    details: Mapping[str, Any], names: Names, table: Mapping[str, Any]
+) -> set[str]:
+    """List what an entry leaves out because something else says it."""
+    out = set()
+    if table.get("default_additivity"):
+        out.add("additivity")
+    whole = table.get("means")
+    if isinstance(whole, Mapping) and whole.keys() & {"wanted", "nothing"}:
+        out.add("means")  # why the table has no term holds for what is in it
+    typed = str(details.get("type"))
+    if typed in names.bound:
+        out.add("means")  # its codes have a meaning
+    out |= set(names.given.get(typed, ()))
+    base = typed.partition("(")[0]
+    if "type" in details and base not in {*DATATYPES, *names.types}:
+        out.add("unit")  # perhaps the type that was meant has one
+    return out
+
+
+def _additivity(details: Mapping[str, Any], at: Path) -> Iterator[Problem]:
+    """Check that a semi-additive measure, and no other, names its limits."""
+    semi = details.get("additivity") == "semi_additive"
+    if semi and not details.get("not_additive_over"):
+        yield Problem(
+            at,
+            "not_additive_over is missing: the dimensions this semi-additive "
+            "measure is not summed over",
+            missing="not_additive_over",
         )
+    if semi and not details.get("aggregate"):
+        yield Problem(
+            at,
+            "aggregate is missing: what to take over those dimensions "
+            "instead of the sum",
+            severity="warning",
+            missing="aggregate",
+        )
+    if details.get("additivity") and not semi:
+        for name in ("not_additive_over", "aggregate"):
+            if details.get(name):
+                yield Problem(
+                    (*at, name), f"{name} is for a semi_additive measure"
+                )
 
 
 def _derived(table: Mapping[str, Any]) -> set[str]:
@@ -663,7 +825,7 @@ def _is_named_keys(
     if not isinstance(value, Mapping):
         yield Problem(path, "name each key, and list its columns")
         return
-    columns = Field("key", "Key")
+    columns = Field("natural_key", "Natural key")
     for _, at, details in _entries(value, path, "columns"):
         yield from _unknown(details, ("columns", "description"), at, "on a key")
         listed = details.get("columns") or []
@@ -699,11 +861,6 @@ def _is_values(
 ) -> Iterator[Problem]:
     if not isinstance(value, Mapping):
         yield Problem(path, "write each code with its name, as in  SEA: By sea")
-        return
-    for _, at, details in _entries(value, path, "title"):
-        yield from _check(
-            details, core()["value"], at, Names(), {}, "on a code"
-        )
 
 
 #: How a value of each type is checked. A type is one of these or nothing
@@ -726,7 +883,7 @@ CHECKS = {
     "dimension": _is_dimension,
     "meaning": _is_meaning,
     "unit": _is_unit,
-    "sum": _is_sum,
+    "roles": _is_columns,
     "links": _is_entries,
     "entries": _is_entries,
     "drills": _is_drills,
@@ -737,15 +894,113 @@ CHECKS = {
 }
 
 
-def check_codes(data: Mapping[str, Any]) -> Iterator[Problem]:
+def check_codes(
+    data: Mapping[str, Any], needs: Needs | None = None
+) -> Iterator[Problem]:
     """Check a code list file."""
+    needs = needs or Needs()
     name = data.get("codes")
     if not isinstance(name, str) or not NAME.fullmatch(name):
         yield Problem(
             (), "start the file with codes: and a name, as in TransportMode"
         )
     rest = {k: v for k, v in data.items() if k != "codes"}
-    yield from _check(rest, core()["codes"], (), Names(), {}, "on a code list")
+    at = _Place((), "codes", Names(), needs, {})
+    yield from _check(rest, core()["codes"], at, "on a code list")
+    values = data.get("values")
+    if isinstance(values, Mapping):
+        for _, path, details in _entries(values, ("values",), "title"):
+            place = _Place(path, "values", Names(), needs, {})
+            yield from _check(details, core()["value"], place, "on a code")
+
+
+# ---------------------------------------------------------------------------
+# What a project or a folder says for all its tables
+# ---------------------------------------------------------------------------
+
+
+def parts(groups: Sequence[Group]) -> dict[str, dict[str, Any]]:
+    """List every field ``requirements:`` may name, by where it is.
+
+    Each part holds fields, and a project's own groups as fields by name.
+    """
+    here = core()
+    own = {g.name: g.table for g in groups if g.table}
+    below = {g.name: g.column for g in groups if g.column}
+    out: dict[str, dict[str, Any]] = {"table": {**here["table"], **own}}
+    for kind in KINDS:
+        found = {n: f for n, f in here["table"].items() if f.applies(kind)}
+        out[kind] = {**found, **own}
+    for section, part in SECTIONS.items():
+        more = {} if part == "value" else below
+        out[section] = {**here[part], **more}
+    out["codes"] = dict(here["codes"])
+    return out
+
+
+def check_requirements(said: Any, groups: Sequence[Group]) -> Iterator[Problem]:
+    """Check ``requirements:``, a project's or a folder's."""
+    root = ("requirements",)
+    if said is None:
+        return
+    if not isinstance(said, Mapping):
+        yield Problem(root, "name a part, such as table: or measures:")
+        return
+    known = parts(groups)
+    for part, wanted in said.items():
+        if part not in known:
+            yield Problem(
+                (*root, part), _not_one_of(str(part), known, "a part of a file")
+            )
+        elif wanted is not None:
+            yield from _wanted(wanted, known[part], (*root, part))
+
+
+def _wanted(
+    said: Any, known: Mapping[str, Any], path: Path
+) -> Iterator[Problem]:
+    if not isinstance(said, Mapping):
+        yield Problem(path, "write each field with required or recommended")
+        return
+    yield from _unknown(said, known, path, "here")
+    for name, level in said.items():
+        declared, at = known.get(name), (*path, name)
+        if isinstance(declared, Mapping):
+            yield from _wanted(level, declared, at)
+        elif declared is None:
+            continue
+        elif str(level) not in LEVELS:
+            yield Problem(at, _not_one_of(str(level), LEVELS, "a level"))
+        elif declared.locked and level != "required":
+            yield Problem(
+                at,
+                f"{name} is always required: varda cannot build the table "
+                "without it",
+            )
+
+
+def check_defaults(said: Any, groups: Sequence[Group]) -> Iterator[Problem]:
+    """Check ``defaults:``, the values tables get unless they differ."""
+    root = ("defaults",)
+    if said is None:
+        return
+    if not isinstance(said, Mapping):
+        yield Problem(root, "name a group of your own fields, then its values")
+        return
+    known = {g.name: g for g in groups if g.table}
+    yield from _unknown(said, known, root, "of your own")
+    for name, values in said.items():
+        group, at = known.get(name), (*root, name)
+        if group is None:
+            continue
+        if not isinstance(values, Mapping):
+            yield Problem(at, f"write the fields of {name} under it")
+            continue
+        yield from _unknown(values, group.table, at, f"in {group.title}")
+        for key, value in values.items():
+            declared = group.table.get(key)
+            if declared is not None and value not in (None, "", [], {}):
+                yield from _value(value, declared, (*at, key), Names(), {})
 
 
 # ---------------------------------------------------------------------------
@@ -778,8 +1033,6 @@ def as_profile(path: pathlib.Path) -> str:
             entry: dict[str, Any] = {"range": "string"}
             if declared.help:
                 entry["description"] = declared.help
-            if declared.required:
-                entry["required"] = True
             if declared.type == "list":
                 entry["multivalued"] = True
             if declared.choices:
@@ -787,7 +1040,7 @@ def as_profile(path: pathlib.Path) -> str:
                 enum = f"{base}{part.capitalize()}{label}"
                 enums[enum] = {
                     "permissible_values": {
-                        code: {"description": text}
+                        code: {"description": text or code}
                         for code, text in declared.choices.items()
                     }
                 }

@@ -171,7 +171,10 @@ WIDTH = 80
 #: A text longer than this is easier to read on a line of its own.
 LONG = 60
 #: Sections whose entries each start a line, however few there are.
-SECTIONS = frozenset({"dimensions", "columns", "measures", "values", "drill"})
+SECTIONS = frozenset(
+    {"dimensions", "degenerate_dimensions", "attributes", "measures"}
+    | {"values", "hierarchies", "requirements"}
+)
 _DATE = re.compile(r"\d{4}-\d\d-\d\d")
 
 
@@ -200,6 +203,36 @@ def normal(value: Any) -> Any:
     if isinstance(value, str):
         return " ".join(value.split())
     return value
+
+
+def replace(text: str, key: str, value: Any) -> str:
+    """Put one section in place of the one a file has; leave all the rest.
+
+    For ``varda.yaml``, which people write by hand and explain with comments
+    that writing the whole file again would lose.
+    """
+    before = parse(pathlib.Path(), text)
+    lines = text.splitlines()
+    block = _block({key: value}, 0) if value else []
+    starts = sorted(n - 1 for p, n in before.lines.items() if len(p) == 1)
+    if (key,) in before.lines:
+        start = before.lines[key,] - 1
+        end = next((n for n in starts if n > start), len(lines))
+        # What stands right above the next section is about that one.
+        while end > start + 1 and re.match(r"\s*(#|$)", lines[end - 1]):
+            end -= 1
+        lines[start:end] = block
+    elif block:
+        lines = "\n".join(lines).rstrip().splitlines()
+        lines += ["", *block]
+    after = "\n".join(lines).rstrip() + "\n"
+    wanted = {**before.data, key: value}
+    if normal(parse(pathlib.Path(), after).data) != normal(
+        {k: v for k, v in wanted.items() if k != key or v}
+    ):
+        msg = f"{key} could not be written without changing the rest"
+        raise ValueError(msg)
+    return after
 
 
 def header_of(text: str) -> str:

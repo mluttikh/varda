@@ -1,10 +1,11 @@
 dimension: Date
 description: The calendar, one row per day.
-history: fixed
-key: calendar_date
+scd_type: 0
+natural_key: calendar_date
 means: {nothing: out_of_scope}
-ownership: {owner: Data platform, refreshed: yearly}
-columns:
+ownership: {owner: Data platform, steward: platform@acme.example}
+source: {system: Generated, refreshed: yearly}
+attributes:
   date_key: {description: "Surrogate key, YYYYMMDD."}
   calendar_date: {type: date, description: The day this row describes.}
   calendar_year: {type: integer, required: true}
@@ -13,7 +14,7 @@ columns:
     description: The month with its year, as 2026-03.
     required: true
   day_of_week: {type: text(9), required: true}
-drill:
+hierarchies:
   calendar: {path: calendar_year > calendar_month > calendar_date, strict: true}
 examples:
   - calendar_date: 2026-03-31

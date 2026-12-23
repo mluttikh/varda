@@ -24,15 +24,21 @@ if TYPE_CHECKING:
 
     from .fields import Field
 
+_NAME = "[a-z][a-z0-9_]*"
 #: The files the editor may read and write, and nothing else.
-FILE = re.compile(r"(tables|codes)/[a-z][a-z0-9_]*\.yaml")
+FILE = re.compile(
+    rf"tables/({_NAME}/)*{_NAME}\.yaml"
+    rf"|tables/({_NAME}/)+{re.escape(reader.FOLDER)}"
+    rf"|codes/{_NAME}\.yaml"
+)
 
 #: The sections that are names with details, and each one's short form.
 ENTRIES = {
     "dimensions": "to",
-    "columns": "type",
+    "degenerate_dimensions": "type",
+    "attributes": "type",
     "measures": "type",
-    "drill": "path",
+    "hierarchies": "path",
     "values": "title",
 }
 
@@ -40,11 +46,35 @@ ENTRIES = {
 #: before the dimensions, columns and measures.
 ORDER = (
     *("codes", "dimension", "fact", "bridge", "title", "description"),
-    *("kind", "history", "sum", "grain", "unique", "stored_as"),
-    *("keys", "key", "surrogate_key", "durable_key", "versioned_by"),
-    *("means", "also_called"),
+    *("fact_type", "scd_type", "default_additivity"),
+    *("grain", "grain_columns", "physical_name"),
+    *("alternate_keys", "natural_key", "surrogate_key", "durable_key"),
+    *("version_columns", "means", "also_called"),
 )
-LAST = ("dimensions", "columns", "measures", "values", "drill", "examples")
+LAST = (
+    *("dimensions", "degenerate_dimensions", "attributes", "measures"),
+    *("values", "hierarchies", "examples"),
+)
+#: Fields nobody would ask every table for, left off the list of what can be
+#: required. A file may still name them.
+SELDOM = frozenset(
+    {"title", "physical_name", "surrogate_key", "durable_key", "joins_on"}
+    | {"alternate_keys", "version_columns", "default_additivity", "required"}
+    | {"previous_of", "minimum", "maximum", "not_additive_over", "aggregate"}
+)
+#: What the parts of a project are called where one says what they need.
+PARTS = {
+    "table": "Every table",
+    "fact": "Facts",
+    "dimension": "Dimensions",
+    "bridge": "Bridges",
+    "dimensions": "Dimension roles",
+    "degenerate_dimensions": "Degenerate dimensions",
+    "attributes": "Attributes",
+    "measures": "Measures",
+    "codes": "Code lists",
+    "values": "Codes",
+}
 
 
 class EditError(Exception):
@@ -89,6 +119,12 @@ class Editor:
                     "kind": str(t.role or "").lower(),
                     "description": " ".join(t.description.split()),
                     "open": counts.get(project.files[t.name], 0),
+                    "folder": project.folder(t).path,
+                    "shown": {
+                        key: str(t.annotations[tag])
+                        for key, _, tag in _shown(project)
+                        if tag in t.annotations
+                    },
                     "links": [
                         c.references.name
                         for c in t.foreign_keys
@@ -113,6 +149,16 @@ class Editor:
                 for p in found
                 if rel not in project.files.values() and p.severity == "error"
             ],
+            "folders": [
+                _folder(project, folder) for folder in project.folders.values()
+            ],
+            "shown": [
+                {"key": key, "title": title}
+                for key, title, _ in _shown(project)
+            ],
+            "asked": self._asked(project),
+            "levels": fields.LEVELS,
+            "columns": fields.COLUMNS,
             "fields": {
                 part: [_field(f) for f in found.values()]
                 for part, found in core.items()
@@ -127,13 +173,34 @@ class Editor:
                 }
                 for g in project.groups
             ],
-            "defaults": dict(project.defaults),
             "types": self._types(project),
             "terms": self._terms(project),
             "grades": list(fields.GRADES),
             "reasons": fields.REASONS,
-            "takes": list(fields.TAKES),
             "versions": list(fields.VERSION_COLUMNS),
+        }
+
+    @staticmethod
+    def _asked(project: reader.Project) -> dict[str, Any]:
+        """Describe what a project can ask for, and what it asks for now."""
+        parts = []
+        common = {n for n, f in fields.core()["table"].items() if not f.kinds}
+        common |= {g.name for g in project.groups}
+        for part, known in fields.parts(project.groups).items():
+            rows: list[dict[str, Any]] = []
+            for name, found in known.items():
+                if name in SELDOM or (part in fields.KINDS and name in common):
+                    continue
+                if isinstance(found, Mapping):
+                    rows += [_row(f, (name, n)) for n, f in found.items()]
+                else:
+                    rows.append(_row(found, (name,)))
+            parts.append({"part": part, "title": PARTS[part], "rows": rows})
+        return {
+            "parts": parts,
+            "said": project.settings.data.get("requirements") or {},
+            "hash": _hash(project.settings.text),
+            "declared": _levels(project, fields.Needs()),
         }
 
     @staticmethod
@@ -196,7 +263,11 @@ class Editor:
         if FILE.fullmatch(file) is None:
             msg = f"{file} is not a file this editor changes"
             raise EditError(msg)
-        return self.root / file
+        path = self.root / file
+        if not path.resolve().is_relative_to(self.root.resolve()):
+            msg = f"{file} is outside this project"
+            raise EditError(msg)
+        return path
 
     # --- what it would be --------------------------------------------------
 
@@ -211,8 +282,15 @@ class Editor:
             (t for t in model.tables if project.files[t.name] == file), None
         )
         listed = project.codes.get(file)
-        shown = table or (
-            model.enum(str(listed.data.get("codes"))) if listed else None
+        folder = (
+            project.folders.get(reader.folder_of(file))
+            if file in project.described
+            else None
+        )
+        shown = (
+            table
+            or folder
+            or (model.enum(str(listed.data.get("codes"))) if listed else None)
         )
         findings = [_finding(p, "error") for p in twice]
         findings += [
@@ -235,50 +313,80 @@ class Editor:
             "html": site.preview(model, shown) if shown else "",
             "findings": findings,
             "suggestions": _suggestions(project, table) if table else {},
+            "gaps": _gaps(project, folder.path) if folder else [],
         }
 
-    def _with(self, file: str, text: str) -> reader.Project:
+    def _with(
+        self, file: str, text: str, was: str | None = None
+    ) -> reader.Project:
         """Read the project as if one file already held ``text``."""
         settings = source.read(self.root / reader.PROJECT)
         texts = reader.texts(self.root)
+        texts.pop(was or file, None)
         texts[file] = text
         return reader.build(self.root, settings, dict(sorted(texts.items())))
+
+    def requirements(self, said: Mapping[str, Any]) -> dict[str, Any]:
+        """Say what asking for this would mean for the tables there are."""
+        path = self.root / reader.PROJECT
+        text = self._settings(said)
+        settings = source.parse(path, text)
+        project = reader.build(self.root, settings, reader.texts(self.root))
+        return {
+            "text": text,
+            "findings": [
+                _finding(p, p.severity)
+                for p in project.problems[reader.PROJECT]
+            ],
+            "gaps": _gaps(project, ""),
+        }
+
+    def _settings(self, said: Mapping[str, Any]) -> str:
+        text = (self.root / reader.PROJECT).read_text(encoding="utf-8")
+        return source.replace(text, "requirements", _trim(said))
 
     # --- saving ------------------------------------------------------------
 
     def save(
-        self, file: str, data: Mapping[str, Any], opened: str | None
+        self,
+        file: str,
+        data: Mapping[str, Any],
+        opened: str | None,
+        was: str | None = None,
     ) -> dict[str, Any]:
         """Write a file, unless somebody else changed it in the meantime.
 
         ``opened`` is the hash of the text the form was filled from, or
-        ``None`` for a new file.
+        ``None`` for a new file. ``was`` is where that text is, for a table
+        that goes to another folder.
         """
         path = self._path(file)
+        old = self._path(was) if was else path
         plain, twice = _close(data)
         if twice:
             raise EditError(twice[0].message)
+        if path.exists() and (opened is None or old != path):
+            msg = f"there already is a file {file}; choose another name"
+            raise EditError(msg)
         header = ""
-        if path.exists():
-            now = path.read_text(encoding="utf-8")
-            if opened is None:
-                msg = f"there already is a file {file}; choose another name"
-                raise EditError(msg)
-            if _hash(now) != opened:
-                msg = (
-                    f"{file} was changed outside this window since you "
-                    "opened it; open it again to see that, then make your "
-                    "change"
-                )
-                raise StaleError(msg)
-            header = source.header_of(now)
-        elif opened is not None:
-            msg = f"{file} was removed since you opened it"
-            raise StaleError(msg)
+        if opened is not None:
+            header = source.header_of(_unchanged(old, was or file, opened))
         text = source.write(plain, header)
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+        if old != path and opened is not None:
+            old.unlink()  # what it held is in the new place now
         return {"file": file, "hash": _hash(text)}
+
+    def save_requirements(
+        self, said: Mapping[str, Any], opened: str
+    ) -> dict[str, Any]:
+        """Write ``requirements:`` into ``varda.yaml``, and nothing else."""
+        path = self.root / reader.PROJECT
+        _unchanged(path, reader.PROJECT, opened)
+        text = self._settings(said)
+        path.write_text(text, encoding="utf-8")
+        return {"file": reader.PROJECT, "hash": _hash(text)}
 
 
 # ---------------------------------------------------------------------------
@@ -290,11 +398,123 @@ def _hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def _unchanged(path: pathlib.Path, file: str, opened: str) -> str:
+    """Read a file that must still hold what the form was filled from."""
+    if not path.exists():
+        msg = f"{file} was removed since you opened it"
+        raise StaleError(msg)
+    now = path.read_text(encoding="utf-8")
+    if _hash(now) != opened:
+        msg = (
+            f"{file} was changed outside this window since you opened it; "
+            "open it again to see that, then make your change"
+        )
+        raise StaleError(msg)
+    return now
+
+
+def _shown(project: reader.Project) -> list[tuple[str, str, str]]:
+    """List the own fields to group tables by: key, title and annotation."""
+    return [
+        (f"{g.name}.{f.name}", f.title, f"{g.name}:{f.name}")
+        for g in project.groups
+        for f in g.table.values()
+        if f.show == "badge"
+    ]
+
+
+def _folder(project: reader.Project, folder: reader.Folder) -> dict[str, Any]:
+    """Describe a folder: what its tables get, and what they are asked."""
+    given: dict[str, dict[str, Any]] = {}
+    for (group, name), path in folder.given_by.items():
+        source_of = project.folders[path]
+        given.setdefault(group, {})[name] = {
+            "value": folder.defaults[group][name],
+            "from": source_of.title if path else "the project",
+        }
+    return {
+        "path": folder.path,
+        "title": folder.title,
+        "description": folder.description,
+        "described": folder.file in project.described,
+        "defaults": given,
+        "levels": _levels(project, folder.needs),
+    }
+
+
+def _levels(
+    project: reader.Project, needs: fields.Needs
+) -> dict[str, dict[str, str]]:
+    """Say how much each field is asked for, by kind of file.
+
+    Under ``table`` is what holds for a table of any kind, which is what a
+    folder inside this one starts from.
+    """
+    out: dict[str, dict[str, str]] = {}
+    known = fields.parts(project.groups)
+    for kind in ("table", *fields.KINDS, "codes"):
+        here: dict[str, str] = {}
+        sections = ("values",) if kind == "codes" else tuple(fields.SECTIONS)
+        for part in (kind, *sections):
+            if part == "values" and kind != "codes":
+                continue
+            of = "table" if part in {"table", *fields.KINDS} else part
+            lead = "" if part == kind else f"{part}."
+            on = kind if kind in fields.KINDS else ""
+            for name, found in known[part].items():
+                if isinstance(found, Mapping):
+                    for n, f in found.items():
+                        level = needs.level(f, of, on, name)
+                        here[f"{lead}{name}.{n}"] = level
+                else:
+                    here[f"{lead}{name}"] = needs.level(found, of, on)
+        out[kind] = here
+    return out
+
+
+def _row(declared: Field, path: tuple[str, ...]) -> dict[str, Any]:
+    return {
+        "path": list(path),
+        "title": declared.title,
+        "help": declared.help,
+        "locked": declared.locked,
+    }
+
+
+def _gaps(project: reader.Project, folder: str) -> list[dict[str, Any]]:
+    """Count what is not filled in yet, by table, in a folder or below it."""
+    out = []
+    for name, rel in project.files.items():
+        inside = f"{reader.folder_of(rel)}/"
+        if folder and not inside.startswith(f"{folder}/"):
+            continue
+        found = [p for p in project.problems[rel] if p.missing]
+        table = project.model.table(name)
+        if found and table is not None:
+            wrong = [
+                ".".join((*p.path, p.missing))
+                for p in found
+                if p.severity == "error"
+            ]
+            out.append(
+                {
+                    "file": rel,
+                    "title": words.title(table),
+                    "required": wrong,
+                    "recommended": len(found) - len(wrong),
+                }
+            )
+    return sorted(out, key=lambda g: (-len(g["required"]), g["title"]))
+
+
 def _field(declared: Field) -> dict[str, Any]:
     out = dataclasses.asdict(declared)
-    # Pairs, because a browser reorders the keys of an object that are
+    # In a list, because a browser reorders the keys of an object that are
     # numbers, and the order of choices is the author's.
-    out["choices"] = list(declared.choices.items())
+    out["choices"] = [
+        [value, declared.labels.get(value, value), said]
+        for value, said in declared.choices.items()
+    ]
     out["kinds"] = list(declared.kinds)
     return out
 
@@ -345,9 +565,9 @@ def _close(
     last = [k for k in LAST if k in plain]
     own = [k for k in plain if k not in {*first, *last}]
     if "dimension" in plain and "dimensions" in last:
-        # On a dimension its own columns say more than what it links to.
+        # On a dimension its attributes say more than what it references.
         last.remove("dimensions")
-        at = last.index("columns") + 1 if "columns" in last else 0
+        at = last.index("attributes") + 1 if "attributes" in last else 0
         last.insert(at, "dimensions")
     return {k: plain[k] for k in (*first, *own, *last)}, problems
 

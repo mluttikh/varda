@@ -1,4 +1,4 @@
-# Your own metadata. The name of this file is the name you use in a table:
+# Your own metadata. The name of this file is the name in a table:
 #
 #   ownership: {owner: Transport, steward: transport-data@acme.example}
 
@@ -9,7 +9,6 @@ table:
   owner:
     title: Owner
     help: The team that answers questions about this table.
-    required: true
     show: badge
     choices:
       Transport: The transport planning team
@@ -21,13 +20,6 @@ table:
     type: email
     help: Where to send a question.
     example: transport-data@acme.example
-  refreshed:
-    title: Refreshed
-    help: How often new rows arrive.
-    choices:
-      hourly: Every hour
-      daily: Every night
-      yearly: Once a year
 
 column:
   sensitivity:

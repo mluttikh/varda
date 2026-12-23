@@ -1,6 +1,6 @@
 name: logistics
 title: Acme Logistics data mart
-description: Acme's shipments and warehouse stock, one table per file.
+description: Acme's shipments and warehouse stock.
 iri: https://example.org/acme/data/logistics
 
 # Types you can use in any table, so a weight is a weight everywhere.
@@ -8,16 +8,25 @@ types:
   weight:
     type: decimal(12,1)
     unit: {symbol: kg, ucum_code: kg}
-    at_least: 0
+    minimum: 0
   code: text(12)
   name: text(120)
 
-# What holds for every table that does not say otherwise.
+# What each table gets, unless its folder or the table itself says otherwise.
 defaults:
-  ownership: {refreshed: daily}
+  source: {refreshed: daily}
+
+# What has to be filled in. A field that is `required` is an error until it is
+# there, a `recommended` one a warning, and nobody asks for an `optional` one.
+# A folder can ask for more, or for less, in its _folder.yaml.
+requirements:
+  table:
+    means: required
+    ownership: {owner: required, steward: recommended}
+    source: {system: required}
+  measures: {unit: required, description: recommended}
 
 # The vocabulary that `means:` picks its terms from.
 vocabulary:
   pinned: {acme: meaning/acme.digest.json}
   standard: [rdfs, dcterms]
-  ask_for: tables

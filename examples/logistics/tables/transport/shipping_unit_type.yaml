@@ -1,10 +1,9 @@
 dimension: ShippingUnitType
 description: The kind of physical unit goods travel in.
-history: overwrite
-key: shipping_unit_type_code
+scd_type: 1
+natural_key: shipping_unit_type_code
 means: acme:shipping-unit
-ownership: {owner: Transport}
-columns:
+attributes:
   shipping_unit_type_code: ShippingUnitTypeCode
   max_gross_weight_kg:
     type: weight

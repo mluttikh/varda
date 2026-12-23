@@ -1,11 +1,12 @@
 dimension: Party
 description: A person or organisation that sends or receives shipments.
-history: overwrite
-key: party_code
+scd_type: 1
+natural_key: party_code
 means: acmeo:Party
 also_called: [customer, relation]
 ownership: {owner: Customer care, steward: customers@acme.example}
-columns:
+source: {system: CRM}
+attributes:
   party_code:
     type: code
     description: The party's number in the customer system.

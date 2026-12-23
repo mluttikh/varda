@@ -23,10 +23,12 @@ if TYPE_CHECKING:
 FOLDER = ".varda"
 DRAFT = "http://json-schema.org/draft-07/schema#"
 #: Which files each schema is for.
-FILES = {
-    "table": "tables/*.yaml",
+FILES: dict[str, str | list[str]] = {
+    "table": ["tables/**/*.yaml", "!tables/**/_folder.yaml"],
+    "folder": "tables/**/_folder.yaml",
     "codes": "codes/*.yaml",
     "fields": "fields/*.yaml",
+    "project": "varda.yaml",
 }
 
 
@@ -60,6 +62,21 @@ def _json(data: Any) -> str:
 def _choices(found: Mapping[str, str]) -> list[dict[str, Any]]:
     """Offer each choice with what it means beside it."""
     return [{"const": k, "description": v} for k, v in found.items()]
+
+
+def _choices_of(declared: Field) -> list[dict[str, Any]]:
+    """Offer a field's own choices, each with its term and what that means."""
+    out = []
+    for value, said in declared.choices.items():
+        label = declared.labels.get(value, value)
+        text = ": ".join(t for t in (label, said) if t and t != value)
+        out.append(
+            {
+                "const": int(value) if value.isdecimal() else value,
+                "description": text or value,
+            }
+        )
+    return out
 
 
 def _object(
@@ -101,6 +118,8 @@ class _Builder:
             "table": self._document(self._table(), "A table"),
             "codes": self._document(codes, "A code list"),
             "fields": self._document(_field_file(), "Your own fields"),
+            "folder": self._document(self._folder(), "A folder of tables"),
+            "project": self._document(self._settings(), "A project"),
         }
 
     def _document(self, schema: dict[str, Any], title: str) -> dict[str, Any]:
@@ -149,10 +168,9 @@ class _Builder:
         core = fields.core()["table"]
         out = self._fields(core, "table")
         heads = {
-            "dimension": "Something you group and filter by, such as a "
-            "customer or a product.",
-            "fact": "Something that happens or is measured, such as a sale.",
-            "bridge": "Links two dimensions that have many of each other.",
+            "dimension": "The context of a fact: who, what, where, when.",
+            "fact": "The measurements or events of a business process.",
+            "bridge": "A many-to-many relation between dimensions.",
         }
         out["properties"] = {
             **{
@@ -164,15 +182,7 @@ class _Builder:
         del out["required"]
         rules = []
         for kind in fields.KINDS:
-            needed = [
-                n for n, f in core.items() if f.required and f.applies(kind)
-            ]
-            needed += [
-                g.name
-                for g in self.project.groups
-                if any(f.required for f in g.table.values())
-                and g.name not in self.project.defaults
-            ]
+            needed = [n for n in core if self._needed(core[n], kind)]
             others = [n for n, f in core.items() if not f.applies(kind)]
             others += [k for k in fields.KINDS if k != kind]
             rules.append(
@@ -186,6 +196,111 @@ class _Builder:
             )
         return {**out, "allOf": rules}
 
+    def _needed(self, declared: Field, kind: str) -> bool:
+        """Say whether every table of a kind must have a field.
+
+        Wherever it is, because a schema does not know the folder. An own
+        field is left to the checks, as a folder may give its value.
+        """
+        return (
+            declared.applies(kind)
+            and declared.name != "natural_key"  # or alternate_keys
+            and all(
+                folder.needs.level(declared, "table", kind) == "required"
+                for folder in self.project.folders.values()
+            )
+        )
+
+    def _shared(self) -> dict[str, Any]:
+        """Describe what a folder, or the project, says for its tables."""
+        levels = {"anyOf": _choices(fields.LEVELS)}
+        asked: dict[str, Any] = {}
+        for part, known in fields.parts(self.project.groups).items():
+            here: dict[str, Any] = {}
+            for name, found in known.items():
+                if isinstance(found, Mapping):
+                    here[name] = _object(
+                        {
+                            n: {"description": f.help or f.title, **levels}
+                            for n, f in found.items()
+                        }
+                    )
+                elif not found.locked:
+                    said = found.help or found.title
+                    here[name] = {"description": said, **levels}
+            asked[part] = _object(here)
+        own = {
+            g.name: _object({n: self._field(f) for n, f in g.table.items()})
+            for g in self.project.groups
+            if g.table
+        }
+        return {
+            "defaults": {
+                "description": "The values each table gets, unless it has "
+                "its own.",
+                **_object(own),
+            },
+            "requirements": {
+                "description": "How much each field is asked for: required, "
+                "recommended or optional.",
+                **_object(asked),
+            },
+        }
+
+    def _folder(self) -> dict[str, Any]:
+        return _object(
+            {
+                "title": {"type": "string", "description": "What people see."},
+                "description": {
+                    "type": "string",
+                    "description": "What the tables in it have in common.",
+                },
+                **self._shared(),
+            }
+        )
+
+    def _settings(self) -> dict[str, Any]:
+        text = {"type": "string"}
+        return _object(
+            {
+                "name": {**text, "description": "The model's name."},
+                "title": {**text, "description": "What people see."},
+                "description": text,
+                "iri": {**text, "description": "What identifies the model."},
+                "version": {"type": ["string", "number"]},
+                "types": {
+                    "type": "object",
+                    "description": "Types to use in every table, such as "
+                    "money: decimal(18,2).",
+                },
+                **self._shared(),
+                "vocabulary": _object(
+                    {
+                        "pinned": {
+                            "type": "object",
+                            "description": "Each vocabulary's digest file.",
+                        },
+                        "standard": {
+                            "type": "array",
+                            "description": "Well-known vocabularies to use "
+                            "without a digest, such as rdfs.",
+                        },
+                        "language": text,
+                    }
+                ),
+                "naming": {
+                    "type": "object",
+                    "description": "What a physical name starts with, such "
+                    "as fact: fct_.",
+                },
+                **{
+                    name: {"type": "object"}
+                    for name in ("prefixes", "options", "output", "rules")
+                },
+                "extensions": {"type": ["object", "array"]},
+            }
+        )
+
     def _fields(
         self, declared: Mapping[str, Field], part: str
     ) -> dict[str, Any]:
@@ -197,7 +312,7 @@ class _Builder:
                 described = _object({n: self._field(f) for n, f in own.items()})
                 described["description"] = group.help or group.title
                 properties[group.name] = described
-        needed = [n for n, f in declared.items() if f.required]
+        needed = [n for n, f in declared.items() if f.locked]
         out = _object(properties, needed)
         out.setdefault("required", [])
         return out
@@ -209,11 +324,10 @@ class _Builder:
         return {"description": said, **self._shape(declared)}
 
     def _shape(self, declared: Field) -> dict[str, Any]:
-        entry = {"dimensions": "link", "columns": "column"}
         text: dict[str, Any] = {"type": ["string", "number"]}
         names = {"type": ["string", "array"]}
         if declared.type in {"links", "entries"}:
-            of = entry.get(declared.name, "measure")
+            of = fields.SECTIONS[declared.name]
             described = self._fields(fields.core()[of], of)
             short = "dimension" if of == "link" else "type"
             described.pop("required")
@@ -227,19 +341,8 @@ class _Builder:
                 },
             }
         shapes: dict[str, dict[str, Any]] = {
-            "choice": {"anyOf": _choices(declared.choices)},
-            "sum": {
-                "anyOf": [
-                    *_choices(declared.choices),
-                    _object(
-                        {
-                            "except": names,
-                            "take": {"enum": list(fields.TAKES)},
-                        },
-                        ["except"],
-                    ),
-                ]
-            },
+            "choice": {"anyOf": _choices_of(declared)},
+            "roles": names,
             "meaning": {"anyOf": [{"$ref": "#/definitions/term"}, _meaning()]},
             "datatype": {"$ref": "#/definitions/type"},
             "dimension": {"$ref": "#/definitions/dimension"},
@@ -321,7 +424,8 @@ def _field_file() -> dict[str, Any]:
             "example": text,
             "required": {
                 "type": "boolean",
-                "description": "Whether every table must have it.",
+                "description": "Whether every table must have it, unless "
+                "requirements: in varda.yaml or a folder says otherwise.",
             },
             "choices": {
                 "type": "object",
@@ -354,7 +458,7 @@ def _said(data: Mapping[str, Any]) -> str:
 
 
 def type_help(details: Mapping[str, Any]) -> str:
-    """Say what a named type holds: "Number, 1 decimal, in kg"."""
+    """Say what a named type is: "Decimal (12,1), in kg"."""
     unit = details.get("unit")
     if isinstance(unit, Mapping):
         unit = unit.get("symbol") or unit.get("ucum_code")

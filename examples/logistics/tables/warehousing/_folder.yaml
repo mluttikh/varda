@@ -1,0 +1,8 @@
+title: Warehousing
+description: >-
+  Stock and where it is kept, as the warehouse management system records it.
+defaults:
+  ownership: {owner: Warehousing, steward: warehouse-data@acme.example}
+  source: {system: WMS}
+requirements:
+  fact: {examples: required}

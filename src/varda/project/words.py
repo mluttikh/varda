@@ -1,18 +1,13 @@
-"""Saying what the model holds in words a reader outside the team knows."""
+"""Saying what the model holds: the term for it, and what the term means."""
 
 from __future__ import annotations
 
 import re
 from typing import TYPE_CHECKING, Any
 
-from varda.snapshot import (
-    Additivity,
-    Column,
-    ColumnRole,
-    FactType,
-    SlowlyChangingType,
-    Table,
-)
+from varda.snapshot import Additivity, Column, ColumnRole, Table
+
+from . import fields
 
 if TYPE_CHECKING:
     from varda.snapshot import Model
@@ -20,21 +15,6 @@ if TYPE_CHECKING:
 _SPLIT = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 KIND = {"DIMENSION": "Dimension", "FACT": "Fact", "BRIDGE": "Bridge"}
-WRITTEN = {
-    FactType.TRANSACTION: "A row is written when something happens.",
-    FactType.PERIODIC_SNAPSHOT: "Rows are written once per period, as a "
-    "measurement at that moment.",
-    FactType.ACCUMULATING_SNAPSHOT: "A row is written once per process, and "
-    "updated as the process moves along.",
-    FactType.FACTLESS: "A row is written when something happens. There is "
-    "nothing to measure, only to count.",
-}
-CHANGES = {
-    SlowlyChangingType.TYPE_0: "Values never change.",
-    SlowlyChangingType.TYPE_1: "When a value changes, only the latest is kept.",
-    SlowlyChangingType.TYPE_2: "When a value changes, a new version is "
-    "added, so older facts keep what held at the time.",
-}
 GRADE = {
     "is": "",
     "exact": "",
@@ -45,11 +25,11 @@ GRADE = {
     "unqualified": "see",
 }
 AGGREGATE = {
-    "LAST": "take the last value instead",
-    "FIRST": "take the first value instead",
-    "MIN": "take the lowest value instead",
-    "MAX": "take the highest value instead",
-    "AVERAGE": "take the average instead",
+    "LAST": "take the last value there",
+    "FIRST": "take the first value there",
+    "MIN": "take the minimum there",
+    "MAX": "take the maximum there",
+    "AVERAGE": "take the average there",
 }
 UNBOUND = {
     "TECHNICAL": "Technical: it has no meaning outside the database.",
@@ -106,67 +86,55 @@ def listed(names: list[str], word: str = "and") -> str:
     return f"{', '.join(names[:-1])} {word} {names[-1]}"
 
 
+def choice(name: str, value: object) -> tuple[str, str]:
+    """Give a choice of one of varda's own table fields: its term, its help.
+
+    From the field's own declaration, so the site and the form explain a
+    periodic snapshot in the same words.
+    """
+    declared = fields.core()["table"][name]
+    key = str(value).removeprefix("TYPE_").lower()
+    return declared.labels.get(key, key), declared.choices.get(key, "")
+
+
 def kind_of_value(column: Column) -> str:
-    """Say what a column holds, without a type's name."""
+    """Name a column's type, with its size: ``Decimal (18,2)``."""
     if column.enum is not None:
         return f"One of {len(column.enum.values)} codes"
-    plain = {
-        "integer": "Whole number",
-        "date": "Date",
-        "datetime": "Date and time",
-        "time": "Time of day",
-        "boolean": "Yes or no",
-        "uuid": "Unique identifier",
-        "uri": "Web address",
-        "float": "Approximate number",
-        "double": "Approximate number",
-    }
-    if column.range == "string":
-        if column.max_length is None:
-            return "Text"
-        return f"Text, up to {column.max_length} characters"
-    if column.range == "decimal":
-        digits = column.scale or 0
-        if not digits:
-            return "Number"
-        return f"Number, {digits} decimal{'s' if digits > 1 else ''}"
-    return plain.get(column.range, column.range)
+    names = dict(fields.DATATYPES.values())
+    label = names.get(column.range, column.range)
+    if column.range == "string" and column.max_length is not None:
+        return f"{label} ({column.max_length})"
+    if column.range == "decimal" and column.precision is not None:
+        return f"{label} ({column.precision},{column.scale or 0})"
+    return label
 
 
 def held(written: str) -> str:
-    """Say what a type holds, as it is written: ``text(12)``."""
-    found = re.fullmatch(r"(\w+)(?:\((\d+)(?:\s*,\s*(\d+))?\))?", written)
+    """Name a type as it is written: ``text(12)`` as ``Text (12)``."""
+    found = fields.DATATYPE.fullmatch(written)
     if found is None:
         return written
-    base, first, second = found.groups()
-    if base == "text":
-        return f"Text, up to {first} characters" if first else "Text"
-    if base == "decimal":
-        digits = int(second or 0)
-        return f"Number, {digits} decimal{'s' if digits > 1 else ''}"
-    known = {
-        "integer": "Whole number",
-        "date": "Date",
-        "timestamp": "Date and time",
-        "boolean": "Yes or no",
-    }
-    return known.get(base, base)
+    base, *sizes = found.groups()
+    label = fields.DATATYPES.get(base, ("", base))[1]
+    size = ",".join(s for s in sizes if s)
+    return f"{label} ({size})" if size else label
 
 
 def limits(column: Column) -> str:
     """Say between which values a number lies."""
     low, high = column.minimum_value, column.maximum_value
     if low is not None and high is not None:
-        return f"from {low} to {high}"
+        return f"{low} to {high}"
     if low is not None:
-        return f"{low} or more"
-    return f"{high} or less" if high is not None else ""
+        return f"minimum {low}"
+    return f"maximum {high}" if high is not None else ""
 
 
-def sums(column: Column) -> tuple[str, str]:
-    """Say whether a measure adds up: a short answer, and how."""
+def sums(column: Column) -> tuple[str, str, str]:
+    """Say over what a measure sums: how it looks, the term, and what it is."""
     if column.additivity == Additivity.ADDITIVE:
-        return "yes", "Add it up over anything."
+        return "yes", "Additive", "Sum over every dimension."
     if column.additivity == Additivity.SEMI_ADDITIVE:
         over = [
             within(r.target) if r.target else r.name
@@ -174,10 +142,11 @@ def sums(column: Column) -> tuple[str, str]:
         ]
         take = AGGREGATE.get(str(column.semi_additive_aggregate), "")
         tail = f"; {take}" if take else ""
-        return "partly", f"Add it up, but not over {listed(over)}{tail}."
+        said = f"Do not sum over {listed(over) or 'some dimensions'}{tail}."
+        return "partly", "Semi-additive", said
     if column.additivity == Additivity.NON_ADDITIVE:
-        return "no", "Never add it up."
-    return "", "Nobody said whether it may be added up."
+        return "no", "Non-additive", "Never sum."
+    return "unsaid", "Additivity unknown", "Nobody said over what it sums."
 
 
 def is_machinery(column: Column) -> bool:

@@ -107,6 +107,12 @@ section > h2 + .muted { margin: -8px 0 12px; }
 .chip.fact { background: var(--accent-soft); color: var(--accent); }
 .chip.dimension { background: var(--good-soft); color: var(--good); }
 .chip.bridge { background: var(--bridge-soft); color: var(--bridge); }
+.mark { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 4px; border-radius: 4px; background: var(--soft); font-size: 0.6875rem; font-weight: 600; }
+.mark.fact { background: var(--accent-soft); color: var(--accent); }
+.mark.dimension { background: var(--good-soft); color: var(--good); }
+.mark.bridge { background: var(--bridge-soft); color: var(--bridge); }
+nav a[aria-current] .mark { background: var(--card); }
+section > h2 a { color: inherit; }
 .badges { display: flex; flex-wrap: wrap; gap: 8px; }
 .badge { display: inline-block; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font-size: 0.8125rem; }
 .badge span { color: var(--muted); }
@@ -128,7 +134,8 @@ section > h2 + .muted { margin: -8px 0 12px; }
 .card > a::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
 .card:hover { border-color: var(--accent); }
 .card p { font-size: 0.875rem; color: var(--muted); }
-.card .badges { margin-top: auto; padding-top: 4px; }
+.card .badges { margin-top: auto; padding-top: 4px; gap: 6px; }
+.card .chip { font-weight: 400; }
 .card .badge { position: relative; }
 .matrix { border-collapse: collapse; font-size: 0.875rem; }
 .matrix th { font-weight: 400; text-align: left; }

@@ -1,10 +1,9 @@
 dimension: StorageLocation
 description: A place in a warehouse where stock is kept.
-history: overwrite
-key: location_code
+scd_type: 1
+natural_key: location_code
 means: acme:storage-location
-ownership: {owner: Warehousing, steward: warehouse-data@acme.example}
-columns:
+attributes:
   location_code:
     type: code
     description: The warehouse, aisle, bay and level, as AMS1-A12-032.

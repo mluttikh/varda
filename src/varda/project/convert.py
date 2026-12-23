@@ -23,13 +23,14 @@ from varda.snapshot import (
 )
 
 from . import source
-from .fields import DATATYPES
+from .fields import COLUMNS, DATATYPES
 from .reader import (
+    ADDITIVITY,
     FACT_TYPES,
-    HISTORY,
     NAMING,
     REASONS,
     ROLES,
+    SCD_TYPES,
     VERSIONS,
     link_column,
     snake,
@@ -44,6 +45,7 @@ _PREFIX = re.compile(r"^(Dim|Fct|Fact|Bridge|Dimension)(?=[A-Z])")
 _TYPES = {linkml: name for name, (linkml, _) in DATATYPES.items()}
 _KINDS = {role: kind for kind, role in ROLES.items()}
 _VERSION_NAMES = {role: name for name, (role, *_) in VERSIONS.items()}
+_ADDITIVITY = {found: word for word, found in ADDITIVITY.items()}
 _NOTHING = {reason: word for word, reason in REASONS.items()}
 
 
@@ -89,8 +91,16 @@ class _Converter:
                 "pinned": dict(bound.written),
                 "standard": list(bound.standard),
                 "language": bound.language,
-                "ask_for": bound.require,
             }
+            asked = {
+                "off": (),
+                "tables": ("table",),
+                "columns": ("table", *COLUMNS.values(), "measures"),
+            }[bound.require]
+            if asked:
+                out["requirements"] = {
+                    part: {"means": "recommended"} for part in asked
+                }
             out["vocabulary"] = {k: v for k, v in vocabulary.items() if v}
         return out
 
@@ -116,21 +126,21 @@ class _Converter:
         out["description"] = table.description or None
         for word, fact_type in FACT_TYPES.items():
             if table.fact_type == fact_type:
-                out["kind"] = word
-        for word, history in HISTORY.items():
-            if table.scd == history:
-                out["history"] = word
-        if table.default_additivity == Additivity.NON_ADDITIVE:
-            out["sum"] = "never"
+                out["fact_type"] = word
+        for number, scd in SCD_TYPES.items():
+            if table.scd == scd:
+                out["scd_type"] = number
+        if table.default_additivity is not None:
+            out["default_additivity"] = _ADDITIVITY[table.default_additivity]
         if table.grain_statement:
             out["grain"] = " ".join(table.grain_statement.split())
         if table.grain:
-            out["unique"] = [
+            out["grain_columns"] = [
                 self._short(r.target) if r.target else r.name
                 for r in table.grain
             ]
         if table.physical != f"{NAMING[kind]}{snake(name)}":
-            out["stored_as"] = table.physical
+            out["physical_name"] = table.physical
         described = self._keys(table, name, out)
         out["means"] = _means(table.uri, table.mappings, table)
         out["also_called"] = list(table.aliases) or None
@@ -152,13 +162,15 @@ class _Converter:
             or c in described
         }
         measures = {c.name: self._measure(c) for c in table.measures}
-        parts = {"dimensions": links, "columns": columns}
+        parts = {"dimensions": links, COLUMNS[kind]: columns}
         if kind == "dimension":
-            parts = {"columns": columns, "dimensions": links}
+            parts = {COLUMNS[kind]: columns, "dimensions": links}
         parts["measures"] = measures
         out |= {k: v for k, v in parts.items() if v}
         if table.hierarchies:
-            out["drill"] = {h.name: self._drill(h) for h in table.hierarchies}
+            out["hierarchies"] = {
+                h.name: self._drill(h) for h in table.hierarchies
+            }
         return {k: v for k, v in out.items() if v is not None}
 
     def _keys(  # noqa: C901 — one branch per kind of key
@@ -168,7 +180,7 @@ class _Converter:
         kept: list[Column] = []
         natural = [c.name for c in table.natural_keys]
         if table.unique_keys and len(natural) > 1:
-            out["keys"] = {
+            out["alternate_keys"] = {
                 key.name: _slim(
                     {
                         "columns": [
@@ -183,7 +195,7 @@ class _Converter:
                 for key in table.unique_keys
             }
         elif natural:
-            out["key"] = natural[0] if len(natural) == 1 else natural
+            out["natural_key"] = natural[0] if len(natural) == 1 else natural
         for column in table.surrogate_keys:
             if column.name != f"{snake(name)}_key":
                 out["surrogate_key"] = column.name
@@ -205,7 +217,7 @@ class _Converter:
             elif column.description not in {"", VERSIONS[word][3]}:
                 kept.append(column)
         if versions and versions != ["valid_from", "valid_to", "is_current"]:
-            out["versioned_by"] = versions
+            out["version_columns"] = versions
         return kept
 
     def _short(self, column: Column) -> str:
@@ -231,13 +243,13 @@ class _Converter:
         target = column.references.name if column.references else ""
         details = {"to": self.names.get(target, target)}
         if column.lands_on is not None and "DURABLE" in column.lands_on:
-            details["by"] = "durable_key"
+            details["joins_on"] = "durable_key"
         details |= self._common(column)
         if not column.required:
             details["required"] = False  # type: ignore[assignment]
         plain = link_column(self._short(column))
         if column.physical != plain:
-            details["stored_as"] = column.physical
+            details["physical_name"] = column.physical
         return _slim(details, "to")
 
     def _column(self, column: Column) -> Any:
@@ -262,13 +274,13 @@ class _Converter:
             details["required"] = column.required
         details |= _bounds(column)
         if column.previous_of is not None:
-            details["previous"] = column.previous_of.name
+            details["previous_of"] = column.previous_of.name
         if column.physical != column.name:
-            details["stored_as"] = column.physical
+            details["physical_name"] = column.physical
         return _slim(details, "type")
 
     def _measure(self, column: Column) -> Any:
-        details = {"type": _type(column)}
+        details: dict[str, Any] = {"type": _type(column)}
         if column.unit_of_measure is not None:
             details["unit"] = _unit(column.unit_of_measure)
         if column.additivity == Additivity.SEMI_ADDITIVE:
@@ -276,21 +288,19 @@ class _Converter:
                 self._short(r.target) if r.target else r.name
                 for r in column.semi_additive_keys
             ]
-            rule: dict[str, Any] = {
-                "except": over[0] if len(over) == 1 else over
-            }
+            details["additivity"] = "semi_additive"
+            details["not_additive_over"] = over[0] if len(over) == 1 else over
             if column.semi_additive_aggregate:
-                rule["take"] = str(column.semi_additive_aggregate).lower()
-            details["sum"] = rule  # type: ignore[assignment]
+                take = str(column.semi_additive_aggregate).lower()
+                details["aggregate"] = take
         elif column.additivity is not None and not column.additivity_from_table:
-            adds = column.additivity == Additivity.ADDITIVE
-            details["sum"] = "always" if adds else "never"
+            details["additivity"] = _ADDITIVITY[column.additivity]
         details |= self._common(column)
         if not column.required:
-            details["required"] = False  # type: ignore[assignment]
+            details["required"] = False
         details |= _bounds(column)
         if column.physical != column.name:
-            details["stored_as"] = column.physical
+            details["physical_name"] = column.physical
         return _slim(details, "type")
 
     def _drill(self, hierarchy: Hierarchy) -> Any:  # noqa: C901 — by kind
@@ -357,8 +367,8 @@ def _type(column: Column) -> str:
 
 def _bounds(column: Column) -> dict[str, Any]:
     found = {
-        "at_least": column.minimum_value,
-        "at_most": column.maximum_value,
+        "minimum": column.minimum_value,
+        "maximum": column.maximum_value,
     }
     return {k: v for k, v in found.items() if v is not None}
 

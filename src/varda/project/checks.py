@@ -39,7 +39,7 @@ RULES = RuleSet(tag="P")
 
 def _label(path: Path) -> str:
     """Name a place in a file the way a reader would."""
-    if path and path[0] in {"columns", "measures", "dimensions", "values"}:
+    if path and path[0] in fields.SECTIONS:
         path = path[1:]
     return ".".join(path)
 
@@ -50,6 +50,7 @@ def place(project: Project, rel: str, path: Path, line: int = 0) -> Place:
         docs = {
             **project.tables,
             **project.codes,
+            **project.described,
             project.settings.path.name: project.settings,
         }
         doc = docs.get(rel)
@@ -76,26 +77,29 @@ def p001(model: Model) -> Iterator[Finding]:
 
     Every field is declared in one language, varda's own and a project's, so
     this one rule covers a misspelled measure and a wrong cost center alike.
+    What is missing is an error where ``requirements:`` calls it required.
     """
     yield from _problems(model, "error")
 
 
-@RULES.rule("P002", "warning", "Nothing useful is left out")
+@RULES.rule("P002", "warning", "Nothing recommended is left out")
 def p002(model: Model) -> Iterator[Finding]:
-    """Flag what the files may leave out and a reader would miss."""
+    """Flag what ``requirements:`` calls recommended and a file leaves out."""
     yield from _problems(model, "warning")
 
 
 @RULES.rule("P101", "warning", "Example rows differ where they must")
 def p101(model: Model) -> Iterator[Finding]:
-    """Flag two example rows that agree on everything called unique.
+    """Flag two example rows with one natural key, or the same grain.
 
     One of the two is wrong, the rows or the grain, and a wrong grain found
     here is one no loaded table has to be rebuilt for.
     """
     for project, rel, data in _with_examples(model):
         kind = fields.kind_of(data)
-        unique = data.get("key" if kind == "dimension" else "unique")
+        unique = data.get(
+            "natural_key" if kind == "dimension" else "grain_columns"
+        )
         names = unique if isinstance(unique, list) else [unique]
         seen: dict[tuple[str, ...], int] = {}
         for i, row in enumerate(data["examples"]):
@@ -103,13 +107,17 @@ def p101(model: Model) -> Iterator[Finding]:
             if None in values:
                 continue
             found = tuple(map(str, values))
-            if found in seen and data.get("history") != "versioned":
+            if found in seen and data.get("scd_type") != fields.VERSIONED:
                 same = " and ".join(str(n) for n in names)
+                what = (
+                    "the natural key"
+                    if kind == "dimension"
+                    else "all of the grain; what else tells them apart?"
+                )
                 yield Finding(
                     place(project, rel, ("examples", str(i))),
                     f"example rows {seen[found] + 1} and {i + 1} have the "
-                    f"same {same}, which you called unique; what else tells "
-                    "them apart?",
+                    f"same {same}, which is {what}",
                 )
             seen.setdefault(found, i)
 
@@ -200,40 +208,41 @@ COVERED = frozenset(
             "V604",
         ),
         *("V606", "V607", "V608", "V701", "V702", "V703", "V710", "V711"),
-        *("V803", "V804"),
+        *("V803", "V804", "V705", "V909"),
     }
 )
 
 #: What to say instead of the engine's message, by rule.
 PLAIN = {
-    "V204": "a measure cannot make a row unique; use dimensions and columns",
-    "V207": "this makes a row unique, so it must always be filled in",
-    "V306": "say with keys: whether these are one key together or several",
-    "V307": "this is how a row is recognized, so it must always be filled in",
-    "V309": "a durable key must always be filled in",
+    "V204": "a measure cannot be part of the grain; use dimensions and "
+    "degenerate dimensions",
+    "V207": "this is part of the grain, so it is required",
+    "V306": "say with alternate_keys: whether these are one key together or "
+    "several",
+    "V307": "a natural key is required",
+    "V309": "a durable key is required",
     "V401": "a fact needs at least one dimension, or there is nothing to "
     "group and filter it by",
-    "V404": "this links to a fact; a link goes to a dimension",
-    "V405": "a bridge links dimensions, and this one links none",
-    "V406": "this links to a bridge, which has no key to link to; link to a "
-    "dimension",
+    "V404": "this references a fact; reference a dimension",
+    "V405": "a bridge relates dimensions, and this one references none",
+    "V406": "this references a bridge, which has no surrogate key; reference "
+    "a dimension",
     "V408": "rows without this dimension drop out of every report that uses "
-    'it; link them to an "unknown" row instead of leaving it empty',
+    'it; reference an "unknown" member instead of leaving it empty',
     "V409": "the dimension has no durable key; add durable_key: true to it",
     "V506": "nothing tells one version from another; add valid_from or "
-    "version_number to versioned_by",
-    "V509": "the dimension never changes, so nothing has a previous value",
-    "V602": "a step is in this path twice",
-    "V603": "a drill path needs at least two steps, coarse to fine",
-    "V704": "a dimension has no measures; make this a column",
-    "V705": "give the unit, such as EUR, kg or count",
-    "V706": "a fact without measures; add one, or say kind: factless",
+    "version_number to version_columns",
+    "V509": "a type 0 dimension never changes, so nothing has a previous value",
+    "V602": "a level is in this hierarchy twice",
+    "V603": "a hierarchy needs at least two levels, coarse to fine",
+    "V704": "a dimension has no measures; make this an attribute",
+    "V706": "a fact without measures; add one, or say fact_type: factless",
     "V707": "say how many digits to keep, as in decimal(18,2), or use a named "
     "type such as money",
     "V709": "first and last need one dimension to go by; name one, or take "
     "min, max or average",
-    "V806": "the lowest value is above the highest",
-    "V807": "only a number can have a lowest and a highest value",
+    "V806": "the minimum is above the maximum",
+    "V807": "only a number can have a minimum and a maximum",
 }
 
 #: The field a rule is about, so a finding stands beside it in the form and
@@ -243,12 +252,11 @@ ABOUT = {
         (f"V9{n:02}" for n in (1, 2, 3, 4, 5, 6, 7, 9, 10)),
         "means",
     ),
-    "V204": "unique",
+    "V204": "grain_columns",
     "V401": "dimensions",
-    "V705": "unit",
     "V706": "measures",
     "V707": "type",
-    "V806": "at_least",
+    "V806": "minimum",
 }
 
 #: The engine's words, and this format's.
@@ -259,7 +267,7 @@ _WORDS = (
     (
         r"is a class, not a property; a column holds .*$",
         (
-            "is a kind of thing; a link needs a relation and a column a "
+            "is a kind of thing; a dimension needs a relation and a column a "
             'property, such as "has carrier"'
         ),
     ),
@@ -283,10 +291,9 @@ _WORDS = (
     (r"the pinned digests", "the vocabularies in use"),
     (r"(the )?pinned ontology", "the vocabulary"),
     (r"\bontology\b", "vocabulary"),
-    (r"\bforeign keys?\b", "link"),
     (r"varda:unbound \w+", "as having no meaning"),
     (r"varda:max_length", "the length"),
-    (r"varda:previous_of", "previous"),
+    (r"varda:previous_of", "previous_of"),
 )
 
 
@@ -314,12 +321,12 @@ def reword(model: Model, issues: Iterable[Issue]) -> list[Issue]:
         at = locate(project, subject)
         if at is None or (at.file, at.path) in broken:
             continue  # already said, as what is wrong with the file
-        if (at.file, at.path) in untyped and issue.code in {"V705", "V707"}:
+        if (at.file, at.path) in untyped and issue.code == "V707":
             continue
         about = ABOUT.get(issue.code)
         if about and isinstance(subject, (Table, Column)):
             at = place(project, at.file, (*at.path, about))
-        message = _said(issue, subject)
+        message = _said(issue)
         if message:
             out.append(dataclasses.replace(issue, subject=at, message=message))
     return sorted(out, key=_order)
@@ -331,16 +338,7 @@ def _order(issue: Issue) -> tuple[bool, str, int, str]:
     return issue.severity != "error", file, line, issue.code
 
 
-def _said(issue: Issue, subject: Element) -> str:
-    if issue.code == "V909":
-        if isinstance(subject, Column) and subject.references is not None:
-            return ""  # its meaning is the dimension's
-        if "marked" not in issue.message:
-            what = "a row is" if isinstance(subject, Table) else "this holds"
-            return (
-                f"say what {what} in the vocabulary, with means:, or that it "
-                "is wanted there"
-            )
+def _said(issue: Issue) -> str:
     if issue.code in PLAIN:
         return PLAIN[issue.code]
     message = issue.message
@@ -367,7 +365,7 @@ def locate(project: Project, subject: Element) -> Place | None:
     if isinstance(subject, Column):
         path = project.path_of(subject) or (subject.name,)
     elif isinstance(subject, Hierarchy):
-        path = ("drill", subject.name)
+        path = ("hierarchies", subject.name)
     elif isinstance(subject, UniqueKey):
-        path = ("keys", subject.name)
+        path = ("alternate_keys", subject.name)
     return place(project, rel, path)

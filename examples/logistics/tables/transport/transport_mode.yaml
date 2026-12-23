@@ -1,10 +1,9 @@
 dimension: TransportMode
 description: The means by which a shipment is moved.
-history: overwrite
-key: transport_mode_code
+scd_type: 1
+natural_key: transport_mode_code
 means: acmeo:TransportMode
-ownership: {owner: Transport, steward: transport-data@acme.example}
-columns:
+attributes:
   transport_mode_code: TransportModeCode
   transport_mode_name: {type: text(40), means: rdfs:label, required: true}
 examples:

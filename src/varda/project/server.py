@@ -94,9 +94,18 @@ class Handler(BaseHTTPRequestHandler):
                 found = editor.table(str(given.get("file")))
             elif not reading and path == "/api/preview":
                 found = editor.preview(str(given["file"]), given["data"])
+            elif not reading and path == "/api/requirements":
+                found = editor.requirements(given["said"])
+            elif not reading and path == "/api/requirements/save":
+                found = editor.save_requirements(
+                    given["said"], str(given["hash"])
+                )
             elif not reading and path == "/api/save":
                 found = editor.save(
-                    str(given["file"]), given["data"], given.get("hash")
+                    str(given["file"]),
+                    given["data"],
+                    given.get("hash"),
+                    given.get("was"),
                 )
             else:
                 self._say(HTTPStatus.NOT_FOUND, "there is nothing here")

@@ -60,7 +60,9 @@
   const fileOf = (name) => name.replace(/([a-z0-9])(?=[A-Z])/g, "$1_").toLowerCase();
 
   const KINDS = ["dimension", "fact", "bridge", "codes"];
-  const SECTIONS = { dimensions: "link", columns: "column", measures: "measure", values: "value" };
+  const SECTIONS = { dimensions: "link", degenerate_dimensions: "column", attributes: "column", measures: "measure", values: "value" };
+  const KIND_NAMES = { fact: "Fact", dimension: "Dimension", bridge: "Bridge", codes: "Code list", folder: "Folder" };
+  const FOLDER = "_folder.yaml";
 
   // --- state ---------------------------------------------------------------
 
@@ -77,26 +79,67 @@
     document.title = P.title;
   };
   const kindOf = (data) => KINDS.find((k) => k in data);
+  const ownSection = () => P.columns[kindOf(S.data)] || "attributes"; // where its own columns are
+  const folderAt = (path) => P.folders.find((f) => f.path === path) || P.folders.find((f) => !f.path);
+  const above = (path) => folderAt(path.split("/").slice(0, -1).join("/"));
+  const folderOf = (file) => file.split("/").slice(1, -1).join("/");
+  const remember = (key, value) => { try { localStorage.setItem(`varda-${key}`, JSON.stringify(value)); } catch { /* private window */ } };
+  const recall = (key, usual) => { try { return JSON.parse(localStorage.getItem(`varda-${key}`)) ?? usual; } catch { return usual; } };
 
   // --- the overview --------------------------------------------------------
+
+  // A folder is one way to look at the tables. Who owns them and what fills
+  // them are others, so the overview can be turned to each.
+  const ways = () => [
+    ...(P.folders.length > 1 ? [["folder", "Folder"]] : []), ["kind", "Table type"],
+    ...P.shown.map((f) => [f.key, f.title])];
+
+  const inGroups = (way) => {
+    const order = { fact: 0, dimension: 1, bridge: 2 };
+    const tables = [...P.tables].sort((a, b) => order[a.kind] - order[b.kind] || a.title.localeCompare(b.title));
+    if (way === "kind") {
+      return [["fact", "Facts"], ["dimension", "Dimensions"], ["bridge", "Bridges"]]
+        .map(([kind, title]) => ({ title, tables: tables.filter((t) => t.kind === kind) }));
+    }
+    if (way === "folder") {
+      const [root, ...rest] = P.folders;
+      return [...rest.map((f) => ({ title: f.title, folder: f, tables: tables.filter((t) => t.folder === f.path) })),
+        { title: "In no folder", tables: tables.filter((t) => t.folder === root.path) }];
+    }
+    const [group, name] = way.split(".");
+    const field = P.groups.find((g) => g.name === group).table.find((f) => f.name === name);
+    const values = [...new Set([...field.choices.map(([v]) => v), ...tables.map((t) => t.shown[way]).filter(Boolean).sort()])];
+    return [...values.map((v) => ({ title: v, about: field.choices.find(([c]) => c === v)?.[2], tables: tables.filter((t) => t.shown[way] === v) })),
+      { title: `No ${field.title.toLowerCase()}`, tables: tables.filter((t) => !t.shown[way]) }];
+  };
 
   const home = () => {
     S = null;
     bar();
-    const of = (kind) => P.tables.filter((t) => t.kind === kind);
-    const facts = [...of("fact"), ...of("bridge")];
+    const facts = P.tables.filter((t) => t.kind !== "dimension")
+      .sort((a, b) => a.folder.localeCompare(b.folder) || a.title.localeCompare(b.title));
     const used = new Set(facts.flatMap((f) => f.links));
-    const dims = of("dimension").filter((d) => used.has(d.name));
+    const dims = P.tables.filter((t) => t.kind === "dimension" && used.has(t.name));
+    const known = ways();
+    const way = known.find(([w]) => w === recall("way", ""))?.[0] || known[0][0];
     const card = (t) =>
       h("li", { class: "card" },
         h("a", { href: `#/${t.file}` }, t.title),
         h("p", {}, t.description),
-        t.open ? h("span", { class: "tag wanted" }, `${t.open} to do`) : null);
-    const list = (title, found) =>
-      found.length ? h("section", {}, h("h2", {}, title), h("ul", { class: "cards" }, found.map(card))) : null;
+        h("ul", { class: "badges" },
+          t.kind && way !== "kind" ? h("li", {}, h("span", { class: `chip ${t.kind}` }, KIND_NAMES[t.kind])) : null,
+          P.shown.filter((f) => t.shown?.[f.key] && f.key !== way).map((f) =>
+            h("li", {}, h("span", { class: "badge" }, h("span", {}, f.title), ` ${t.shown[f.key]}`))),
+          t.open ? h("li", {}, h("span", { class: "tag wanted" }, `${t.open} to do`)) : null));
+    const section = ({ title, folder, about, tables }) =>
+      tables.length || folder ? h("section", {},
+        h("div", { class: "head" }, h("h2", {}, title),
+          folder && h("a", { href: `#/tables/${folder.path}/${FOLDER}`, "aria-label": `Edit the folder ${title}` }, "Edit folder")),
+        folder?.description || about ? h("p", { class: "muted" }, folder?.description || about) : null,
+        tables.length ? h("ul", { class: "cards" }, tables.map(card)) : h("p", { class: "muted" }, "No tables yet.")) : null;
     const matrix = facts.length && dims.length
       ? h("section", {},
-          h("h2", {}, "What you can group by what"),
+          h("h2", {}, "Bus matrix"),
           h("div", { class: "scroll" },
             h("table", { class: "matrix" },
               h("thead", {}, h("tr", {}, h("td"),
@@ -116,28 +159,36 @@
         h("header", {},
           h("h1", {}, P.title),
           h("div", { class: "make" },
-            h("button", { onclick: () => go("#/new/fact") }, "New fact"),
-            h("button", { onclick: () => go("#/new/dimension") }, "New dimension"),
-            h("button", { onclick: () => go("#/new/codes") }, "New code list"))),
+            [["fact", "New fact"], ["dimension", "New dimension"], ["bridge", "New bridge"], ["codes", "New code list"], ["folder", "New folder"]]
+              .map(([kind, label]) => h("button", { onclick: () => go(`#/new/${kind}`) }, label)),
+            h("a", { class: "aside", href: "#/requirements" }, "Required fields"))),
         P.broken.length
-          ? h("section", {}, h("h2", {}, "Files that could not be read"),
+          ? h("section", {}, h("h2", {}, "Files with a mistake"),
               h("ul", {}, P.broken.map((b) => h("li", {}, h("code", {}, `${b.file}:${b.line}`), ` ${b.message}`))))
           : null,
         matrix,
-        list("Facts", of("fact")), list("Dimensions", of("dimension")),
-        list("Bridges", of("bridge")), list("Code lists", P.codes)));
+        h("div", { class: "ways" }, h("span", { id: "by" }, "Group tables by"),
+          h("div", { class: "chips", role: "group", "aria-labelledby": "by" }, known.map(([w, label]) =>
+            h("button", { "aria-pressed": String(w === way), onclick: () => { remember("way", w); home(); } }, label)))),
+        inGroups(way).map(section),
+        P.codes.length ? section({ title: "Code lists", tables: P.codes }) : null));
   };
 
   // --- opening, previewing, saving -----------------------------------------
 
+  const start = (more) => ({ file: null, hash: null, dirty: false, isNew: false, findings: [], suggestions: {}, gaps: [], folder: "", ...more });
+
   const open = async (file) => {
+    const now = here;
     const found = await ask(`/api/table?file=${encodeURIComponent(file)}`);
+    if (here !== now) return; // somebody went on before it came
     if (!found.readable) {
       notice(`${file} cannot be read as it is. Correct it in a text editor first; varda check says what is wrong.`);
       home();
       return;
     }
-    S = { file, data: found.data, hash: found.hash, dirty: false, isNew: false, findings: [], suggestions: {} };
+    const kind = file.endsWith(`/${FOLDER}`) ? "folder" : kindOf(found.data);
+    S = start({ kind, file, data: found.data, hash: found.hash, folder: kind === "codes" ? "" : folderOf(file) });
     keep();
     if (found.comments) {
       notice("This file has comments between its lines. Saving here keeps the one at the top and drops the others.");
@@ -147,27 +198,42 @@
   };
 
   const make = (kind) => {
-    const data = { [kind]: "" };
-    for (const [part, section] of [["fact", "dimensions"], ["dimension", "columns"], ["codes", "values"]]) {
+    const data = kind === "folder" ? {} : { [kind]: "" };
+    for (const [part, section] of [["fact", "dimensions"], ["dimension", "attributes"], ["bridge", "dimensions"], ["codes", "values"]]) {
       if (kind === part) data[section] = [];
     }
-    S = { file: null, data, hash: null, dirty: false, isNew: true, findings: [], suggestions: {} };
+    S = start({ kind, data, isNew: true });
     draw();
     preview();
-    view.querySelector("input")?.focus();
+    view.querySelector(".form input")?.focus();
+  };
+
+  // A folder without a file of its own is there because a table is in it.
+  const describe = async (file) => {
+    const found = P.folders.find((f) => f.path === folderOf(file));
+    if (!found) throw new Error(`there is no folder ${folderOf(file)}`);
+    S = start({ kind: "folder", data: { title: found.title }, folder: found.path });
+    draw();
+    preview();
+  };
+
+  const requirements = () => {
+    S = start({ kind: "requirements", file: "varda.yaml", data: structuredClone(P.asked.said), hash: P.asked.hash });
+    draw();
+    preview();
   };
 
   const keep = () => {
+    if (!KINDS.includes(S.kind)) return;
     for (const section of Object.keys(SECTIONS)) {
       for (const pair of S.data[section] || []) stored.add(pair);
     }
   };
 
   const target = () => {
-    if (S.file) return S.file;
-    const kind = kindOf(S.data);
-    const folder = kind === "codes" ? "codes" : "tables";
-    return `${folder}/${fileOf(S.data[kind] || "") || "new_table"}.yaml`;
+    if (S.kind === "folder") return S.file || `tables/${S.folder || snake(S.data.title || "") || "new_folder"}/${FOLDER}`;
+    const own = S.file ? S.file.split("/").pop() : `${fileOf(S.data[S.kind] || "") || "new_table"}.yaml`;
+    return S.kind === "codes" ? `codes/${own}` : ["tables", S.folder, own].filter(Boolean).join("/");
   };
 
   // Redrawing while a click or a choice is under way would take the button
@@ -192,19 +258,29 @@
   };
 
   const preview = async () => {
+    if (!S) return;
     const now = ++asked;
+    if (KINDS.includes(S.kind) && !S.data[S.kind]) { // nothing to say about it yet
+      S.findings = [];
+      show({ html: "", text: "" });
+      paint();
+      bar();
+      return;
+    }
     const mine = S;
     let found;
     try {
-      found = await ask("/api/preview", { file: target(), data: S.data });
+      found = S.kind === "requirements"
+        ? await ask("/api/requirements", { said: S.data })
+        : await ask("/api/preview", { file: target(), data: S.data });
     } catch (error) {
       if (now === asked) notice(error.message);
       return;
     }
     if (now !== asked || S !== mine) return;
     S.findings = found.findings;
-    S.suggestions = found.suggestions;
-    S.text = found.text;
+    S.suggestions = found.suggestions || {};
+    S.gaps = found.gaps || [];
     show(found);
     paint();
     bar();
@@ -216,22 +292,39 @@
     frame.onload = () => frame.contentWindow.scrollTo(0, at);
     frame.srcdoc = found.html || "<p style='font:14px system-ui;padding:24px;color:gray'>Give it a name, and its page appears here.</p>";
     $("text").textContent = found.text;
+    $("gaps").replaceChildren(gaps());
+  };
+
+  // What asking for a field does to the tables there are already.
+  const gaps = () => {
+    const say = (g) => [
+      g.required.length ? h("p", {}, h("span", { class: "tag wanted" }, `${g.required.length} required`), " ",
+        [...new Set(g.required.map((p) => p.split(".").pop().replace(/_/g, " ")))].join(", ")) : null,
+      g.recommended ? h("p", {}, h("span", { class: "tag" }, `${g.recommended} recommended`)) : null];
+    if (!S.gaps.length) return h("p", { class: "muted" }, "Nothing is missing: every table has what is asked.");
+    return h("div", {},
+      h("p", { class: "muted" }, "With these settings, this is still to fill in. Nothing is generated while a required field is empty."),
+      h("ul", { class: "gaps" }, S.gaps.map((g) => h("li", {}, h("a", { href: `#/${g.file}` }, g.title), say(g)))));
   };
 
   const save = async () => {
-    const kind = kindOf(S.data);
-    if (!S.data[kind]) {
+    if (S.kind === "folder" ? S.isNew && !S.data.title : S.kind !== "requirements" && !S.data[S.kind]) {
       notice("Give it a name first.");
       return;
     }
+    const to = target();
+    const mine = S;
     try {
-      const found = await ask("/api/save", { file: target(), data: S.data, hash: S.hash });
-      const first = S.isNew;
+      const found = S.kind === "requirements"
+        ? await ask("/api/requirements/save", { said: S.data, hash: S.hash })
+        : await ask("/api/save", { file: to, data: S.data, hash: S.hash, was: S.file && S.file !== to ? S.file : null });
+      const placed = S.kind !== "requirements" && S.file !== found.file;
       Object.assign(S, { hash: found.hash, file: found.file, dirty: false, isNew: false, saved: true });
       keep();
       notice("");
       await load();
-      if (first) {
+      if (S !== mine) return;
+      if (placed) {
         here = `#/${found.file}`;
         history.replaceState(null, "", here);
       }
@@ -239,7 +332,7 @@
       preview();
     } catch (error) {
       if (error.status === 409) {
-        notice(error.message, h("button", { onclick: () => { notice(""); open(S.file); } }, "Open it again"));
+        notice(error.message, h("button", { onclick: () => { notice(""); S.dirty = false; route(); } }, "Open it again"));
       } else notice(error.message);
     }
   };
@@ -255,15 +348,17 @@
     $("save").disabled = !S?.dirty;
     $("status").textContent = !S ? "" : S.dirty ? "Not saved yet" : S.saved ? "Saved" : "";
     $("todo").hidden = !wrong.length;
-    const missing = wrong.filter((f) => f.missing).length;
-    const rest = wrong.length - missing;
-    $("todo").textContent = [rest && `${rest} to look at`, missing && `${missing} to fill in`].filter(Boolean).join(", ");
+    const gone = (level) => wrong.filter((f) => f.missing && f.severity === level).length;
+    const rest = wrong.filter((f) => !f.missing).length;
+    $("todo").textContent = [rest && `${rest} to correct`, gone("error") && `${gone("error")} required`,
+      gone("warning") && `${gone("warning")} recommended`].filter(Boolean).join(", ");
   };
 
   // --- findings, beside what they are about --------------------------------
 
   const paint = () => {
     view.querySelectorAll(".finding, .count").forEach((node) => node.remove());
+    view.querySelectorAll(".level.missing").forEach((node) => node.classList.remove("missing"));
     const places = new Map([...view.querySelectorAll("[data-path]")].map((n) => [n.dataset.path, n]));
     for (const finding of S.findings) {
       const path = [...finding.path];
@@ -275,9 +370,11 @@
         continue;
       }
       const look = finding.missing ? "" : finding.severity;
-      // Beside its own field, what is missing needs no more words.
-      const here = finding.missing && place.dataset.path === finding.path.join(".");
-      place.append(h("p", { class: `finding ${look}` }, here ? "Still to fill in" : finding.message));
+      // Beside its own field, what is missing needs no more words than the
+      // one that says how much it is asked for.
+      const level = finding.missing && place.dataset.path === finding.path.join(".") && place.querySelector(".level");
+      if (level) level.classList.add("missing");
+      else place.append(h("p", { class: `finding ${look}` }, finding.message));
       place.closest("details.more:not([open])")?.setAttribute("open", "");
       const card = place.closest(".entry");
       if (card && finding.severity !== "info") {
@@ -298,7 +395,8 @@
   };
 
   const toFirst = () => {
-    const first = view.querySelector(".finding.error, .finding.warning") || view.querySelector(".finding");
+    const first = view.querySelector(".finding.error, .finding.warning") || view.querySelector(".level.required.missing")
+      || view.querySelector(".level.missing, .finding");
     if (!first) return;
     for (let at = first.closest("details"); at; at = at.parentElement.closest("details")) at.open = true;
     first.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -311,13 +409,44 @@
   // it, `set` writes it and says the file changed.
 
   let ids = 0;
-  const box = (field, path, control, label = true) => {
+
+  // The label is the term a modeler knows. What it means is one click away,
+  // and stays open for whoever wants to read along.
+  const explained = new Set(recall("help", []));
+  const about = (key, title, text) => {
+    if (!text) return [null, null];
+    const words = h("p", { class: "help", id: `h${++ids}`, hidden: !explained.has(key) }, text);
+    // Tab goes from field to field; F1 in a field does what the button does.
+    const ask = h("button", { type: "button", class: "ask", tabindex: -1, title: "Explain (F1)", "aria-label": `What is ${title}?`, "aria-controls": words.id,
+      "aria-expanded": String(explained.has(key)), onclick: () => {
+        words.hidden = !words.hidden;
+        ask.setAttribute("aria-expanded", String(!words.hidden));
+        explained[words.hidden ? "delete" : "add"](key);
+        remember("help", [...explained]);
+      } }, "?");
+    return [ask, words];
+  };
+
+  // How much a field is asked for here, as the folder and the project say.
+  const SEMI = { not_additive_over: "required", aggregate: "recommended" };
+  const levelOf = (path) => {
+    if (!KINDS.includes(S.kind)) return "";
+    if (path[0] === "measures" && SEMI[path[2]]) return SEMI[path[2]];
+    const levels = folderAt(S.folder).levels[S.kind];
+    return levels[(path[0] in SECTIONS ? [path[0], ...path.slice(2)] : path).join(".")] || "";
+  };
+  const mark = (level) =>
+    level && level !== "optional" ? h("span", { class: `level ${level}` }, level) : null;
+
+  const titled = (field) => ({ ...field, ...field.on?.[S.kind] });
+  const box = (declared, path, control) => {
+    const field = titled(declared);
     const id = control.id || control.querySelector?.("input, select, textarea")?.id;
+    const [ask, words] = about(`${path[0] in SECTIONS ? path[0] : ""}.${field.name || field.title}`, field.title, field.help);
+    if (words && id) (control.id ? control : control.querySelector(`#${id}`)).setAttribute("aria-describedby", words.id);
     return h("div", { class: "field", "data-path": path.join(".") },
-      label && h(id ? "label" : "div", id ? { for: id } : { class: "label" }, field.title),
-      // The list of types says what the help says about writing one.
-      field.help && field.type !== "datatype" && h("p", { class: "help" }, field.help),
-      control);
+      h("div", { class: "label" }, h(id ? "label" : "span", { for: id }, field.title), ask, mark(field.level === "none" ? "" : levelOf(path))),
+      words, control);
   };
 
   const slot = (holder, key) => ({
@@ -341,13 +470,16 @@
     return node;
   };
 
+  // A value the table gets from its folder or the project, until it has one.
+  const from = (usual) => usual && `${usual.value}, from ${usual.from}`;
+
   const controls = {
-    text: (f, at) => input(at, { placeholder: f.example }),
-    email: (f, at) => input(at, { type: "email", placeholder: f.example }),
-    link: (f, at) => input(at, { type: "url", placeholder: f.example || "https://" }),
+    text: (f, at, path, usual) => input(at, { placeholder: from(usual) || f.example }),
+    email: (f, at, path, usual) => input(at, { type: "email", placeholder: from(usual) || f.example }),
+    link: (f, at, path, usual) => input(at, { type: "url", placeholder: from(usual) || f.example || "https://" }),
     date: (f, at) => input(at, { type: "date" }),
-    decimal: (f, at) =>
-      input(at, { type: "number", step: "any", oninput: (e) => at.set(e.target.value === "" ? "" : Number(e.target.value)) }),
+    decimal: (f, at, path, usual) =>
+      input(at, { placeholder: from(usual), type: "number", step: "any", oninput: (e) => at.set(e.target.value === "" ? "" : Number(e.target.value)) }),
     "long text": (f, at) =>
       h("textarea", { id: `f${++ids}`, rows: 2, placeholder: f.example, value: at.get() ?? "", oninput: (e) => at.set(e.target.value) }),
     list: (f, at) =>
@@ -355,18 +487,21 @@
         { placeholder: "one, two" }),
     boolean: (f, at) =>
       select({ get: () => (at.get() === undefined ? "" : String(at.get())), set: (v) => at.set(v === "" ? "" : v === "true") },
-        [["", "As usual"], ["true", "Yes"], ["false", "No"]]),
+        [["", "Default"], ["true", "Yes"], ["false", "No"]]),
     choice: (f, at, path, usual) => {
+      // A choice that is a number, such as an SCD type, is one in the file.
+      const plainly = (value) => (/^(0|[1-9]\d*)$/.test(value) ? Number(value) : value);
+      const now = at.get() === undefined ? "" : String(at.get());
       if (f.essential && f.choices.length <= 4) {
         const name = `f${++ids}`;
         return h("div", { class: "options", role: "radiogroup", "aria-label": f.title },
-          f.choices.map(([value, label]) =>
+          f.choices.map(([value, label, said]) =>
             h("label", {},
-              h("input", { type: "radio", name, value, checked: at.get() === value, onchange: () => { at.set(value); draw(); } }),
-              label)));
+              h("input", { type: "radio", name, value, checked: now === value, onchange: () => { at.set(plainly(value)); draw(); } }),
+              h("span", {}, h("strong", {}, label), said && h("span", {}, said)))));
       }
-      return select(at, [["", usual ? `${usual}, as for every table` : "Choose…"],
-        ...f.choices.map(([value, said]) => [value, said === value ? value : `${value}: ${said}`])]);
+      return select({ get: () => now, set: (v) => at.set(plainly(v)) }, [["", from(usual) || "Choose…"],
+        ...f.choices.map(([value, label, said]) => [value, said && said !== label ? `${label}: ${said}` : label])]);
     },
     unit: (f, at) => {
       const now = at.get();
@@ -376,9 +511,9 @@
     },
     datatype: (f, at) => typeField(at),
     meaning: (f, at, path) => meaning(at, path),
-    sum: (f, at) => sumField(at),
-    columns: (f, at) => chips(at, f.name === "key" ? ["columns"] : ["dimensions", "columns"]),
-    column: (f, at) => select(at, [["", "None"], ...(S.data.columns || []).map(([n, d]) => [n, d.title || spoken(n)])]),
+    roles: (f, at) => chips(at, ["dimensions"], true),
+    columns: (f, at) => (f.name === "natural_key" ? chips(at, ["attributes"], true) : chips(at, ["dimensions", ownSection()])),
+    column: (f, at) => select(at, [["", "None"], ...(S.data[ownSection()] || []).map(([n, d]) => [n, d.title || spoken(n)])]),
     dimension: (f, at) =>
       select(at, [["", "Choose…"], ...P.tables.filter((t) => t.kind === "dimension").map((t) => [t.name, t.title])],
         { onchange: (e) => { at.set(e.target.value); later(400); } }),
@@ -401,9 +536,9 @@
     const say = (group, found) => ({ group, options: found.map((t) => [t.name, t.help ? `${t.title} (${t.help})` : t.title]) });
     const pick = select({ get: () => base, set: (v) => { at.set({ text: "text(100)", decimal: "decimal(18,2)" }[v] || v); later(400); } }, [
       ["", "Choose…"],
-      ...(P.types.named.length ? [say("Your own types", P.types.named)] : []),
+      ...(P.types.named.length ? [say("Named types", P.types.named)] : []),
       say("Types", P.types.base),
-      ...(P.types.codes.length ? [say("One of a code list", P.types.codes)] : []),
+      ...(P.types.codes.length ? [say("Code lists", P.types.codes)] : []),
     ]);
     const size = (value, set, word) => [
       h("input", { type: "number", min: 0, value, "aria-label": word, oninput: (e) => e.target.value !== "" && at.set(set(e.target.value)) }),
@@ -423,31 +558,17 @@
       } }, label);
     }));
 
-  const chips = (at, sections) => {
+  const NAMES = { dimensions: "dimensions", degenerate_dimensions: "degenerate dimensions", attributes: "attributes" };
+  const chips = (at, sections, short = false) => {
     const options = sections.flatMap((s) => (S.data[s] || []).map(([n, d]) => [n, d.title || spoken(n)])).filter(([n]) => n);
-    if (!options.length) return h("p", { class: "help" }, `Add ${sections.length > 1 ? "dimensions or columns" : "a column"} first, and choose here.`);
+    if (!options.length) return h("p", { class: "help" }, `Add ${sections.map((s) => NAMES[s]).join(" or ")} first, then choose here.`);
     const known = options.map(([n]) => n);
     const single = [at.get() ?? []].flat();
     return toggles({
       get: () => single.filter((n) => known.includes(n)),
-      // One key column is written as a name, several as a list.
-      set: (v) => at.set(sections.length === 1 && v.length === 1 ? v[0] : v),
+      // One of them is written as a name, several as a list.
+      set: (v) => at.set(short && v.length === 1 ? v[0] : v),
     }, options);
-  };
-
-  const sumField = (at) => {
-    const now = at.get();
-    const partly = now && typeof now === "object";
-    const mode = select({ get: () => (partly ? "except" : now), set: (v) => { at.set(v === "except" ? { except: [], take: "last" } : v); later(400); } }, [
-      ["", "Choose…"], ["always", "Yes, always"], ["except", "Yes, but not over everything"], ["never", "No, never"]]);
-    if (!partly) return mode;
-    const inner = (key) => ({ get: () => now[key], set: (v) => { now[key] = v; touch(); } });
-    const over = inner("except");
-    return h("div", {}, mode,
-      h("p", { class: "help" }, "Not over:"),
-      toggles({ get: over.get, set: (v) => over.set(v.length === 1 ? v[0] : v) }, (S.data.dimensions || []).map(([n, d]) => [n, d.title || spoken(n)])),
-      h("p", { class: "help" }, "Instead, take:"),
-      select(inner("take"), P.takes.map((t) => [t, `the ${t} value`])));
   };
 
   // --- meaning -------------------------------------------------------------
@@ -553,7 +674,7 @@
 
   const swap = (from, to) => {
     const swapped = (v) => (v === from ? to : v);
-    for (const key of ["unique", "key"]) {
+    for (const key of ["grain_columns", "natural_key"]) {
       const now = S.data[key];
       if (Array.isArray(now)) S.data[key] = now.map(swapped).filter(Boolean);
       else if (now === from) S.data[key] = to;
@@ -562,14 +683,17 @@
     S.data.examples = S.data.examples?.map((row) =>
       Object.fromEntries(Object.entries(row).map(([k, v]) => [swapped(k), v]).filter(([k]) => k)));
     for (const [, m] of S.data.measures || []) {
-      if (m.sum && typeof m.sum === "object") m.sum.except = [m.sum.except].flat().map(swapped).filter(Boolean);
+      if (!m.not_additive_over) continue;
+      const over = [m.not_additive_over].flat().map(swapped).filter(Boolean);
+      if (over.length) m.not_additive_over = over.length > 1 ? over : over[0];
+      else delete m.not_additive_over;
     }
   };
 
   const nameField = (pair, section) => {
-    const label = { dimensions: "Called here", values: "Code" }[section] || "Name";
+    const label = { dimensions: "Role", values: "Code" }[section] || "Name";
     if (section === "values") {
-      return box({ title: label }, [section, pair[0], "name"],
+      return box({ title: label, level: "none" }, [section, pair[0], "name"],
         input({ get: () => pair[0], set: (v) => { pair[0] = v.trim(); touch(); } }));
     }
     const at = {
@@ -587,8 +711,9 @@
         touch();
       },
     };
-    return box({ title: label }, [section, pair[0], "title"], input(at, {
-      onchange: () => later(), placeholder: { measures: "Net amount", columns: "Customer number" }[section] }));
+    const help = section === "dimensions" ? "What this fact uses the dimension as, such as order date and ship date for Date." : "";
+    return box({ title: label, help, level: "none" }, [section, pair[0], "title"], input(at, {
+      onchange: () => later(), placeholder: { measures: "Net amount", attributes: "Customer segment", degenerate_dimensions: "Order number" }[section] }));
   };
 
   // Choosing the dimension names the link after it; two links to one
@@ -619,10 +744,14 @@
     const [name, details] = pair;
     const part = SECTIONS[section];
     const path = [section, name];
-    const known = P.fields[part].filter((f) => f.name !== "title" || section === "values");
+    const semi = details.additivity === "semi_additive";
+    const known = P.fields[part].filter((f) => (f.name !== "title" || section === "values")
+      && (!f.kinds.length || f.kinds.includes(S.kind))
+      && (semi || details[f.name] || !SEMI[f.name]));
     const draws = (f) => box(f, [...path, f.name], control(f, details, [...path, f.name]));
-    const first = known.filter((f) => f.essential);
-    const rest = known.filter((f) => !f.essential);
+    const seen = (f) => f.essential || ["required", "recommended"].includes(levelOf([...path, f.name]));
+    const first = known.filter(seen);
+    const rest = known.filter((f) => !seen(f));
     const own = section === "values" ? [] : P.groups.filter((g) => g.column.length);
     const short = first.shift();
     const groups = own.map((g) => group(g, g.column, details, path));
@@ -645,13 +774,18 @@
         } }, "Remove"))));
   };
 
-  const ADD = { dimensions: "Add a dimension", columns: "Add a column", measures: "Add a measure", values: "Add a code" };
-  const entries = (field) => {
-    const section = field.name;
+  const ADD = { dimensions: "Add a dimension", degenerate_dimensions: "Add a degenerate dimension", attributes: "Add an attribute",
+    measures: "Add a measure", values: "Add a code" };
+  const headed = (key, title, help, level) => {
+    const [ask, words] = about(key, title, help);
+    return [h("div", { class: "head" }, h("h2", {}, title), ask, mark(level)), words];
+  };
+  const entries = (declared) => {
+    const section = declared.name;
+    const field = titled(declared);
     const now = S.data[section] || [];
     return h("section", { "data-path": section },
-      h("h2", {}, field.title),
-      field.help && h("p", { class: "help" }, field.help),
+      headed(section, field.title, field.help, levelOf([section])),
       now.length ? h("div", { class: "entries" }, now.map((pair) => entry(pair, section))) : null,
       h("button", { type: "button", onclick: () => {
         const pair = ["", {}];
@@ -665,14 +799,17 @@
 
   const group = (g, declared, holder, path) => {
     const values = holder[g.name] || {};
-    const usual = path.length ? {} : P.defaults[g.name] || {};
+    const inFolder = path[0] === "defaults";
+    const around = inFolder ? above(S.folder || snake(S.data.title || "")) : folderAt(S.folder);
+    const usual = path.length && !inFolder ? {} : around.defaults[g.name] || {};
     const live = new Proxy(values, {
       set: (t, k, v) => { t[k] = v; holder[g.name] = t; return true; },
       deleteProperty: (t, k) => { delete t[k]; if (empty(t)) delete holder[g.name]; return true; },
     });
     const drawn = declared.map((f) => box(f, [...path, g.name, f.name], control(f, live, [...path, g.name, f.name], usual[f.name])));
-    return path.length ? h("div", { class: "field" }, drawn)
-      : h("section", { "data-path": g.name }, h("h2", {}, g.title), g.help && h("p", { class: "help" }, g.help), drawn);
+    if (path.length && !inFolder) return h("div", { class: "field" }, drawn);
+    return h("section", { "data-path": [...path, g.name].join(".") },
+      inFolder ? h("h3", {}, g.title) : headed(g.name, g.title, g.help), drawn);
   };
 
   const scalar = (text) => {
@@ -681,8 +818,8 @@
   };
 
   const rows = (at) => {
-    const names = ["dimensions", "columns", "measures"].flatMap((s) => S.data[s] || []).filter(([n]) => n);
-    if (!names.length) return h("p", { class: "help" }, "Add columns first.");
+    const names = ["dimensions", ownSection(), "measures"].flatMap((s) => S.data[s] || []).filter(([n]) => n);
+    if (!names.length) return h("p", { class: "help" }, `Add dimensions or ${NAMES[ownSection()]} first.`);
     const now = at.get() || [];
     return h("div", {},
       now.length ? h("div", { class: "scroll" }, h("table", { class: "grid" },
@@ -697,11 +834,11 @@
   const drills = (at) => {
     const now = at.get() || [];
     return h("div", {},
-      now.map((pair) => h("div", { class: "two field", "data-path": `drill.${pair[0]}` },
-        box({ title: "Name" }, ["drill", pair[0], "name"], input({ get: () => pair[0] && spoken(pair[0]), set: (v) => { pair[0] = snake(v); touch(); } })),
+      now.map((pair) => h("div", { class: "two field", "data-path": `hierarchies.${pair[0]}` },
+        box({ title: "Name" }, ["hierarchies", pair[0], "name"], input({ get: () => pair[0] && spoken(pair[0]), set: (v) => { pair[0] = snake(v); touch(); } })),
         "tree" in pair[1] ? h("p", { class: "help" }, "Change this one in the file.")
-          : box({ title: "From coarse to fine" }, ["drill", pair[0], "path"], input(slot(pair[1], "path"), { placeholder: "country > city" })))),
-      h("button", { type: "button", onclick: () => { at.set([...now, ["", { path: "" }]]); draw(); } }, "Add a drill path"));
+          : box({ title: "Levels, coarse to fine" }, ["hierarchies", pair[0], "path"], input(slot(pair[1], "path"), { placeholder: "country > city" })))),
+      h("button", { type: "button", onclick: () => { at.set([...now, ["", { path: "" }]]); draw(); } }, "Add a hierarchy"));
   };
 
   // --- the form ------------------------------------------------------------
@@ -710,17 +847,26 @@
     const at = {
       get: () => S.data.title || (S.data[kind] ? spoken(S.data[kind]) : ""),
       set: (text) => {
-        if (S.isNew) S.data[kind] = pascal(text);
-        if (text.trim() && spoken(S.data[kind]) !== text.trim()) S.data.title = text.trim();
-        else delete S.data.title;
+        if (kind === "folder") {
+          S.data.title = text.trim();
+        } else {
+          if (S.isNew) S.data[kind] = pascal(text);
+          if (text.trim() && spoken(S.data[kind]) !== text.trim()) S.data.title = text.trim();
+          else delete S.data.title;
+        }
         touch();
       },
     };
-    const words = { fact: "What do you measure or record?", dimension: "What do you group by?", bridge: "What does it link?", codes: "What are these codes of?" };
-    const example = { fact: "Store visit", dimension: "Customer", codes: "Transport mode" };
-    return box({ title: words[kind], help: S.isNew ? "One of them, so “Customer” and not “Customers”." : "" }, [kind],
-      input(at, { placeholder: example[kind] }));
+    const example = { fact: "Store visit", dimension: "Customer", bridge: "Account holder", codes: "Transport mode", folder: "Sales" };
+    const help = S.isNew && kind !== "folder" ? "In the singular: Customer, not Customers." : "";
+    return box({ title: "Name", help }, [kind], input(at, { placeholder: example[kind] }));
   };
+
+  const place = () => (P.folders.length > 1
+    ? box({ title: "Folder", help: "A table gets what its folder says, such as the owner, unless it says otherwise itself." }, ["folder"],
+        select({ get: () => S.folder, set: (v) => { S.folder = v; touch(); later(); } },
+          P.folders.map((f) => [f.path, f.path ? f.title : "No folder"])))
+    : null);
 
   const fromTerms = () => {
     const term = P.terms.find((t) => t.curie === S.data.means);
@@ -734,28 +880,111 @@
     } }, `Fill in the ${fresh.length} codes below ${term.name}`);
   };
 
-  const draw = () => {
-    const kind = kindOf(S.data);
+  const table = () => {
+    const kind = S.kind;
     const fields = P.fields[kind === "codes" ? "codes" : "table"].filter((f) => !f.kinds.length || f.kinds.includes(kind));
     const by = (name) => fields.find((f) => f.name === name);
     const one = (name) => by(name) && box(by(name), [name], control(by(name), S.data, [name]));
-    const placed = ["title", "description", "kind", "history", "grain", "unique", "key", "means", "dimensions", "columns", "measures", "examples", "values", "drill"];
-    const versioned = S.data.history === "versioned";
-    const rest = fields.filter((f) => !placed.includes(f.name) && (versioned || !["durable_key", "versioned_by"].includes(f.name)));
-    const lists = kind === "dimension" ? ["columns", "dimensions"] : ["dimensions", "columns"];
+    const own = ownSection();
+    const placed = ["title", "description", "fact_type", "scd_type", "grain", "grain_columns", "natural_key", "means", "dimensions", own, "measures", "examples", "values", "hierarchies"];
+    const versions = ["durable_key", "version_columns"];
+    const more = fields.filter((f) => !placed.includes(f.name) && (S.data.scd_type === 2 || !versions.includes(f.name)));
+    const asked = more.filter((f) => ["required", "recommended"].includes(levelOf([f.name])));
+    const rest = more.filter((f) => !asked.includes(f));
+    if (kind === "codes") {
+      return [h("section", {}, title(kind), one("description")),
+        h("section", {}, one("means"), h("p", { class: "field" }, fromTerms())),
+        entries(by("values")), rest.length ? h("details", { class: "more" }, h("summary", {}, "More"), rest.map((f) => one(f.name))) : null];
+    }
+    const lists = kind === "dimension" ? [own, "dimensions"] : ["dimensions", own];
+    return [
+      h("section", {}, h("div", { class: "two" }, title(kind), place()), one("description")),
+      h("section", {}, one("fact_type"), one("scd_type"), one("grain"), one("means")),
+      lists.map((n) => entries(by(n))),
+      h("section", {}, one("grain_columns"), S.data.alternate_keys ? null : one("natural_key")),
+      by("measures") && entries(by("measures")),
+      P.groups.filter((g) => g.table.length).map((g) => group(g, g.table, S.data, [])),
+      h("section", {}, asked.map((f) => one(f.name)), one("hierarchies"), one("examples")),
+      rest.length ? h("details", { class: "more" }, h("summary", {}, "More"), rest.map((f) => one(f.name))) : null];
+  };
+
+  // A folder says for its tables what they would otherwise each repeat.
+  const folder = () => {
+    S.data.defaults ??= {};
+    S.data.requirements ??= {};
+    const own = P.groups.filter((g) => g.table.length);
+    return [
+      h("section", {}, title("folder"),
+        box({ title: "Description", help: "What the tables in it have in common: a business process, a source, a team." }, ["description"],
+          controls["long text"]({}, slot(S.data, "description")))),
+      own.length ? h("section", {}, h("h2", {}, "What its tables share"),
+        h("p", { class: "muted" }, "Each table in this folder gets this, unless it says otherwise itself.")) : null,
+      own.map((g) => group(g, g.table, S.data.defaults, ["defaults"])),
+      h("section", {}, h("h2", {}, "Required fields"),
+        h("p", { class: "muted" }, "Where this folder differs from the project."),
+        asks(S.data.requirements, above(S.folder || snake(S.data.title || "")).levels, "As the project"))];
+  };
+
+  // One row for each field: how much it is asked for, here and around here.
+  const asks = (said, levels, usual) => {
+    const forFolder = S.kind === "folder";
+    const known = new Set();
+    const read = (path) => path.reduce((at, key) => at?.[key], said);
+    const write = (path, value) => {
+      const [first, ...rest] = path;
+      const put = (at, [key, ...more], v) => {
+        if (more.length) {
+          at[key] = at[key] || {};
+          put(at[key], more, v);
+          if (empty(at[key])) delete at[key];
+        } else if (v) at[key] = v;
+        else delete at[key];
+      };
+      put(said, [first, ...rest], value);
+      touch();
+    };
+    const parts = P.asked.parts.filter((p) => !forFolder || !["codes", "values"].includes(p.part)).map((p) => {
+      const base = (path) => {
+        const key = path.join(".");
+        if (p.part === "values") return levels.codes[`values.${key}`];
+        return p.part in levels ? levels[p.part][key] : levels.table[`${p.part}.${key}`];
+      };
+      const rows = p.rows.map((row) => {
+        const path = [p.part, ...row.path];
+        known.add(path.join("."));
+        const id = `f${++ids}`;
+        const group = row.path.length > 1 ? P.groups.find((g) => g.name === row.path[0])?.title : "";
+        const node = h("select", { id, disabled: row.locked, onchange: (e) => { write(path, e.target.value); node.className = e.target.value; } },
+          h("option", { value: "" }, row.locked ? "Always required" : `${usual}: ${base(row.path)}`),
+          Object.keys(P.levels).map((l) => h("option", { value: l }, l.charAt(0).toUpperCase() + l.slice(1))));
+        node.value = read(path) ?? "";
+        node.className = node.value;
+        return h("div", { class: "asked", "data-path": ["requirements", ...path].join("."), title: row.help },
+          h("label", { for: id }, row.title, group && h("span", { class: "muted" }, ` ${group}`)), node);
+      });
+      const open = (p.part === "table" && !forFolder) || Boolean(said[p.part]) || opened.has(p);
+      return rows.length ? h("details", { class: "part", open, ontoggle: (e) => { if (e.target.open) opened.add(p); else opened.delete(p); } },
+        h("summary", {}, p.title), rows) : null;
+    });
+    const flat = (at, path = []) => Object.entries(at).flatMap(([k, v]) => (v && typeof v === "object" ? flat(v, [...path, k]) : [[[...path, k].join("."), v]]));
+    const others = flat(said).filter(([key]) => !known.has(key));
+    return h("div", {}, parts, others.length
+      ? h("p", { class: "help" }, `Also set in the file: ${others.map(([k, v]) => `${k} ${v}`).join(", ")}.`) : null);
+  };
+
+  const policy = () => [
+    h("header", {}, h("h1", {}, "Required fields"),
+      h("p", { class: "muted" }, "What every table in this project has to say. A folder can ask for more or for less."),
+      h("dl", { class: "levels" }, Object.entries(P.levels).map(([l, said]) => [h("dt", {}, l), h("dd", {}, said)]))),
+    asks(S.data, P.asked.declared, "Default")];
+
+  const draw = () => {
     const scroll = window.scrollY;
     const focus = [...view.querySelectorAll(".form input, .form select, .form textarea, .form button")].indexOf(document.activeElement);
-    const form = h("div", { class: "form" },
-      h("p", { class: "kind" }, h("span", { class: `chip ${kind}` }, { codes: "Code list" }[kind] || spoken(kind)),
+    const form = h("div", { class: `form ${S.kind}` },
+      h("p", { class: "kind" }, S.kind !== "requirements" && h("span", { class: `chip ${S.kind}` }, KIND_NAMES[S.kind]),
         S.file && h("code", {}, S.file)),
-      h("section", {}, title(kind), one("description"), one("kind"), one("history"), one("grain")),
-      h("section", {}, one("means"), kind === "codes" && h("p", { class: "field" }, fromTerms())),
-      kind === "codes" ? entries(by("values")) : lists.map((n) => entries(by(n))),
-      kind === "codes" ? null : h("section", {}, one("unique"), S.data.keys ? null : one("key")),
-      by("measures") && entries(by("measures")),
-      kind === "codes" ? null : P.groups.filter((g) => g.table.length).map((g) => group(g, g.table, S.data, [])),
-      kind === "codes" ? null : h("section", {}, one("examples"), one("drill")),
-      rest.length ? h("details", { class: "more" }, h("summary", {}, "More"), rest.map((f) => one(f.name))) : null);
+      { folder, requirements: policy }[S.kind]?.() || table());
     const old = view.querySelector(".form");
     if (old) old.replaceWith(form);
     else view.replaceChildren(h("div", { class: "split" }, form, pane()));
@@ -766,18 +995,21 @@
   };
 
   const pane = () => {
+    const tabs = { requirements: [["gaps", "What is missing"], ["file", "varda.yaml"]],
+      folder: [["page", "Page"], ["gaps", "What is missing"], ["file", "File"]] }[S.kind] || [["page", "Page"], ["file", "File"]];
+    if (!tabs.some(([name]) => name === tab)) tab = tabs[0][0];
+    const parts = { page: h("iframe", { id: "page", title: "The page in the documentation" }),
+      gaps: h("div", { id: "gaps" }), file: h("pre", { id: "text", tabindex: 0 }) };
     const turn = (to) => {
       tab = to;
-      $("page").hidden = tab !== "page";
-      $("text").hidden = tab !== "file";
+      for (const [name, part] of Object.entries(parts)) part.hidden = name !== tab;
       node.querySelectorAll("[role=tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
     };
-    const button = (name, label) =>
-      h("button", { role: "tab", "data-tab": name, "aria-selected": String(tab === name), onclick: () => turn(name) }, label);
     const node = h("aside", { class: "pane" },
-      h("div", { class: "tabs", role: "tablist" }, button("page", "Its page"), button("file", "Its file")),
-      h("iframe", { id: "page", title: "The table's page", hidden: tab !== "page" }),
-      h("pre", { id: "text", tabindex: 0, hidden: tab !== "file" }));
+      h("div", { class: "tabs", role: "tablist" }, tabs.map(([name, label]) =>
+        h("button", { role: "tab", "data-tab": name, onclick: () => turn(name) }, label))),
+      Object.values(parts));
+    turn(tab);
     return node;
   };
 
@@ -789,19 +1021,24 @@
       const next = location.hash;
       history.replaceState(null, "", here || "#/");
       const leave = (then) => () => { notice(""); then(); };
-      notice("This table has changes that are not saved.",
-        h("button", { onclick: leave(async () => { await save(); if (!S.dirty) go(next); }) }, "Save and go on"),
+      notice("There are changes here that are not saved.",
+        h("button", { onclick: leave(async () => { await save(); if (!S?.dirty) go(next); }) }, "Save and go on"),
         h("button", { onclick: leave(() => { S.dirty = false; go(next); }) }, "Throw them away"));
       return;
     }
     here = location.hash;
+    const now = here;
+    S = null;
     notice("");
     window.scrollTo(0, 0);
     const at = here.replace(/^#\/?/, "");
     view.replaceChildren();
     try {
       await load();
+      if (here !== now) return;
       if (at.startsWith("new/")) make(at.slice(4));
+      else if (at === "requirements") requirements();
+      else if (at.endsWith(`/${FOLDER}`) && !P.folders.find((f) => f.path === folderOf(at))?.described) await describe(at);
       else if (at) await open(at);
       else home();
     } catch (error) {
@@ -815,6 +1052,13 @@
     if ((e.metaKey || e.ctrlKey) && e.key === "s") {
       e.preventDefault();
       if (S?.dirty) save();
+    }
+    if (e.key === "F1") {
+      const ask = e.target.closest?.("[data-path]")?.querySelector(".ask");
+      if (ask) {
+        e.preventDefault();
+        ask.click();
+      }
     }
   });
   window.addEventListener("beforeunload", (e) => { if (S?.dirty) e.preventDefault(); });

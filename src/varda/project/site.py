@@ -2,8 +2,9 @@
 
 Static files that open from a folder as well as from a web server, so nothing
 is fetched and nothing comes from another site. A table's page answers what a
-reader asks first: what is one row, what does it mean, whose is it, and may I
-add this up. What the database calls things comes last.
+reader asks first: what is its grain, what does it mean, whose is it, and what
+can be summed. Each term of dimensional modeling stands with what it means, so
+a reader learns the word a modeler uses. The physical names come last.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from . import words
 
 if TYPE_CHECKING:
     from .fields import Field, Group
+    from .reader import Folder
 
 STATIC = pathlib.Path(__file__).parent / "static"
 ASSETS = ("site.css", "site.js")
@@ -64,6 +66,21 @@ class Site:
         self.groups: tuple[Group, ...] = (
             model.project.groups if model.project is not None else ()
         )
+        #: The folders with tables in them, or none when nobody uses folders.
+        self.folders: list[tuple[Folder, list[Table]]] = self._in_folders()
+
+    def _in_folders(self) -> list[tuple[Folder, list[Table]]]:
+        project = self.model.project
+        if project is None:
+            return []
+        found: dict[str, list[Table]] = defaultdict(list)
+        for table in _by_kind(self.model.tables):
+            found[project.folder(table).path].append(table)
+        if set(found) <= {""}:
+            return []
+        # What is in no folder comes last, as the exception it then is.
+        order = sorted(found, key=lambda path: (not path, path))
+        return [(project.folders[path], found[path]) for path in order]
 
     def files(self) -> dict[str, str]:
         """Write every page, the search index and the styles."""
@@ -87,6 +104,11 @@ class Site:
             out[f"codes/{_slug(enum.name)}.html"] = self._page(
                 "../", words.spoken(enum.name), self.codes(enum), enum.name
             )
+        for folder, _ in self.folders:
+            if folder.path:
+                out[_folder_page(folder)] = self._page(
+                    "../", folder.title, self.folder(folder), folder.path
+                )
         for group, field in self._indexed():
             name = f"{group.name}-{field.name}"
             out[f"fields/{name}.html"] = self._page(
@@ -153,20 +175,28 @@ class Site:
 """
 
     def _nav(self, up: str, here: str) -> str:
-        def item(at: str, name: str, key: str) -> str:
+        def item(at: str, name: str, key: str, lead: str = "") -> str:
             mark = ' aria-current="page"' if key == here else ""
-            return f'<li><a href="{up}{at}"{mark}>{_e(name)}</a></li>'
+            return f'<li><a href="{up}{at}"{mark}>{lead}{_e(name)}</a></li>'
+
+        def table(found: Table, lead: str = "") -> str:
+            return item(self._at(found), words.title(found), found.name, lead)
 
         model = self.model
+        tables = [
+            (name, [table(t) for t in found]) for name, found in self._kinds()
+        ]
+        if self.folders:
+            tables = [
+                (
+                    folder.title if folder.path else "In no folder",
+                    [table(t, _mark(t)) for t in found],
+                )
+                for folder, found in self.folders
+            ]
         groups = [
             ("", [item("index.html", "Overview", "home")]),
-            *(
-                (
-                    name,
-                    [item(self._at(t), words.title(t), t.name) for t in found],
-                )
-                for name, found in self._kinds()
-            ),
+            *tables,
             (
                 "Code lists",
                 [
@@ -221,12 +251,14 @@ class Site:
             if found
         ]
         lead = f"<p>{_e(words.sentence(str(said)))}</p>" if said else ""
-        lists = _join(
-            f"<section><h2>{name}</h2>"
-            f'<ul class="cards">{_join(map(self._card, found))}</ul></section>'
-            for name, found in self._kinds()
-            if found
-        )
+        if self.folders:
+            lists = _join(self._section(f, found) for f, found in self.folders)
+        else:
+            lists = _join(
+                f"<section><h2>{name}</h2>{self._cards(found)}</section>"
+                for name, found in self._kinds()
+                if found
+            )
         return f"""<header class="top">
 <h1>{_e(self._title)}</h1>
 <div class="lead">{lead}</div>
@@ -235,16 +267,77 @@ class Site:
 {self.matrix()}
 {lists}"""
 
-    def _card(self, table: Table) -> str:
-        said = " ".join(table.description.split())
-        return (
-            f'<li class="card">{self._link(table, up="")}'
-            f"<p>{_e(said)}</p>{self._badges(table, up='')}</li>"
+    def _section(self, folder: Folder, found: list[Table]) -> str:
+        """Write one folder of the overview."""
+        name, said = "In no folder", ""
+        if folder.path:
+            at = _folder_page(folder)
+            name = f'<a href="{at}">{_e(folder.title)}</a>'
+            said = folder.description
+        lead = f'<p class="muted">{_e(said)}</p>' if said else ""
+        return f"<section><h2>{name}</h2>{lead}{self._cards(found)}</section>"
+
+    def _cards(self, tables: Iterable[Table], up: str = "") -> str:
+        cards = _join(
+            f'<li class="card">{self._link(t, up=up)}'
+            f"<p>{_e(' '.join(t.description.split()))}</p>"
+            f'<ul class="badges"><li>{_chip(t)}</li>'
+            f"{self._badges(t, up=up)}</ul></li>"
+            for t in tables
         )
+        return f'<ul class="cards">{cards}</ul>'
+
+    def folder(self, folder: Folder) -> str:
+        """Write a folder: what it says for its tables, and which they are."""
+        project = self.model.project
+        found = (
+            [
+                t
+                for t in _by_kind(self.model.tables)
+                if f"{project.folder(t).path}/".startswith(f"{folder.path}/")
+            ]
+            if project
+            else []
+        )
+        values = {
+            f"{group}:{name}": value
+            for group, given in folder.defaults.items()
+            for name, value in given.items()
+        }
+        rows = _join(
+            f"<dt>{_e(field.title)}</dt>"
+            f"<dd>{self._shown_value(field, values[f'{g.name}:{name}'])}"
+            f"{_explained(field, values, g)}</dd>"
+            for g in self.groups
+            for name, field in g.table.items()
+            if f"{g.name}:{name}" in values
+        )
+        shared = (
+            f"""<section class="own"><h2>What its tables share</h2>
+<p class="muted">Each table has this, unless its own page says otherwise.</p>
+<dl>{rows}</dl></section>"""
+            if rows
+            else ""
+        )
+        cards = self._cards(found, up="../")
+        tables = f"<section><h2>Tables</h2>{cards}</section>" if found else ""
+        return f"""<header class="top">
+<p class="kind"><span class="chip">Folder</span>
+<code>tables/{_e(folder.path)}</code></p>
+<h1>{_e(folder.title)}</h1>
+<div class="lead">{_prose(folder.description)}</div>
+</header>
+{shared}
+{tables}"""
 
     def matrix(self, up: str = "") -> str:
-        """Draw which fact can be grouped by which dimension."""
+        """Draw the bus matrix: which fact uses which dimension."""
         facts = [*self.model.facts, *self.model.bridges]
+        if self.folders:
+            # One folder's facts together, as they are of one process.
+            facts = [
+                t for _, found in self.folders for t in found if t in facts
+            ]
         used = {
             c.references.name
             for f in facts
@@ -265,8 +358,9 @@ class Site:
             for f in facts
         )
         return f"""<section>
-<h2>What you can group by what</h2>
-<p class="muted">Two facts that share a dimension can be compared by it.</p>
+<h2>Bus matrix</h2>
+<p class="muted">Which fact uses which dimension. Facts that share a dimension
+can be compared by it; a number says it is used in several roles.</p>
 <div class="scroll"><table class="matrix">
 <thead><tr><td></td>{heads}</tr></thead>
 <tbody>{rows}</tbody>
@@ -277,21 +371,27 @@ class Site:
 
     def table(self, table: Table) -> str:
         """Write everything there is to say about one table."""
-        role = str(table.role or "")
-        kind = words.KIND.get(role, "Table")
         other = _e(words.listed(list(table.aliases)))
         also = (
             f'<p class="muted">Also called {other}.</p>'
             if table.aliases
             else ""
         )
+        project = self.model.project
+        folder = project.folder(table) if project else None
+        inside = (
+            f'<a href="../{_folder_page(folder)}">{_e(folder.title)}</a>'
+            if folder and folder.path
+            else ""
+        )
+        badges = self._badges(table)
         parts = [
             f"""<header class="top">
-<p class="kind"><span class="chip {role.lower()}">{kind}</span>
-<code>{_e(table.physical)}</code></p>
+<p class="kind">{_chip(table)}
+{inside}<code>{_e(table.physical)}</code></p>
 <h1>{_e(words.title(table))}</h1>
 <div class="lead">{_prose(table.description)}</div>
-{also}{self._badges(table)}
+{also}{f'<ul class="badges">{badges}</ul>' if badges else ""}
 </header>""",
             self._row_facts(table),
             self._star(table),
@@ -316,29 +416,34 @@ class Site:
                 f'<li><a class="badge" href="{at}#{_slug(str(value))}">'
                 f"<span>{_e(field.title)}</span> {_e(value)}</a></li>"
             )
-        return f'<ul class="badges">{_join(out)}</ul>' if out else ""
+        return _join(out)
 
     def _row_facts(self, table: Table) -> str:
-        """Say what one row is, what it means, and when it changes."""
-        out = []
+        """Say the grain, the type and the keys, each with what it means."""
+        out: list[tuple[str, str, str]] = []
         if table.is_dimension:
-            keys = [words.within(c) for c in table.natural_keys]
-            changes = words.CHANGES.get(table.scd) if table.scd else ""
-            if keys:
-                out.append(
-                    ("One row", f"Recognized by its {words.listed(keys)}.")
-                )
-            if changes:
-                out.append(("Changes", changes))
+            keys = [words.title(c) for c in table.natural_keys]
+            out.append(("Natural key", ", ".join(keys), ""))
+            if table.scd:
+                out.append(("SCD type", *words.choice("scd_type", table.scd)))
         else:
-            unique = [words.within(c) for c in table.grain_columns]
+            columns = [words.title(c) for c in table.grain_columns]
             said = words.sentence(table.grain_statement or "")
-            if unique:
-                said += f" No two rows share the same {words.listed(unique)}."
-            out.append(("One row", said.strip()))
+            out.append(("Grain", said, ", ".join(columns)))
             if table.fact_type:
-                out.append(("Rows", words.WRITTEN[table.fact_type]))
-        rows = [f"<dt>{n}</dt><dd>{_e(said)}</dd>" for n, said in out if said]
+                found = words.choice("fact_type", table.fact_type)
+                out.append(("Fact type", *found))
+        rows = [
+            f"<dt>{name}</dt><dd>{_e(said or more)}"
+            + (
+                f'<span class="definition">{_e(more)}</span>'
+                if said and more
+                else ""
+            )
+            + "</dd>"
+            for name, said, more in out
+            if said or more
+        ]
         meaning = self._meaning(table, long=True)
         if meaning:
             rows.append(f"<dt>Meaning</dt><dd>{meaning}</dd>")
@@ -393,8 +498,9 @@ class Site:
         ]
         if not out and not back:
             return ""
-        heading = "How it connects"
+        heading = "Star schema"
         if table.is_dimension:
+            heading = "Used by" if back else "References"
             left, right = back, out
         else:
             half = (len(out) + 1) // 2
@@ -507,7 +613,7 @@ class Site:
             return ""
         out = []
         for column in table.measures:
-            short, long = words.sums(column)
+            look, term, more = words.sums(column)
             unit = (
                 f' <span class="unit">{_e(column.unit)}</span>'
                 if column.unit
@@ -517,7 +623,8 @@ class Site:
             out.append(
                 f'<li id="{_e(column.name)}"><h3>{_e(words.title(column))}'
                 f"{unit}</h3>{_prose(column.description)}"
-                f'<p class="sum {short or "unsaid"}">{_e(long)}</p>'
+                f'<p class="sum {look}"><strong>{_e(term)}</strong> '
+                f"{_e(more)}</p>"
                 + (
                     f'<p class="means">Meaning: {meaning}</p>'
                     if meaning
@@ -548,6 +655,22 @@ class Site:
             for c in table.columns
             if not c.is_measure and not words.is_machinery(c)
         ]
+        links = [c for c in found if c.references is not None]
+        own = [c for c in found if c.references is None]
+        named = "Attributes"
+        if table.is_fact:
+            named = "Degenerate dimensions"
+        lists = [
+            self._column_list(table, "Dimensions", links),
+            self._column_list(table, named, own),
+        ]
+        if table.is_dimension:
+            lists.reverse()
+        return _join(lists)
+
+    def _column_list(
+        self, table: Table, heading: str, found: list[Column]
+    ) -> str:
         if not found:
             return ""
         shown = [
@@ -557,13 +680,15 @@ class Site:
         ]
         extra = _join(f"<th>{_e(f.title)}</th>" for _, f in shown)
         meanings = {c.name: self._column_meaning(c) for c in found}
-        means = "<th>Means</th>" if any(meanings.values()) else ""
+        means = "<th>Meaning</th>" if any(meanings.values()) else ""
+        links = heading == "Dimensions"
+        first, second = ("Role", "Dimension") if links else ("Name", "Type")
         rows = []
         for column in found:
             name = _e(words.title(column))
             if column.references is not None and column.references.target:
                 target = column.references.target
-                holds = f"Links to {self._link(target)}"
+                holds = self._link(target)
             elif column.enum is not None:
                 at = f"../codes/{_slug(column.enum.name)}.html"
                 codes = ", ".join(column.enum.codes[:4])
@@ -576,10 +701,10 @@ class Site:
             marks = (
                 "" if column.required else '<span class="tag">optional</span>'
             )
-            if column in table.natural_keys or column in table.grain_columns:
-                marks = '<span class="tag key">unique</span>'
-                if len(table.natural_keys) > 1 or len(table.grain) > 1:
-                    marks = '<span class="tag key">part of unique</span>'
+            if column in table.natural_keys:
+                marks = '<span class="tag key">natural key</span>'
+            elif column in table.grain_columns:
+                marks = '<span class="tag key">grain</span>'
             said = " ".join(column.description.split())
             own = _join(
                 f'<td data-label="{_e(f.title)}">'
@@ -589,18 +714,18 @@ class Site:
             rows.append(
                 f'<tr id="{_e(column.name)}"><th scope="row">{name} {marks}'
                 f"{f'<p>{_e(said)}</p>' if said else ''}</th>"
-                f'<td data-label="Holds">{holds}</td>'
+                f'<td data-label="{second}">{holds}</td>'
                 + (
-                    f'<td data-label="Means">{meanings[column.name]}</td>'
+                    f'<td data-label="Meaning">{meanings[column.name]}</td>'
                     if means
                     else ""
                 )
                 + f"{own}</tr>"
             )
         return f"""<section>
-<h2>Columns</h2>
+<h2>{heading}</h2>
 <table class="columns">
-<thead><tr><th>Name</th><th>Holds</th>{means}{extra}</tr></thead>
+<thead><tr><th>{first}</th><th>{second}</th>{means}{extra}</tr></thead>
 <tbody>{_join(rows)}</tbody></table>
 </section>"""
 
@@ -615,6 +740,10 @@ class Site:
     def _own_value(self, field: Field, element: Any, group: Group) -> str:
         """Write the value of a project's own field."""
         value = element.annotations.get(f"{group.name}:{field.name}")
+        return self._shown_value(field, value)
+
+    @staticmethod
+    def _shown_value(field: Field, value: Any) -> str:
         if value is None:
             return ""
         if isinstance(value, list):
@@ -652,7 +781,7 @@ class Site:
                 f"{said}{_steps(hierarchy)}</li>"
             )
         return f"""<section>
-<h2>Drill paths</h2>
+<h2>Hierarchies</h2>
 <ul class="drills">{_join(out)}</ul>
 </section>"""
 
@@ -680,11 +809,11 @@ class Site:
             f"<tr><td><code>{_e(c.physical)}</code></td>"
             f"<td>{_e(words.title(c))}</td>"
             f"<td><code>{_e(self._sql_types.get((table.name, c.name), ''))}"
-            f"</code></td><td>{'' if c.required else 'may be empty'}</td></tr>"
+            f"</code></td><td>{'not null' if c.required else ''}</td></tr>"
             for c in table.columns
         )
         return f"""<details class="database">
-<summary>In the database</summary>
+<summary>Physical table</summary>
 <p><code>{_e(table.physical)}</code></p>
 <div class="scroll"><table class="rows"><thead><tr><th>Column</th>
 <th>Name</th><th>Type</th><th></th></tr></thead>
@@ -733,7 +862,7 @@ class Site:
 <div class="lead">{_prose(enum.description)}</div>
 </header>
 <section><div class="scroll"><table class="rows">
-<thead><tr><th>Code</th><th>Stands for</th><th>Means</th></tr></thead>
+<thead><tr><th>Code</th><th>Name</th><th>Meaning</th></tr></thead>
 <tbody>{rows}</tbody></table></div></section>
 <section><h2>Used in</h2><ul>{where}</ul></section>"""
 
@@ -892,13 +1021,15 @@ holds what each one means.</p></div></header>
         }
 
     def _table_data(self, table: Table) -> dict[str, Any]:
+        project = self.model.project
         return {
             "name": table.name,
             "title": words.title(table),
             "kind": str(table.role or "").lower(),
             "description": table.description,
-            "stored_as": table.physical,
-            "one_row": table.grain_statement,
+            "folder": project.folder(table).path if project else "",
+            "physical_name": table.physical,
+            "grain": table.grain_statement,
             "means": words.meanings(self.model, table),
             "fields": self._own_data(table),
             "columns": [
@@ -907,10 +1038,10 @@ holds what each one means.</p></div></header>
                     "title": words.title(c),
                     "role": str(c.role or "").lower(),
                     "description": c.description,
-                    "stored_as": c.physical,
+                    "physical_name": c.physical,
                     "type": c.range,
                     "required": c.required,
-                    "links_to": c.references.name if c.references else None,
+                    "references": c.references.name if c.references else None,
                     "unit": c.unit,
                     "means": words.meanings(self.model, c),
                     "fields": self._own_data(c),
@@ -937,13 +1068,16 @@ class _Bound:
         self.mappings = Mappings()
 
 
-def preview(model: Model, shown: Table | Enumeration) -> str:
+def preview(model: Model, shown: Table | Enumeration | Folder) -> str:
     """Write one page on its own, styles included, for the editor."""
     css = (STATIC / "site.css").read_text(encoding="utf-8")
     pages = Site(model)
-    body = (
-        pages.table(shown) if isinstance(shown, Table) else pages.codes(shown)
-    )
+    if isinstance(shown, Table):
+        body = pages.table(shown)
+    elif isinstance(shown, Enumeration):
+        body = pages.codes(shown)
+    else:
+        body = pages.folder(shown)
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         f"<style>{css}</style></head>"
@@ -954,10 +1088,36 @@ def preview(model: Model, shown: Table | Enumeration) -> str:
 def _explained(field: Field, values: Mapping[str, Any], group: Group) -> str:
     """Say what a choice means, beside it."""
     value = str(values.get(f"{group.name}:{field.name}"))
-    said = field.choices.get(value, value)
-    if said == value:
+    said = field.choices.get(value)
+    if not said or said == value:
         return ""
     return f' <span class="muted">{_e(said)}</span>'
+
+
+def _by_kind(tables: Iterable[Table]) -> list[Table]:
+    """Put the facts first, then the dimensions and the bridges."""
+    order = ("FACT", "DIMENSION", "BRIDGE")
+    return sorted(
+        tables, key=lambda t: (order.index(str(t.role)), words.title(t))
+    )
+
+
+def _folder_page(folder: Folder) -> str:
+    return f"folders/{_slug(folder.path)}.html"
+
+
+def _chip(table: Table) -> str:
+    role = str(table.role or "")
+    return (
+        f'<span class="chip {role.lower()}">'
+        f"{words.KIND.get(role, 'Table')}</span>"
+    )
+
+
+def _mark(table: Table) -> str:
+    """Mark a table's kind with its first letter, where kinds are mixed."""
+    kind = words.KIND.get(str(table.role), "Table")
+    return f'<span class="mark {kind.lower()}" title="{kind}">{kind[0]}</span> '
 
 
 def _said(text: str) -> str:
@@ -997,7 +1157,7 @@ def _value(value: Any) -> str:
 
 
 def _dot(fact: Table, dimension: Table) -> str:
-    """Write one place of the matrix: linked how often, and as what."""
+    """Write one place of the matrix: used how often, and in what roles."""
     roles = [
         words.within(c)
         for c in fact.foreign_keys
@@ -1022,7 +1182,7 @@ def _term(term: Mapping[str, str]) -> str:
 
 def _steps(hierarchy: Hierarchy) -> str:
     if hierarchy.kind != HierarchyKind.LEVELS:
-        said = "Each row names the one above it, to any depth."
+        said = "A parent-child hierarchy: each row names its parent."
         return f'<p class="muted">{said}</p>'
     names = [
         words.title(level.column) if level.column else level.spec

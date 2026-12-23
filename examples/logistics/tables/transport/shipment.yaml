@@ -1,21 +1,18 @@
 fact: Shipment
 description: A shipment handed to a carrier.
-kind: transaction
+fact_type: transaction
 grain: one row per shipment
-unique: [shipment_number]
+grain_columns: [shipment_number]
 means: acmeo:Shipment
 also_called: [consignment]
-ownership:
-  owner: Transport
-  steward: transport-data@acme.example
-  refreshed: hourly
+source: {refreshed: hourly}
 dimensions:
   shipped_date: {to: Date, means: acmeo:shippedOn}
   shipper: {to: Party, means: acmeo:hasShipper}
   consignee: {to: Party, means: acmeo:hasConsignee}
   carrier: {to: Carrier, means: acmeo:hasCarrier}
   transport_mode: {to: TransportMode, means: acmeo:usesTransportMode}
-columns:
+degenerate_dimensions:
   shipment_number:
     type: code
     description: Acme's number for the shipment.
@@ -33,12 +30,12 @@ measures:
   unit_count:
     type: integer
     unit: {symbol: units, ucum_code: "{unit}"}
-    sum: always
+    additivity: additive
     description: How many shipping units the shipment contains.
     means: {related: acmeo:containsUnit}
   total_gross_weight_kg:
     type: weight
-    sum: always
+    additivity: additive
     description: The gross weight of all the shipment's units together.
     means: {close: acmeo:grossWeight}
 examples:

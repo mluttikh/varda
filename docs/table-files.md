@@ -6,25 +6,29 @@
     may still change after the first tests with people, so don't keep a real
     model in it yet. Everything on the other pages works as it did.
 
-A model is a folder with one small file per table, in the words a domain
-expert uses:
+A model is a folder with one small file per table:
 
 ```yaml
 fact: Shipment
 description: A shipment handed to a carrier.
-kind: transaction
+fact_type: transaction
 grain: one row per shipment
-unique: [shipment_number]
+grain_columns: [shipment_number]
 means: acmeo:Shipment
-ownership: {owner: Transport, refreshed: hourly}
 dimensions:
   shipped_date: Date
   carrier: Carrier
-columns:
+degenerate_dimensions:
   shipment_number: code
 measures:
-  total_gross_weight_kg: {type: weight, sum: always}
+  total_gross_weight_kg:
+    type: weight
+    additivity: additive
+    description: The gross weight of all the units together.
 ```
+
+The words are the ones of dimensional modeling, and the form, the file and the
+site use the same ones. What a word means is behind the *?* beside it.
 
 There are two ways to write one: a form in the browser, and the file itself in
 an editor that completes and explains each word. Both give the same file.
@@ -32,7 +36,8 @@ an editor that completes and explains each word. Both give the same file.
 ## Try it
 
 You need this repository, on the branch `feat/table-files`, and its `.venv`.
-Work on a copy of the example, because the form saves into the folder it opens:
+Work on a copy of the example, because the form saves into the folder it opens.
+Give it a new name if you still have an earlier copy:
 
 ```bash
 cp -R examples/logistics ~/varda-try
@@ -66,16 +71,18 @@ The other commands:
 
 | | |
 |---|---|
-| `varda.yaml` | The name of the model, types to reuse, defaults, and the vocabulary |
-| `tables/` | One file per fact, dimension or bridge |
+| `varda.yaml` | The name of the model, types to reuse, defaults, what is required, and the vocabulary |
+| `tables/` | One file per fact, dimension or bridge, in folders if you like |
+| `tables/…/_folder.yaml` | What the tables in a folder share, and what is required of them |
 | `codes/` | One file per code list |
 | `fields/` | Your own metadata. `fields/ownership.yaml` adds the owner, the steward and the rest to every table |
 | `meaning/` | The digest of the vocabulary, as termloom publishes it |
 
 **Your own metadata** needs no Python. A file in `fields/` says what the field
-is called, what may be in it and whether it is required. From then on the form
-asks for it, the editor completes it, `varda check` checks it and the site shows
-it.
+is called and what may be in it. From then on the form asks for it, the editor
+completes it, `varda check` checks it and the site shows it. With
+`show: badge` you can also group the tables by it, as the example does by owner
+and by source system.
 
 **The meaning** of a table or a column is one word, `means:`, with a term from
 the vocabulary. If the term is not quite it, say how it relates:
@@ -83,14 +90,83 @@ the vocabulary. If the term is not quite it, say how it relates:
 is missing, and it goes on a list for whoever keeps the vocabulary:
 `means: {wanted: The country a party is established in}`.
 
+## Folders
+
+Put tables in a folder when they have something in common: a business process, a
+source system, a team. The folder can then say it once, in `_folder.yaml`:
+
+```yaml
+title: Transport
+description: Moving goods from a shipper to a consignee.
+defaults:
+  ownership: {owner: Transport, steward: transport-data@acme.example}
+  source: {system: TMS}
+```
+
+Every table in the folder has that owner and that source, unless its own file
+says otherwise. The form shows such a value with where it comes from, and the
+site shows the table as if it had said so itself.
+
+A folder is for people only. The names in the database, and the links between
+tables, don't depend on it, so a table can move to another folder and nothing
+else changes. For the same reason two tables can't have the same name in
+different folders. A folder may hold other folders, and the nearest one wins.
+
+## What is required
+
+Some projects can't start before every owner is known, and others want a first
+draft on the screen. So each project decides, in `varda.yaml` or on the page
+*Required fields* of the form:
+
+```yaml
+requirements:
+  table:
+    means: required
+    ownership: {owner: required, steward: recommended}
+  fact: {examples: recommended}
+  measures: {unit: required, description: recommended}
+```
+
+| Level | Until it is filled in |
+|---|---|
+| `required` | An error, and nothing is generated |
+| `recommended` | A warning, which counts as an error with `--strict` |
+| `optional` | Nothing is said |
+
+The parts are `table` for every table, `dimension`, `fact`, `bridge` and `codes`
+for one kind of file, and the names of the lists in a file for what is in them:
+`dimensions`, `degenerate_dimensions`, `attributes`, `measures` and `values`.
+
+Varda has its own answer for each field, which holds until you give another. A
+fact needs a grain and a fact type, for example, but you may make both optional.
+Only what a table can't be built without is always required, such as the type of
+a column. A folder can ask for more or for less, with the same `requirements:`
+in its `_folder.yaml`. The form shows at once which tables would miss something.
+
+## Files from the first version
+
+The words in the files changed after the first people tried them. `varda check`
+names the new word for each old one:
+
+| Before | Now |
+|---|---|
+| `kind: snapshot`, `accumulating` | `fact_type: periodic_snapshot`, `accumulating_snapshot` |
+| `history: fixed`, `overwrite`, `versioned` | `scd_type: 0`, `1`, `2` |
+| `unique`, `key`, `keys` | `grain_columns`, `natural_key`, `alternate_keys` |
+| `columns` | `degenerate_dimensions` in a fact, `attributes` elsewhere |
+| `sum: always`, `never`, `{except: …, take: …}` | `additivity: additive`, `non_additive`, `semi_additive` with `not_additive_over` and `aggregate` |
+| `drill`, `by`, `previous` | `hierarchies`, `joins_on`, `previous_of` |
+| `at_least`, `at_most`, `stored_as` | `minimum`, `maximum`, `physical_name` |
+| `ask_for` in `varda.yaml` | `requirements:` |
+
 ## Test it with people
 
-The question is whether somebody who knows the business, and not Varda, can
-define a table without help. The set-up is the one termloom uses, so the scores
+The question is whether somebody who knows the business and the basics of
+dimensional modeling, but not Varda, can define a table without help. The set-up is the one termloom uses, so the scores
 can be compared.
 
-**Who.** Five people who never saw Varda: three domain experts, and two people
-who model data.
+**Who.** Five people who never saw Varda: three domain experts who know what a
+fact and a dimension are, and two people who model data.
 
 **Set-up.** A fresh copy of the example for each person, with the form open in
 the browser and the folder open in the editor (`varda schema` run).
@@ -105,11 +181,12 @@ what they expected instead.
 | # | For | Task | Done when |
 |---|---|---|---|
 | 1 | everyone | "Customers report goods that were damaged on the way. For each claim you know the day, the customer, the carrier and the amount in euros. Set this up." | The fact is saved, with nothing left to fill in |
-| 2 | everyone | "From now on, questions about carriers go to the warehouse team." | *Carrier* has the owner *Warehousing* |
+| 2 | everyone | "From now on, questions about carriers go to the warehouse team. All other tables of the transport team stay with them." | *Carrier* has the owner *Warehousing*, and the folder still has *Transport* |
 | 3 | everyone | "For each kind of shipping unit we record the most it may weigh. Make clear what that means, in the company's own vocabulary." | `max_gross_weight_kg` has a `means:`, either a term or what is wanted |
 | 4 | everyone | "A colleague wants to add up the stock of all days in March. Is that right?" Start on the documentation site. | They say no, and why |
 | 5 | everyone | "Goods come back to a warehouse. For each return you know the day, the warehouse, the article and the number of pieces. Set this up", the *other* way: in the file after the form, or in the form after the file. | The fact is saved, and `varda check` has no errors |
-| 6 | modellers | "Every table has to say how many years its data is kept. Make sure nobody can forget it." | A new file in `fields/` with a required field |
+| 6 | modellers | "Every table has to say how many years its data is kept. Make sure nobody can forget it." | A new file in `fields/`, and the field is required |
+| 7 | modellers | "The finance team brings in tables of its own, from SAP. Make a place for them, where a table can't go without an example." | A folder with the owner and the source, and `examples` required |
 
 Let the first, third and fifth person start with the form, and the other two
 with the file, with a domain expert in both groups. They do tasks 1 to 3 that
@@ -138,9 +215,13 @@ way is better than the other by a few points.
 
 - **Comments.** The form keeps the comment at the top of a file. It loses the
   ones between the lines, and warns you when a file has any.
-- **In the form**, you can't delete or rename a table, reorder columns, or edit
-  `varda.yaml` and the files in `fields/`. More than one key, and some drill
-  paths, can only be written in the file.
+- **In the form**, you can't delete or rename a table or a folder, or reorder
+  columns. In `varda.yaml` it edits what is required and nothing else, and it
+  doesn't edit the files in `fields/`. Alternate keys, some hierarchies and a
+  folder in a folder can only be written by hand.
+- **Requirements** hold for every table alike, finished or not. A table can't be
+  marked as a draft that is still allowed to miss things. Until then, a folder
+  for drafts that asks for less does it.
 - **In the editor**, completion also offers words that belong to another kind of
   table. `varda check` tells you when you take one.
 - **The vocabulary.** `varda bind suggest` proposes terms, but doesn't write

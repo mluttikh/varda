@@ -49,11 +49,14 @@ from varda.snapshot import (
     expand_iri,
 )
 
-from . import checks, fields, source
-from .fields import Group, Names
+from . import checks, fields, source, words
+from .fields import Group, Names, Needs
 from .source import Path, Problem, Source
 
 PROJECT = "varda.yaml"
+#: What a folder of tables says for all of them. Sorts before the tables,
+#: and can be no table's own file.
+FOLDER = "_folder.yaml"
 
 ROLES = {
     "dimension": TableRole.DIMENSION,
@@ -64,16 +67,20 @@ ROLES = {
 NAMING = {"dimension": "dim_", "fact": "fct_", "bridge": "bridge_"}
 FACT_TYPES = {
     "transaction": FactType.TRANSACTION,
-    "snapshot": FactType.PERIODIC_SNAPSHOT,
-    "accumulating": FactType.ACCUMULATING_SNAPSHOT,
+    "periodic_snapshot": FactType.PERIODIC_SNAPSHOT,
+    "accumulating_snapshot": FactType.ACCUMULATING_SNAPSHOT,
     "factless": FactType.FACTLESS,
 }
-HISTORY = {
-    "fixed": SlowlyChangingType.TYPE_0,
-    "overwrite": SlowlyChangingType.TYPE_1,
-    "versioned": SlowlyChangingType.TYPE_2,
+SCD_TYPES = {
+    0: SlowlyChangingType.TYPE_0,
+    1: SlowlyChangingType.TYPE_1,
+    2: SlowlyChangingType.TYPE_2,
 }
-SUMS = {"always": Additivity.ADDITIVE, "never": Additivity.NON_ADDITIVE}
+ADDITIVITY = {
+    "additive": Additivity.ADDITIVE,
+    "semi_additive": Additivity.SEMI_ADDITIVE,
+    "non_additive": Additivity.NON_ADDITIVE,
+}
 REASONS = {
     "technical": UnboundReason.TECHNICAL,
     "external": UnboundReason.EXTERNAL,
@@ -119,6 +126,7 @@ PROJECT_KEYS = (
     "naming",
     "types",
     "defaults",
+    "requirements",
     "vocabulary",
     "prefixes",
     "options",
@@ -126,7 +134,36 @@ PROJECT_KEYS = (
     "rules",
     "extensions",
 )
-VOCABULARY_KEYS = ("pinned", "standard", "language", "ask_for")
+FOLDER_KEYS = ("title", "description", "defaults", "requirements")
+VOCABULARY_KEYS = ("pinned", "standard", "language")
+
+
+@dataclass(frozen=True)
+class Folder:
+    """One folder of tables, and what holds for every table in it.
+
+    ``tables/`` itself is the folder with no path, and stands for what
+    ``varda.yaml`` says of the whole project.
+    """
+
+    path: str
+    title: str
+    description: str = ""
+    #: The values its tables get, those from the folders around it included.
+    defaults: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    #: Which folder each of those is from, by group and field.
+    given_by: Mapping[tuple[str, str], str] = field(default_factory=dict)
+    needs: Needs = field(default_factory=Needs)
+
+    @property
+    def file(self) -> str:
+        """The file that describes it."""
+        return f"tables/{self.path}/{FOLDER}" if self.path else PROJECT
+
+
+def folder_of(rel: str) -> str:
+    """Read which folder a file of ``tables/`` is in: ``""`` for none."""
+    return "/".join(rel.split("/")[1:-1])
 
 
 @dataclass
@@ -142,6 +179,9 @@ class Project:
     registry: Registry
     #: What is wrong with the files themselves, by file.
     problems: dict[str, list[Problem]] = field(default_factory=dict)
+    #: The files that describe a folder, and each folder by its path.
+    described: dict[str, Source] = field(default_factory=dict)
+    folders: dict[str, Folder] = field(default_factory=dict)
     model: Model = field(init=False)
     #: Each table's file, by the table's name.
     files: dict[str, str] = field(default_factory=dict)
@@ -154,12 +194,6 @@ class Project:
             str(name): dict(raw) if isinstance(raw, Mapping) else {"type": raw}
             for name, raw in found.items()
         }
-
-    @property
-    def defaults(self) -> Mapping[str, Any]:
-        """What holds for every table that does not say otherwise."""
-        found = self.settings.data.get("defaults")
-        return found if isinstance(found, Mapping) else {}
 
     @cached_property
     def names(self) -> Names:
@@ -178,12 +212,22 @@ class Project:
                     if isinstance(s.data.get("codes"), str)
                 ),
             ],
+            bound=[
+                str(s.data["codes"])
+                for s in self.codes.values()
+                if isinstance(s.data.get("codes"), str) and _bound(s.data)
+            ],
+            given=self.types,
             groups=self.groups,
         )
 
     def data_of(self, table: Table) -> Mapping[str, Any]:
         """Return a table's file as written."""
         return self.tables[self.files[table.name]].data
+
+    def folder(self, table: Table) -> Folder:
+        """Return the folder a table is in."""
+        return self.folders[folder_of(self.files[table.name])]
 
     def path_of(self, column: Column) -> Path:
         """Say where in its file a column is written, or comes from."""
@@ -216,11 +260,17 @@ def load(path: str | pathlib.Path) -> Project:
 
 
 def texts(root: pathlib.Path) -> dict[str, str]:
-    """Read every table and code list file, by its path from the root."""
+    """Read every table, folder and code list file, by its path from the root.
+
+    A table may be in a folder inside ``tables/``, as deep as anybody likes.
+    """
+    found = [
+        *sorted((root / "tables").rglob("*.yaml")),
+        *sorted((root / "codes").glob("*.yaml")),
+    ]
     return {
         p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
-        for folder in ("tables", "codes")
-        for p in sorted((root / folder).glob("*.yaml"))
+        for p in found
     }
 
 
@@ -238,25 +288,51 @@ def build(
         group, wrong = fields.own(source.read(path))
         groups.append(group)
         problems[f"fields/{path.name}"] = wrong
-    problems[PROJECT] = [*settings.problems, *_check_settings(settings.data)]
+    problems[PROJECT] = [
+        *settings.problems,
+        *_check_settings(settings.data),
+        *fields.check_defaults(settings.data.get("defaults"), groups),
+        *fields.check_requirements(settings.data.get("requirements"), groups),
+    ]
     read = {rel: source.parse(root / rel, text) for rel, text in files.items()}
+    described = {r: s for r, s in read.items() if r.endswith(f"/{FOLDER}")}
     project = Project(
         root=root,
         settings=settings,
         groups=tuple(groups),
-        tables={r: s for r, s in read.items() if r.startswith("tables/")},
+        tables={
+            r: s
+            for r, s in read.items()
+            if r.startswith("tables/") and r not in described
+        },
         codes={r: s for r, s in read.items() if r.startswith("codes/")},
         registry=_registry(root, settings, groups),
         problems=problems,
+        described=described,
     )
+    for rel, doc in described.items():
+        problems[rel] = [*doc.problems, *_check_folder(doc.data, groups)]
+        if not folder_of(rel):
+            message = f"say this in {PROJECT}: it holds for every table"
+            problems[rel] = [Problem((), message)]
+    project.folders = _folders(project)
     for rel, doc in project.tables.items():
-        _apply_defaults(doc.data, project.defaults)
+        folder = project.folders[folder_of(rel)]
+        given = _apply_defaults(doc.data, folder.defaults)
         wrong = list(doc.problems)
         if doc.data or not wrong:
-            wrong += fields.check_table(doc.data, project.names)
+            # What is wrong with a default is said once, where it is written.
+            wrong += [
+                p
+                for p in fields.check_table(
+                    doc.data, project.names, folder.needs
+                )
+                if p.path[:2] not in given
+            ]
         problems[rel] = wrong
+    needs = project.folders[""].needs
     for rel, doc in project.codes.items():
-        problems[rel] = [*doc.problems, *fields.check_codes(doc.data)]
+        problems[rel] = [*doc.problems, *fields.check_codes(doc.data, needs)]
     project.model = _model(project)
     return project
 
@@ -292,15 +368,94 @@ def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
     return out
 
 
-def _apply_defaults(data: dict[str, Any], defaults: Mapping[str, Any]) -> None:
-    """Fill in what ``defaults:`` gives and the table leaves out."""
+def _check_folder(
+    data: Mapping[str, Any], groups: Sequence[Group]
+) -> list[Problem]:
+    """Check what a folder says of its tables."""
+    return [
+        *(
+            Problem(
+                (key,),
+                f"there is no field {key} for a folder"
+                f"{fields.closest(key, FOLDER_KEYS)}",
+            )
+            for key in data
+            if key not in FOLDER_KEYS
+        ),
+        *fields.check_defaults(data.get("defaults"), groups),
+        *fields.check_requirements(data.get("requirements"), groups),
+    ]
+
+
+def _folders(project: Project) -> dict[str, Folder]:
+    """Work out what holds in each folder, from the outermost in.
+
+    A folder needs no file of its own to exist; it is there because a table
+    is in it. What it says goes before what is said around it.
+    """
+    own = {g.name for g in project.groups if g.table}
+    paths = {folder_of(r) for r in (*project.tables, *project.described)}
+    every = {"", *paths}
+    for path in paths:
+        steps = path.split("/")
+        every |= {"/".join(steps[:i]) for i in range(1, len(steps))}
+    out: dict[str, Folder] = {}
+    for path in sorted(every):
+        around = out.get(path.rpartition("/")[0]) if path else None
+        doc = project.described.get(f"tables/{path}/{FOLDER}")
+        data = doc.data if doc else {} if path else project.settings.data
+        defaults = (
+            {k: dict(v) for k, v in around.defaults.items()} if (around) else {}
+        )
+        given_by = dict(around.given_by) if around else {}
+        said = data.get("defaults")
+        for group, values in said.items() if isinstance(said, Mapping) else ():
+            if group not in own or not isinstance(values, Mapping):
+                continue
+            for name, value in values.items():
+                if value not in (None, "", [], {}):
+                    defaults.setdefault(group, {})[name] = value
+                    given_by[group, name] = path
+        asked = data.get("requirements")
+        name = path.rpartition("/")[2]
+        out[path] = Folder(
+            path=path,
+            title=str(data.get("title") or words.spoken(name)),
+            description=str(data.get("description") or "") if path else "",
+            defaults=defaults,
+            given_by=given_by,
+            needs=Needs(
+                (
+                    *(around.needs.said if around else ()),
+                    *((asked,) if isinstance(asked, Mapping) else ()),
+                )
+            ),
+        )
+    return out
+
+
+def _apply_defaults(
+    data: dict[str, Any], defaults: Mapping[str, Mapping[str, Any]]
+) -> set[Path]:
+    """Fill in what the folder gives and the table leaves out; say what."""
+    given: set[Path] = set()
     if fields.kind_of(data) is None:
-        return
+        return given
     for group, values in defaults.items():
-        if isinstance(values, Mapping):
-            own = data.get(group)
-            if own is None or isinstance(own, Mapping):
-                data[group] = {**values, **(own or {})}
+        own = data.get(group)
+        if own is not None and not isinstance(own, Mapping):
+            continue
+        given |= {(group, name) for name in values if name not in (own or {})}
+        data[group] = {**values, **(own or {})}
+    return given
+
+
+def _bound(codes: Mapping[str, Any]) -> bool:
+    """Say whether a code list, or a code in it, means a term."""
+    return isinstance(codes.get("means"), str) or any(
+        isinstance(details.get("means"), str)
+        for details in _section(codes, "values", "title").values()
+    )
 
 
 def _registry(
@@ -324,7 +479,9 @@ def _registry(
             "ontologies": vocabulary.get("pinned"),
             "standard": vocabulary.get("standard"),
             "language": vocabulary.get("language"),
-            "require": vocabulary.get("ask_for"),
+            # `requirements:` says who has to give a meaning, as it does for
+            # every other field.
+            "require": "off",
         }
         config["bind"] = {k: v for k, v in bound.items() if v is not None}
     loaded = Config(
@@ -375,7 +532,7 @@ def link_column(name: str) -> str:
 
 def column_path(data: Mapping[str, Any], name: str) -> Path:
     """Find where in a file a column of the model comes from."""
-    for part in ("columns", "measures"):
+    for part in (fields.columns_in(data), "measures"):
         if name in (data.get(part) or {}):
             return (part, name)
     for link in data.get("dimensions") or {}:
@@ -523,7 +680,7 @@ def _drills(
     model: Model, table: Table, data: Mapping[str, Any]
 ) -> tuple[Hierarchy, ...]:
     out: list[Hierarchy] = []
-    for name, details in _section(data, "drill", "path").items():
+    for name, details in _section(data, "hierarchies", "path").items():
         flat = details.get("flattened_in")
         steps = [s.strip() for s in str(details.get("path") or "").split(">")]
         kind = HierarchyKind.LEVELS
@@ -610,24 +767,24 @@ class _Reader:
     def table(self, kind: str, name: str, data: Mapping[str, Any]) -> Table:
         """Read one file as a table, all but what names another one."""
         naming = self.project.settings.data.get("naming") or {}
-        stored = data.get("stored_as")
+        stored = data.get("physical_name")
         annotations: dict[str, Any] = {"varda:role": str(ROLES[kind])}
         uri, mappings, unbound = self._means(data.get("means"), annotations)
         unique = [
             link_column(n) if n in (data.get("dimensions") or {}) else n
-            for n in _listed(data.get("unique"))
+            for n in _listed(data.get("grain_columns"))
         ]
         if unique:
             annotations["varda:grain"] = unique
         if data.get("grain"):
             annotations["varda:grain_statement"] = str(data["grain"])
-        fact_type = FACT_TYPES.get(str(data.get("kind")))
+        fact_type = FACT_TYPES.get(str(data.get("fact_type")))
         if fact_type is not None:
             annotations["varda:fact_type"] = str(fact_type)
-        scd = HISTORY.get(str(data.get("history")))
+        scd = _scd(data)
         if scd is not None:
             annotations["varda:scd"] = str(scd)
-        default = SUMS.get(str(data.get("sum")))
+        default = ADDITIVITY.get(str(data.get("default_additivity")))
         if default is not None:
             annotations["varda:default_additivity"] = str(default)
         self._own(data, "table", annotations)
@@ -688,7 +845,7 @@ class _Reader:
         In one order for every table: keys, dimensions, columns, measures,
         versions. A dimension's links come after its own columns.
         """
-        given = _section(data, "columns", "type")
+        given = _section(data, fields.columns_in(data), "type")
         links = [
             self._link(table, name, details)
             for name, details in _section(data, "dimensions", "to").items()
@@ -699,7 +856,7 @@ class _Reader:
         if kind != "fact":
             plain = ColumnRole.ATTRIBUTE
         if kind == "dimension":
-            several = isinstance(data.get("keys"), Mapping)
+            several = isinstance(data.get("alternate_keys"), Mapping)
             row_key, *durable = key_names(data)
             keys.append(
                 self._column(
@@ -759,7 +916,7 @@ class _Reader:
     ) -> Column:
         target = str(details.get("to") or "")
         extra: dict[str, Any] = {"varda:references": target}
-        if details.get("by") == "durable_key":
+        if details.get("joins_on") == "durable_key":
             extra["varda:lands_on"] = "DURABLE_KEY"
         return self._column(
             table,
@@ -799,11 +956,11 @@ class _Reader:
             annotations["varda:precision"] = int(first)
             annotations["varda:scale"] = int(second or 0)
         additivity = self._sum(table, details, role, annotations)
-        if details.get("previous"):
-            annotations["varda:previous_of"] = str(details["previous"])
+        if details.get("previous_of"):
+            annotations["varda:previous_of"] = str(details["previous_of"])
         uri, mappings, unbound = self._means(details.get("means"), annotations)
         self._own(details, "column", annotations)
-        stored = details.get("stored_as")
+        stored = details.get("physical_name")
         said = details.get("required")
         description = str(details.get("description") or "")
         wanted = details.get("means")
@@ -850,8 +1007,8 @@ class _Reader:
             unbound=unbound,
             instantiates=(),
             annotations=Annotations(annotations),
-            minimum_value=details.get("at_least"),
-            maximum_value=details.get("at_most"),
+            minimum_value=details.get("minimum"),
+            maximum_value=details.get("maximum"),
         )
 
     def _sum(
@@ -861,25 +1018,23 @@ class _Reader:
         role: ColumnRole,
         annotations: dict[str, Any],
     ) -> Additivity | None:
-        """Read whether a measure may be added up."""
+        """Read over which dimensions a measure can be summed."""
         if role != ColumnRole.MEASURE:
             return None
-        said = details.get("sum")
-        if isinstance(said, Mapping):
-            annotations["varda:additivity"] = "SEMI_ADDITIVE"
+        found = ADDITIVITY.get(str(details.get("additivity")))
+        if found is None:
+            return table.default_additivity
+        annotations["varda:additivity"] = str(found)
+        if found == Additivity.SEMI_ADDITIVE:
             annotations["varda:semi_additive_over"] = [
-                link_column(n) for n in _listed(said.get("except"))
+                link_column(n)
+                for n in _listed(details.get("not_additive_over"))
             ]
-            if said.get("take"):
+            if details.get("aggregate"):
                 annotations["varda:semi_additive_aggregate"] = str(
-                    said["take"]
+                    details["aggregate"]
                 ).upper()
-            return Additivity.SEMI_ADDITIVE
-        found = SUMS.get(str(said))
-        if found is not None:
-            annotations["varda:additivity"] = str(found)
-            return found
-        return table.default_additivity
+        return found
 
     def _means(
         self, value: Any, annotations: dict[str, Any]
@@ -930,16 +1085,21 @@ class _Reader:
 
 def _natural(data: Mapping[str, Any]) -> list[str]:
     """List the columns a dimension's rows are recognized by."""
-    out = _listed(data.get("key"))
-    for details in _section(data, "keys", "columns").values():
+    out = _listed(data.get("natural_key"))
+    for details in _section(data, "alternate_keys", "columns").values():
         out += _listed(details.get("columns"))
     return list(dict.fromkeys(out))
 
 
+def _scd(data: Mapping[str, Any]) -> SlowlyChangingType | None:
+    said = data.get("scd_type")
+    return SCD_TYPES.get(said) if isinstance(said, int) else None
+
+
 def _versions(data: Mapping[str, Any]) -> list[str]:
-    if data.get("history") != "versioned":
+    if data.get("scd_type") != fields.VERSIONED:
         return []
-    said = _listed(data.get("versioned_by")) or list(VERSIONED_BY)
+    said = _listed(data.get("version_columns")) or list(VERSIONED_BY)
     return [name for name in said if name in VERSIONS]
 
 
@@ -956,9 +1116,9 @@ def _unique_keys(
             [*_listed(details.get("columns")), *versions],
             str(details.get("description") or ""),
         )
-        for name, details in _section(data, "keys", "columns").items()
+        for name, details in _section(data, "alternate_keys", "columns").items()
     ]
-    key = _listed(data.get("key"))
+    key = _listed(data.get("natural_key"))
     if len(key) > 1:
         found.append(("natural_key", [*key, *versions], ""))
     out = []

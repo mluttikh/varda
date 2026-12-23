@@ -1,11 +1,10 @@
 dimension: Carrier
 description: A transport company that moves shipments for Acme.
-history: overwrite
-key: scac
+scd_type: 1
+natural_key: scac
 means: acmeo:Carrier
 also_called: [haulier, freight company]
-ownership: {owner: Transport, steward: transport-data@acme.example}
-columns:
+attributes:
   scac:
     type: text(4)
     title: SCAC
