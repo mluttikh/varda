@@ -12,7 +12,8 @@ LinkML models already use::
 :mod:`~varda.project.source` reads YAML and remembers where each value was
 written, :mod:`~varda.project.fields` knows which fields there are and checks
 them, :mod:`~varda.project.reader` builds the :class:`~varda.snapshot.Model`,
-and the rest are surfaces over it: a JSON Schema, a site and an editor.
+and the rest are surfaces over it: a JSON Schema, a site, an editor, and the
+owners GitHub asks for a review (:mod:`~varda.project.codeowners`).
 """
 
 from __future__ import annotations

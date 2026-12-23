@@ -8,6 +8,7 @@ and help. The checks say what is wrong, in better words than a schema can.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
@@ -274,6 +275,11 @@ class _Builder:
                     "money: decimal(18,2).",
                 },
                 **self._shared(),
+                "codeowners": {
+                    **text,
+                    "description": "The field that says who reviews a table, "
+                    "such as ownership.owner, for varda codeowners.",
+                },
                 "vocabulary": _object(
                     {
                         "pinned": {
@@ -324,6 +330,9 @@ class _Builder:
         return {"description": said, **self._shape(declared)}
 
     def _shape(self, declared: Field) -> dict[str, Any]:
+        if declared.many:
+            one = self._shape(dataclasses.replace(declared, many=False))
+            return {"anyOf": [one, {"type": "array", "items": one}]}
         text: dict[str, Any] = {"type": ["string", "number"]}
         names = {"type": ["string", "array"]}
         if declared.type in {"links", "entries"}:
@@ -370,7 +379,8 @@ class _Builder:
                     "anyOf": [{"type": ["string", "null"]}, value]
                 },
             }
-        out = shapes.get(declared.type, text)
+        kind = "choice" if declared.choices else declared.type
+        out = shapes.get(kind, text)
         if declared.pattern:
             out = {**out, "pattern": f"^(?:{declared.pattern})$"}
         return out
@@ -422,6 +432,10 @@ def _field_file() -> dict[str, Any]:
                 "description": "Shown while somebody fills it in.",
             },
             "example": text,
+            "many": {
+                "type": "boolean",
+                "description": "Whether it may hold several values.",
+            },
             "required": {
                 "type": "boolean",
                 "description": "Whether every table must have it, unless "

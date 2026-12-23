@@ -108,8 +108,8 @@
     }
     const [group, name] = way.split(".");
     const field = P.groups.find((g) => g.name === group).table.find((f) => f.name === name);
-    const values = [...new Set([...field.choices.map(([v]) => v), ...tables.map((t) => t.shown[way]).filter(Boolean).sort()])];
-    return [...values.map((v) => ({ title: v, about: field.choices.find(([c]) => c === v)?.[2], tables: tables.filter((t) => t.shown[way] === v) })),
+    const values = [...new Set([...field.choices.map(([v]) => v), ...tables.flatMap((t) => t.shown[way] || []).sort()])];
+    return [...values.map((v) => ({ title: v, about: field.choices.find(([c]) => c === v)?.[2], tables: tables.filter((t) => t.shown[way]?.includes(v)) })),
       { title: `No ${field.title.toLowerCase()}`, tables: tables.filter((t) => !t.shown[way]) }];
   };
 
@@ -129,7 +129,7 @@
         h("ul", { class: "badges" },
           t.kind && way !== "kind" ? h("li", {}, h("span", { class: `chip ${t.kind}` }, KIND_NAMES[t.kind])) : null,
           P.shown.filter((f) => t.shown?.[f.key] && f.key !== way).map((f) =>
-            h("li", {}, h("span", { class: "badge" }, h("span", {}, f.title), ` ${t.shown[f.key]}`))),
+            h("li", {}, h("span", { class: "badge" }, h("span", {}, f.title), ` ${t.shown[f.key].join(", ")}`))),
           t.draft ? h("li", {}, h("span", { class: "tag wanted" }, "Draft")) : null,
           t.open ? h("li", {}, h("span", { class: `tag ${t.draft ? "" : "wanted"}` }, `${t.open} to do`)) : null));
     const section = ({ title, folder, about, tables }) =>
@@ -485,12 +485,13 @@
   };
 
   // A value the table gets from its folder or the project, until it has one.
-  const from = (usual) => usual && `${usual.value}, from ${usual.from}`;
+  const from = (usual) => usual && `${[usual.value].flat().join(", ")}, from ${usual.from}`;
 
   const controls = {
     text: (f, at, path, usual) => input(at, { placeholder: from(usual) || f.example }),
     email: (f, at, path, usual) => input(at, { type: "email", placeholder: from(usual) || f.example }),
     link: (f, at, path, usual) => input(at, { type: "url", placeholder: from(usual) || f.example || "https://" }),
+    github: (f, at, path, usual) => input(at, { placeholder: from(usual) || f.example || "mona, or acme/transport for a team" }),
     date: (f, at) => input(at, { type: "date" }),
     decimal: (f, at, path, usual) =>
       input(at, { placeholder: from(usual), type: "number", step: "any", oninput: (e) => at.set(e.target.value === "" ? "" : Number(e.target.value)) }),
@@ -538,9 +539,23 @@
   controls.integer = controls.decimal;
   controls["boolean or name"] = controls.boolean;
 
+  // A field that may hold several values: each choice to press, or a list
+  // with commas.
+  const several = (f, at, path, usual) => {
+    if (f.choices.length) {
+      return h("div", {}, toggles(at, f.choices),
+        usual && at.get() === undefined ? h("p", { class: "help" }, from(usual)) : null);
+    }
+    const plainly = (v) => (["integer", "decimal"].includes(f.type) && v !== "" && !Number.isNaN(Number(v)) ? Number(v) : v);
+    return input({
+      get: () => [at.get() ?? []].flat().join(", "),
+      set: (v) => at.set(v.split(",").map((x) => x.trim()).filter(Boolean).map(plainly)),
+    }, { placeholder: from(usual) || f.example || (f.type === "github" ? "mona, acme/transport" : "one, two") });
+  };
+
   const control = (field, holder, path, usual) => {
     const at = slot(holder, field.name);
-    const build = controls[field.type];
+    const build = field.many ? several : field.choices.length ? controls.choice : controls[field.type];
     return build ? build(field, at, path, usual) : h("p", { class: "help" }, "Change this one in the file.");
   };
 
@@ -563,9 +578,9 @@
   };
 
   const toggles = (at, options) =>
-    h("div", { class: "chips" }, options.map(([value, label]) => {
+    h("div", { class: "chips" }, options.map(([value, label, said]) => {
       const now = [at.get() ?? []].flat();
-      return h("button", { type: "button", "aria-pressed": String(now.includes(value)), onclick: () => {
+      return h("button", { type: "button", title: said || null, "aria-pressed": String(now.includes(value)), onclick: () => {
         const next = now.includes(value) ? now.filter((v) => v !== value) : [...now, value];
         at.set(options.map(([v]) => v).filter((v) => next.includes(v)));
         draw();
@@ -884,7 +899,8 @@
     const drawn = declared.map((f) => box(f, [...path, g.name, f.name], control(f, live, [...path, g.name, f.name], usual[f.name])));
     if (path.length && !inFolder) return h("div", { class: "field" }, drawn);
     return h("section", { "data-path": [...path, g.name].join(".") },
-      inFolder ? h("h3", {}, g.title) : headed(g.name, g.title, g.help), drawn);
+      inFolder ? h("h3", {}, g.title)
+        : headed(g.name, g.title, `${g.help} This project chose these fields itself, in fields/${g.name}.yaml.`.trim()), drawn);
   };
 
   const scalar = (text) => {

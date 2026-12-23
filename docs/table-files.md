@@ -65,6 +65,7 @@ The other commands:
 | `varda check ~/varda-try` | Says what is wrong, with the file and the line |
 | `varda site ~/varda-try --out out/site` | Writes the documentation site |
 | `varda generate ~/varda-try --out out/gen` | Writes the SQL and the rest, as for a LinkML model |
+| `varda codeowners ~/my-mart` | Has GitHub ask a table's owner to review its changes |
 | `varda convert model.yaml --out ~/my-mart` | Turns a LinkML model into table files, and names what it left behind |
 
 ## What is in the folder
@@ -142,6 +143,79 @@ fact needs a grain and a fact type, for example, but you may make both optional.
 Only what a table can't be built without is always required, such as the type of
 a column. A folder can ask for more or for less, with the same `requirements:`
 in its `_folder.yaml`. The form shows at once which tables would miss something.
+
+## Your own metadata
+
+Varda itself knows nothing of owners or source systems. Both come from the
+example's own files in `fields/`, so change them, or delete what doesn't fit
+your project, together with its values in `varda.yaml` and in the tables.
+`varda check` names every value you missed.
+
+If your tables come from XML documents, for example, and nobody loads them at a
+fixed time, this can be the whole of `fields/source.yaml`:
+
+```yaml
+title: Source
+help: Which XML documents fill a table.
+table:
+  documents:
+    title: Document types
+    many: true
+    show: badge
+    help: The kinds of XML document the rows come from.
+```
+
+A table then says `source: {documents: [ShipmentOrder, TransportStatus]}`. The
+site shows each document type with all the tables it fills.
+
+| In a field | What it does |
+|---|---|
+| `type:` | What it holds: `text` when you leave it out, or `long text`, `integer`, `decimal`, `boolean`, `date`, `email`, `link` or `github` |
+| `choices:` | The values to choose from, each with what it means. Without it, people type what they like |
+| `many: true` | It may hold several values |
+| `show: badge` | Show it beside a table's title, and group the tables by it |
+
+## Owners on GitHub
+
+GitHub can ask the owner of a table to review each change to it. For that, the
+owner has to be a name on GitHub, in `fields/ownership.yaml`:
+
+```yaml
+table:
+  owner:
+    title: Owner
+    type: github
+    many: true
+    show: badge
+```
+
+Write a person as `mona` and a team as `acme/transport`. Leave out the `@`,
+because YAML only takes that in quotes. Then say in `varda.yaml` which field has
+the owners:
+
+```yaml
+codeowners: ownership.owner
+```
+
+`varda codeowners ~/my-mart` writes them to the repository's `CODEOWNERS` file:
+a line for each folder with an owner, and one for each table with another owner
+than its folder. The lines go between two marks, and Varda leaves the rest of
+the file alone.
+
+Run it again when an owner changes, or when a table gets another name or
+folder. `varda codeowners ~/my-mart --check` writes nothing and fails when the
+file is out of date, so your CI can catch it.
+
+A few things are up to GitHub:
+
+- It uses the last line that matches, so a line below Varda's wins over them.
+- It only asks people and teams with write access to the repository. Varda
+  can't check that a name exists or has access.
+- It waits with asking until a pull request is no longer a draft.
+- It goes by the file on the branch you merge into. So when a change gives a
+  table another owner, the old owner is asked to review it.
+- Asking is all it does, unless the branch's protection rules say *Require
+  review from Code Owners*.
 
 ## Drafts
 
@@ -259,6 +333,8 @@ way is better than the other by a few points.
   doesn't edit the files in `fields/`. Alternate keys, some hierarchies and a
   folder in a folder can only be written by hand.
 - **Drafts** are tables only. A code list can't be one.
+- **Owners on GitHub** are for tables and their folders. Code lists have no
+  metadata of your own, so nobody is asked about those.
 - **In the editor**, completion also offers words that belong to another kind of
   table. `varda check` tells you when you take one.
 - **The vocabulary.** `varda bind suggest` proposes terms, but doesn't write

@@ -132,9 +132,9 @@ class Editor:
                     "draft": project.files[t.name] in project.drafts,
                     "folder": project.folder(t).path,
                     "shown": {
-                        key: str(t.annotations[tag])
-                        for key, _, tag in _shown(project)
-                        if tag in t.annotations
+                        key: [str(v) for v in field.values(found)]
+                        for key, field, tag in _shown(project)
+                        if (found := t.annotations.get(tag)) is not None
                     },
                     "links": [
                         c.references.name
@@ -164,8 +164,8 @@ class Editor:
                 _folder(project, folder) for folder in project.folders.values()
             ],
             "shown": [
-                {"key": key, "title": title}
-                for key, title, _ in _shown(project)
+                {"key": key, "title": field.title}
+                for key, field, _ in _shown(project)
             ],
             "asked": self._asked(project),
             "levels": fields.LEVELS,
@@ -491,10 +491,10 @@ def _unchanged(path: pathlib.Path, file: str, opened: str) -> str:
     return now
 
 
-def _shown(project: reader.Project) -> list[tuple[str, str, str]]:
-    """List the own fields to group tables by: key, title and annotation."""
+def _shown(project: reader.Project) -> list[tuple[str, Field, str]]:
+    """List the own fields to group tables by: key, field and annotation."""
     return [
-        (f"{g.name}.{f.name}", f.title, f"{g.name}:{f.name}")
+        (f"{g.name}.{f.name}", f, f"{g.name}:{f.name}")
         for g in project.groups
         for f in g.table.values()
         if f.show == "badge"

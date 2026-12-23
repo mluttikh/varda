@@ -414,13 +414,13 @@ can be compared by it; a number says it is used in several roles.</p>
             out.append('<li><span class="tag wanted">Draft</span></li>')
         for group, field in self._indexed():
             value = table.annotations.get(f"{group.name}:{field.name}")
-            if value is None:
-                continue
             at = f"{up}fields/{group.name}-{field.name}.html"
-            out.append(
-                f'<li><a class="badge" href="{at}#{_slug(str(value))}">'
-                f"<span>{_e(field.title)}</span> {_e(value)}</a></li>"
-            )
+            out += [
+                f'<li><a class="badge" href="{at}#{_slug(str(one))}">'
+                f"<span>{_e(field.title)}</span> {_e(_named(field, one))}"
+                "</a></li>"
+                for one in field.values(value)
+            ]
         return _join(out)
 
     def _is_draft(self, table: Table) -> bool:
@@ -755,11 +755,14 @@ can be compared by it; a number says it is used in several roles.</p>
 
     @staticmethod
     def _shown_value(field: Field, value: Any) -> str:
-        if value is None:
-            return ""
-        if isinstance(value, list):
-            return _e(", ".join(map(str, value)))
-        text = _e(_value(value))
+        """Write a field's value, or each of several."""
+        return ", ".join(
+            Site._shown_one(field, one) for one in field.values(value)
+        )
+
+    @staticmethod
+    def _shown_one(field: Field, value: Any) -> str:
+        text = _e(_named(field, _value(value)))
         if field.type == "email":
             return f'<a href="mailto:{text}">{text}</a>'
         if field.type == "link" and re.match(r"https?://", str(value)):
@@ -891,14 +894,16 @@ can be compared by it; a number says it is used in several roles.</p>
         found: dict[str, list[Table]] = defaultdict(list)
         for table in self.model.tables:
             value = table.annotations.get(f"{group.name}:{field.name}")
-            found["" if value is None else str(value)].append(table)
+            for one in dict.fromkeys(map(str, field.values(value) or [""])):
+                found[one].append(table)
         order = [c for c in field.choices if c in found]
         order += sorted(v for v in found if v and v not in order)
         if "" in found:
             order.append("")
         sections = _join(
             f'<section id="{_slug(value)}"><h2>'
-            f"{_e(value or 'Nothing filled in')}</h2>"
+            f"{_e(_named(field, value) if value else 'Nothing filled in')}"
+            "</h2>"
             + (
                 f'<p class="muted">{_e(said)}</p>'
                 if (said := field.choices.get(value)) and said != value
@@ -1098,7 +1103,7 @@ def preview(model: Model, shown: Table | Enumeration | Folder) -> str:
 
 
 def _explained(field: Field, values: Mapping[str, Any], group: Group) -> str:
-    """Say what a choice means, beside it."""
+    """Say what a choice means, beside it. Several each say it on hover."""
     value = str(values.get(f"{group.name}:{field.name}"))
     said = field.choices.get(value)
     if not said or said == value:
@@ -1134,6 +1139,11 @@ def _mark(table: Table) -> str:
 
 def _said(text: str) -> str:
     return f"<p>{_e(text)}</p>" if text else ""
+
+
+def _named(field: Field, value: Any) -> str:
+    """Write one value as people know it: a name on GitHub has an ``@``."""
+    return f"@{value}" if field.type == "github" else str(value)
 
 
 def _slug(name: str) -> str:

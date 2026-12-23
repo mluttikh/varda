@@ -49,8 +49,8 @@ from varda.snapshot import (
     expand_iri,
 )
 
-from . import checks, fields, source, words
-from .fields import Group, Names, Needs
+from . import checks, codeowners, fields, source, words
+from .fields import Field, Group, Names, Needs
 from .source import Path, Problem, Source
 
 PROJECT = "varda.yaml"
@@ -127,6 +127,7 @@ PROJECT_KEYS = (
     "types",
     "defaults",
     "requirements",
+    "codeowners",
     "vocabulary",
     "prefixes",
     "options",
@@ -311,6 +312,7 @@ def build(
         *_check_settings(settings.data),
         *fields.check_defaults(settings.data.get("defaults"), groups),
         *fields.check_requirements(settings.data.get("requirements"), groups),
+        *codeowners.check(settings.data.get("codeowners"), groups),
     ]
     read = {rel: source.parse(root / rel, text) for rel, text in files.items()}
     described = {r: s for r, s in read.items() if r.endswith(f"/{FOLDER}")}
@@ -1136,9 +1138,13 @@ class _Reader:
             values = data.get(group.name)
             if not isinstance(values, Mapping):
                 continue
-            for name in getattr(group, part):
-                if values.get(name) not in (None, "", []):
-                    annotations[f"{group.name}:{name}"] = values[name]
+            declared: Mapping[str, Field] = getattr(group, part)
+            for name, one in declared.items():
+                found = one.values(values.get(name))
+                if found:
+                    annotations[f"{group.name}:{name}"] = (
+                        found if one.many else found[0]
+                    )
 
 
 def _natural(data: Mapping[str, Any]) -> list[str]:

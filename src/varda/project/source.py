@@ -31,6 +31,10 @@ _HINTS = (
         "mapping values are not allowed",
         "there is a colon inside a text; put the text in quotes",
     ),
+    (
+        "found character '@'",
+        "a text can't start with @; leave it out, or put the text in quotes",
+    ),
     ("found character '\\t'", "use spaces to indent, not tabs"),
     (
         "could not find expected ':'",

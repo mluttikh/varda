@@ -1126,6 +1126,222 @@ def test_the_order_in_the_file_is_the_order_everywhere(
     assert table.index("total_gross_weight_kg") < table.index("unit_count")
 
 
+# ---------------------------------------------------------------------------
+# Fields of one's own: several values, and names on GitHub
+# ---------------------------------------------------------------------------
+
+DOCUMENTS = """\
+title: Source
+table:
+  documents: {title: Document types, many: true, show: badge}
+  layers: {many: true, choices: {raw: As it came, clean: Checked}}
+"""
+
+
+@pytest.fixture
+def documents(project: pathlib.Path) -> pathlib.Path:
+    """Describe the source by its documents, instead of by its system."""
+    for path in [*project.glob("tables/**/*.yaml"), project / "varda.yaml"]:
+        text = path.read_text(encoding="utf-8")
+        text = re.sub(r"(?m)^ *source: \{.*\}\n", "", text)
+        path.write_text(text.replace("defaults:\n\n", ""), encoding="utf-8")
+    (project / "fields" / "source.yaml").write_text(DOCUMENTS, encoding="utf-8")
+    return project
+
+
+def add(root: pathlib.Path, file: str, line: str) -> None:
+    with (root / file).open("a", encoding="utf-8") as out:
+        out.write(f"{line}\n")
+
+
+def test_a_field_can_hold_several_values(documents: pathlib.Path) -> None:
+    add(documents, SHIPMENT, "source: {documents: [Order, Status]}")
+    add(documents, CARRIER, "source: {documents: Status, layers: [raw, clean]}")
+    assert not said(documents)
+    model = api.load(documents)
+    carrier = model.table("Carrier")
+    assert carrier is not None
+    assert carrier.annotations["source:documents"] == ["Status"]
+    page = site.build(model)["fields/source-documents.html"]
+    order, status = page.split('id="order"')[1].split('id="status"')
+    assert "Shipment" in order
+    assert "Carrier" not in order.split("</section>")[0]
+    assert "Carrier" in status.split("</section>")[0]
+    assert "Shipment" in status.split("</section>")[0]
+    tables = editor.Editor(documents).project()["tables"]
+    shown = {t["name"]: t["shown"].get("source.documents") for t in tables}
+    assert shown["Shipment"] == ["Order", "Status"]
+    assert shown["Carrier"] == ["Status"]
+    assert shown["Party"] is None
+
+
+def test_each_of_several_values_is_checked(documents: pathlib.Path) -> None:
+    add(documents, CARRIER, "source: {layers: [raw, claen]}")
+    (found,) = said(documents)
+    assert "claen" in found
+    assert "clean" in found
+
+
+def test_several_where_one_is_asked_is_said(project: pathlib.Path) -> None:
+    change(project, CARRIER, "description:", "ownership: {owner: [A, B]}\nx:")
+    assert any("one value here, not a list" in f for f in said(project))
+
+
+def test_a_list_is_said_with_many(documents: pathlib.Path) -> None:
+    change(
+        documents, "fields/source.yaml", "many: true, show", "type: list, show"
+    )
+    assert any("write many: true" in f for f in said(documents))
+
+
+def test_the_schema_offers_one_value_or_several(
+    documents: pathlib.Path,
+) -> None:
+    project = api.load(documents).project
+    assert project is not None
+    built = schema.build(project)["table"]
+    given = built["properties"]["source"]["properties"]["layers"]["anyOf"]
+    assert given[1]["type"] == "array"
+    assert [c["const"] for c in given[1]["items"]["anyOf"]] == ["raw", "clean"]
+
+
+@pytest.fixture
+def owned(project: pathlib.Path) -> pathlib.Path:
+    """Name the owners on GitHub, in a repository with more in it."""
+    change(
+        project,
+        "fields/ownership.yaml",
+        "    show: badge\n    choices:\n"
+        "      Transport: The transport planning team\n"
+        "      Warehousing: The warehouse operations team\n"
+        "      Customer care: The team that knows the customers\n"
+        "      Data platform: The team that runs the warehouse itself\n",
+        "    show: badge\n    type: github\n    many: true\n",
+    )
+    for path in project.glob("tables/**/*.yaml"):
+        text = path.read_text(encoding="utf-8")
+        for old, new in {
+            "Transport": "acme/transport",
+            "Warehousing": "acme/warehousing",
+            "Customer care": "[mona, hubot]",
+            "Data platform": '"@acme/platform"',
+        }.items():
+            text = text.replace(f"owner: {old}", f"owner: {new}")
+        path.write_text(text, encoding="utf-8")
+    change(
+        project,
+        "varda.yaml",
+        "requirements:",
+        "codeowners: ownership.owner\nrequirements:",
+    )
+    (project.parent / ".git").mkdir()
+    return project
+
+
+def owners(root: pathlib.Path) -> str:
+    path = root.parent / ".github" / "CODEOWNERS"
+    return path.read_bytes().decode("utf-8")
+
+
+def test_owners_are_asked_by_github(
+    owned: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A folder has one line, and a table one where it differs."""
+    assert not said(owned)
+    command = ["codeowners", str(owned)]
+    assert cli.main([*command, "--check"]) == 1
+    assert not (owned.parent / ".github").exists()
+    assert cli.main(command) == 0
+    assert cli.main([*command, "--check"]) == 0
+    assert "no owner" not in capsys.readouterr().out
+    assert [x for x in owners(owned).splitlines() if x[0] == "/"] == [
+        "/logistics/tables/transport/ @acme/transport",
+        "/logistics/tables/warehousing/ @acme/warehousing",
+        "/logistics/tables/shared/date.yaml @acme/platform",
+        "/logistics/tables/shared/party.yaml @mona @hubot",
+    ]
+    # Another name is another file, and so another line.
+    rename(owned, PARTY, "Partner", "Partner")
+    assert cli.main([*command, "--check"]) == 1
+    assert cli.main(command) == 0
+    assert "/shared/partner.yaml @mona @hubot" in owners(owned)
+    assert "party.yaml" not in owners(owned)
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_other_lines_of_codeowners_stay(owned: pathlib.Path, end: str) -> None:
+    path = owned.parent / ".github" / "CODEOWNERS"
+    path.parent.mkdir()
+    path.write_bytes(f"# ours{end}* @boss{end}".encode())
+    assert cli.main(["codeowners", str(owned)]) == 0
+    first = owners(owned)
+    assert first.startswith(f"# ours{end}* @boss{end}{end}# varda:begin")
+    assert first.count("\n") == first.count(end)
+    path.write_bytes(f"{first}/infra/ @ops{end}".encode())
+    change(owned, TRANSPORT, "acme/transport", "acme/moving")
+    assert cli.main(["codeowners", str(owned)]) == 0
+    assert owners(owned) == (
+        first.replace("@acme/transport", "@acme/moving") + f"/infra/ @ops{end}"
+    )
+    # A mark somebody took away leaves no telling whose line is whose.
+    path.write_bytes(owners(owned).replace("# varda:end", "# end").encode())
+    before = owners(owned)
+    assert cli.main(["codeowners", str(owned)]) == 1
+    assert owners(owned) == before
+
+
+def test_a_draft_has_an_owner_too(owned: pathlib.Path) -> None:
+    """Its file is in the repository, and somebody may change it."""
+    path = owned / "tables" / "claim.yaml"
+    path.write_text(
+        f"{UNFINISHED}ownership: {{owner: mona}}\n", encoding="utf-8"
+    )
+    assert cli.main(["codeowners", str(owned)]) == 0
+    assert "/logistics/tables/claim.yaml @mona" in owners(owned)
+
+
+@pytest.mark.parametrize(
+    ("where", "new", "expected"),
+    [
+        ((TRANSPORT, "acme/transport"), "The team", "not a name on GitHub"),
+        ((TRANSPORT, "acme/transport"), "@acme/transport", "cannot be read"),
+        ((SHIPMENT, "  carrier:"), "\tcarrier:", "cannot be read"),
+        (("varda.yaml", "ownership.owner"), "ownership.boss", "has a field"),
+        (
+            ("varda.yaml", "ownership.owner"),
+            "ownership.steward",
+            "type: github",
+        ),
+        (("varda.yaml", "codeowners: ownership.owner\n"), "", "does not say"),
+    ],
+)
+def test_owners_nobody_can_be_sure_of_are_not_written(
+    owned: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    where: tuple[str, str],
+    new: str,
+    expected: str,
+) -> None:
+    """Leaving somebody out would let a change through without them."""
+    assert cli.main(["codeowners", str(owned)]) == 0
+    before = owners(owned)
+    change(owned, *where, new)
+    assert cli.main(["codeowners", str(owned)]) == 1
+    assert expected in capsys.readouterr().err
+    assert owners(owned) == before
+
+
+def test_owners_need_a_repository_and_plain_names(
+    owned: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (owned / "tables/transport").rename(owned / "tables/our transport")
+    assert cli.main(["codeowners", str(owned)]) == 1
+    assert "another name" in capsys.readouterr().err
+    (owned.parent / ".git").rmdir()
+    assert cli.main(["codeowners", str(owned)]) == 1
+    assert "not in a git repository" in capsys.readouterr().err
+
+
 @pytest.fixture
 def running(project: pathlib.Path) -> Iterator[server.Server]:
     """Serve the editor on a free port."""

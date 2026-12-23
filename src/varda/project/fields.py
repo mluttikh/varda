@@ -7,6 +7,7 @@ checked, shown in the editor and published exactly as varda's own are.
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import functools
 import pathlib
@@ -54,7 +55,7 @@ SIMPLE_TYPES = (
     "date",
     "email",
     "link",
-    "list",
+    "github",
 )
 
 #: The LinkML type the engine checks and publishes each as.
@@ -71,11 +72,17 @@ SHOWN = ("badge", "column")
 #: The keys a field may be declared with.
 FIELD_KEYS = frozenset(
     {"title", "type", "required", "help", "choices", "pattern", "show"}
-    | {"example"}
+    | {"example", "many"}
 )
 
 NAME = re.compile(r"[A-Z][A-Za-z0-9]*")
 WORD = re.compile(r"[a-z][a-z0-9_]*")
+#: A person, or a team after its organization. A company that manages its
+#: people's accounts has names with an underscore.
+GITHUB = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9-]*(_[A-Za-z0-9]+)?(/[A-Za-z0-9][\w-]*)?",
+    re.ASCII,
+)
 DATATYPE = re.compile(r"([A-Za-z_]\w*)(?:\((\d+)(?:\s*,\s*(\d+))?\))?")
 
 #: The types a column may have without anybody declaring them, with the
@@ -143,6 +150,21 @@ class Field:
     #: Another title or help on one kind of table.
     on: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     show: str = ""
+    #: Whether it may hold several values.
+    many: bool = False
+
+    def values(self, raw: Any) -> list[Any]:
+        """List what is written here, however many that is, without the ``@``.
+
+        One value of a field that takes several needs no brackets, and a
+        GitHub name no ``@``, which YAML only takes in quotes.
+        """
+        if raw in (None, "", [], {}):
+            return []
+        found = raw if self.many and isinstance(raw, list) else [raw]
+        if self.type != "github":
+            return list(found)
+        return [v.removeprefix("@") if isinstance(v, str) else v for v in found]
 
     def applies(self, kind: str) -> bool:
         """Say whether a table of this kind has the field."""
@@ -183,6 +205,7 @@ def _field(name: str, raw: Mapping[str, Any]) -> Field:
         kinds=(kinds,) if isinstance(kinds, str) else tuple(kinds),
         on=raw.get("on") or {},
         show=str(raw.get("show") or ""),
+        many=raw.get("many") is True,
     )
 
 
@@ -245,7 +268,11 @@ def _declared(part: str, key: str, raw: Any) -> Iterator[Problem]:
         return
     yield from _unknown(raw, FIELD_KEYS, path, "on a field")
     kind = raw.get("type")
-    if kind is not None and kind not in SIMPLE_TYPES:
+    if kind == "list":
+        yield Problem(
+            (*path, "type"), "write many: true for a field with several values"
+        )
+    elif kind is not None and kind not in SIMPLE_TYPES:
         yield Problem(
             (*path, "type"), _not_one_of(str(kind), SIMPLE_TYPES, "a type")
         )
@@ -536,10 +563,22 @@ def _value(
     names: Names,
     table: Mapping[str, Any],
 ) -> Iterator[Problem]:
-    """Check one value against its field's type."""
+    """Check one value against its field's type, or each of several."""
+    if declared.many:
+        one = dataclasses.replace(declared, many=False)
+        for item in value if isinstance(value, list) else [value]:
+            yield from _value(item, one, path, names, table)
+        return
+    if isinstance(value, list) and declared.type in (*SIMPLE_TYPES, "choice"):
+        yield Problem(path, "write one value here, not a list")
+        return
+    if declared.type == "github":
+        (value,) = declared.values(value) or [value]
     check = CHECKS.get(declared.type)
     if check is not None:
         yield from check(value, declared, path, names, table)
+    if declared.choices and declared.type in SIMPLE_TYPES:
+        yield from _is_choice(value, declared, path, names, table)
     if (
         declared.pattern
         and isinstance(value, (str, int))
@@ -548,6 +587,14 @@ def _value(
         yield Problem(
             path, f"{value} does not look right: {declared.help or 'see help'}"
         )
+
+
+def problems_in(value: Any, declared: Field) -> list[str]:
+    """Say what is wrong with one value of a project's own field."""
+    if value in (None, "", [], {}):
+        return []
+    found = _value(value, declared, (), Names(), {})
+    return [problem.message for problem in found]
 
 
 # Each check has one signature, whether or not it needs all of it.
@@ -563,6 +610,12 @@ def _is_text(
         yield Problem(path, f"{value} is not an e-mail address")
     elif declared.type == "link" and "://" not in str(value):
         yield Problem(path, f"{value} is not a web address")
+    elif declared.type == "github" and not GITHUB.fullmatch(str(value)):
+        yield Problem(
+            path,
+            f"{value} is not a name on GitHub; write a person as mona and a "
+            "team as acme/transport",
+        )
     elif declared.type == "date" and not re.fullmatch(
         r"\d{4}-\d\d-\d\d", str(value)
     ):
@@ -870,6 +923,7 @@ CHECKS = {
     "long text": _is_text,
     "email": _is_text,
     "link": _is_text,
+    "github": _is_text,
     "date": _is_text,
     "choice": _is_choice,
     "decimal": _is_number,
@@ -1033,7 +1087,7 @@ def as_profile(path: pathlib.Path) -> str:
             entry: dict[str, Any] = {"range": "string"}
             if declared.help:
                 entry["description"] = declared.help
-            if declared.type == "list":
+            if declared.many:
                 entry["multivalued"] = True
             if declared.choices:
                 label = "".join(w.capitalize() for w in name.split("_"))

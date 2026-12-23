@@ -1,4 +1,4 @@
-"""The commands for table files: convert, schema, site and edit."""
+"""The commands for table files: convert, schema, site, codeowners, edit."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from varda import api
 
-from . import convert, reader, schema, server, site
+from . import codeowners, convert, reader, schema, server, site
 
 if TYPE_CHECKING:
     import argparse
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from varda.snapshot import Model
 
 EXIT_OK = 0
+EXIT_FAIL = 1
 EXIT_USAGE = 2
 
 
@@ -40,6 +41,18 @@ def add(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_site.add_argument("project", help="the project's folder")
     p_site.add_argument("--out", default="site", help="output directory")
     p_site.set_defaults(fn=cmd_site)
+
+    p_owners = sub.add_parser(
+        "codeowners",
+        help="have GitHub ask a table's owner to review its changes",
+    )
+    p_owners.add_argument("project", help="the project's folder")
+    p_owners.add_argument(
+        "--check",
+        action="store_true",
+        help="write nothing, and fail if CODEOWNERS is out of date",
+    )
+    p_owners.set_defaults(fn=cmd_codeowners)
 
     p_edit = sub.add_parser("edit", help="edit a project in the browser")
     p_edit.add_argument("project", help="the project's folder")
@@ -111,6 +124,31 @@ def cmd_site(args: argparse.Namespace) -> int:
     out = pathlib.Path(args.out)
     _write(out, files)
     print(f"wrote {len(files)} files; open {out / 'index.html'}")
+    return EXIT_OK
+
+
+def cmd_codeowners(args: argparse.Namespace) -> int:
+    """Write who owns each table to the CODEOWNERS file, or compare."""
+    model = _project(args)
+    if model is None or model.project is None:
+        return EXIT_USAGE
+    try:
+        found = codeowners.plan(model.project)
+    except codeowners.OwnersError as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_FAIL
+    if found.unowned:
+        print(f"no owner for {', '.join(found.unowned)}")
+    if not found.changed:
+        print(f"{found.path} is up to date")
+        return EXIT_OK
+    if args.check:
+        print(
+            f"{found.path} is out of date; run varda codeowners {args.project}"
+        )
+        return EXIT_FAIL
+    found.write()
+    print(f"wrote {found.path}")
     return EXIT_OK
 
 
