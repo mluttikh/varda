@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 from varda import api, bind, suggest
 from varda.snapshot import Place, Table
 
-from . import fields, reader, schema, site, source, words
+from . import changes, fields, reader, schema, site, source, words
 from .source import Problem
 
 if TYPE_CHECKING:
@@ -45,7 +45,8 @@ ENTRIES = {
 #: The order a table's fields are written in; a project's own groups come
 #: before the dimensions, columns and measures.
 ORDER = (
-    *("codes", "dimension", "fact", "bridge", "title", "description"),
+    *("codes", "dimension", "fact", "bridge", "draft"),
+    *("title", "description"),
     *("fact_type", "scd_type", "default_additivity"),
     *("grain", "grain_columns", "physical_name"),
     *("alternate_keys", "natural_key", "surrogate_key", "durable_key"),
@@ -58,7 +59,14 @@ LAST = (
 #: Fields nobody would ask every table for, left off the list of what can be
 #: required. A file may still name them.
 SELDOM = frozenset(
-    {"title", "physical_name", "surrogate_key", "durable_key", "joins_on"}
+    {
+        "draft",
+        "title",
+        "physical_name",
+        "surrogate_key",
+        "durable_key",
+        "joins_on",
+    }
     | {"alternate_keys", "version_columns", "default_additivity", "required"}
     | {"previous_of", "minimum", "maximum", "not_additive_over", "aggregate"}
 )
@@ -95,6 +103,8 @@ class Editor:
     def __init__(self, root: pathlib.Path) -> None:
         """Edit the project in ``root``."""
         self.root = root
+        #: What was deleted since the editor started, to put it back.
+        self._removed: dict[str, str] = {}
 
     # --- reading -----------------------------------------------------------
 
@@ -119,6 +129,7 @@ class Editor:
                     "kind": str(t.role or "").lower(),
                     "description": " ".join(t.description.split()),
                     "open": counts.get(project.files[t.name], 0),
+                    "draft": project.files[t.name] in project.drafts,
                     "folder": project.folder(t).path,
                     "shown": {
                         key: str(t.annotations[tag])
@@ -308,6 +319,7 @@ class Editor:
             and i.subject.file == file
             and i.code not in {"P001", "P002"}
         ]
+        findings += _blocked(project, file)
         return {
             "text": text,
             "html": site.preview(model, shown) if shown else "",
@@ -376,6 +388,72 @@ class Editor:
         path.write_text(text, encoding="utf-8")
         if old != path and opened is not None:
             old.unlink()  # what it held is in the new place now
+        return {"file": file, "hash": _hash(text)}
+
+    def rename(
+        self,
+        file: str,
+        name: str,
+        title: str,
+        opened: str | None,
+        *,
+        only_say: bool = False,
+    ) -> dict[str, Any]:
+        """Give a table, a code list or a folder another name everywhere.
+
+        With ``only_say``, say what would change and change nothing.
+        """
+        path = self._path(file)
+        if opened is not None:
+            _unchanged(path, file, opened)
+        project = reader.load(self.root)
+        title = " ".join(title.split())
+        try:
+            if path.name == reader.FOLDER:
+                here = reader.folder_of(file)
+                if only_say:
+                    return {"file": file, "physical": [], "users": []}
+                to = changes.rename_folder(project, here, name, title)
+                file = f"tables/{to}/{reader.FOLDER}"
+                return {"file": file, "physical": [], "users": []}
+            change = changes.rename(project, file, name, title)
+        except changes.ChangeError as exc:
+            raise EditError(str(exc)) from exc
+        if not only_say:
+            change.write(self.root)
+        return {
+            "file": change.file,
+            "physical": change.physical,
+            "users": change.users,
+        }
+
+    def delete(self, file: str, opened: str | None) -> dict[str, Any]:
+        """Take a file away, and remember it to put it back."""
+        path = self._path(file)
+        project = reader.load(self.root)
+        try:
+            change = changes.delete(project, file)
+        except changes.ChangeError as exc:
+            raise EditError(str(exc)) from exc
+        if opened is None or not path.is_file():
+            msg = f"there is no file {file}"
+            raise EditError(msg)
+        self._removed[file] = _unchanged(path, file, opened)
+        change.write(self.root)
+        if path.name == reader.FOLDER and not any(path.parent.iterdir()):
+            path.parent.rmdir()
+        return {"file": file}
+
+    def restore(self, file: str) -> dict[str, Any]:
+        """Put back what was deleted, just as it was."""
+        path = self._path(file)
+        text = self._removed.get(file)
+        if text is None or path.exists():
+            msg = f"{file} cannot be put back"
+            raise EditError(msg)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        del self._removed[file]
         return {"file": file, "hash": _hash(text)}
 
     def save_requirements(
@@ -481,6 +559,25 @@ def _row(declared: Field, path: tuple[str, ...]) -> dict[str, Any]:
     }
 
 
+def _blocked(project: reader.Project, file: str) -> list[dict[str, Any]]:
+    """Say of a draft which finished tables cannot do without it."""
+    if file not in project.drafts:
+        return []
+    users = [
+        changes.title_of(project, rel)
+        for rel in changes.used_by(project, file)
+        if rel not in project.drafts
+    ]
+    if not users:
+        return []
+    verb, of = ("use", "aren't drafts") if users[1:] else ("uses", "isn't one")
+    message = (
+        f"{words.listed(users)} {verb} this draft and {of}, so nothing can be "
+        "generated until this table is finished"
+    )
+    return [_finding(Problem(("draft",), message), "error")]
+
+
 def _gaps(project: reader.Project, folder: str) -> list[dict[str, Any]]:
     """Count what is not filled in yet, by table, in a folder or below it."""
     out = []
@@ -500,11 +597,14 @@ def _gaps(project: reader.Project, folder: str) -> list[dict[str, Any]]:
                 {
                     "file": rel,
                     "title": words.title(table),
+                    "draft": rel in project.drafts,
                     "required": wrong,
                     "recommended": len(found) - len(wrong),
                 }
             )
-    return sorted(out, key=lambda g: (-len(g["required"]), g["title"]))
+    return sorted(
+        out, key=lambda g: (g["draft"], -len(g["required"]), g["title"])
+    )
 
 
 def _field(declared: Field) -> dict[str, Any]:

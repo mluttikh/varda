@@ -58,7 +58,7 @@ def load(path: str | pathlib.Path, registry: Registry | None = None) -> Model:
     source = pathlib.Path(path)
     if project.is_project(source):
         # A project's settings are its own `varda.yaml`, never a `varda.toml`.
-        return project.load(source).model
+        return project.load(source).final
     if registry is None:
         registry = Registry.discover(source.parent)
     return _linkml.read(source, registry)

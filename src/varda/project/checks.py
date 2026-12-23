@@ -58,11 +58,25 @@ def place(project: Project, rel: str, path: Path, line: int = 0) -> Place:
     return Place(file=rel, line=line, path=path, label=_label(path))
 
 
+def _aside(model: Model) -> frozenset[str]:
+    """List the drafts this model leaves out, which its rules leave alone.
+
+    The form asks about the model with the drafts in it, to say of each what
+    it would say of a finished table.
+    """
+    project = model.project
+    if project is None or model is project.model:
+        return frozenset()
+    return project.drafts
+
+
 def _problems(model: Model, severity: str) -> Iterator[Finding]:
     project = model.project
     if project is None:
         return
     for rel, found in project.problems.items():
+        if rel in _aside(model):
+            continue
         for problem in found:
             if problem.severity == severity:
                 yield Finding(
@@ -86,6 +100,28 @@ def p001(model: Model) -> Iterator[Finding]:
 def p002(model: Model) -> Iterator[Finding]:
     """Flag what ``requirements:`` calls recommended and a file leaves out."""
     yield from _problems(model, "warning")
+
+
+@RULES.rule("P003", "info", "What a draft still needs")
+def p003(model: Model) -> Iterator[Finding]:
+    """Name each draft, and what it needs before it can be finished.
+
+    Never more than information: nothing is generated for a draft, so
+    nothing in one can be wrong in the database.
+    """
+    project = model.project
+    if project is None:
+        return
+    for rel in sorted(_aside(model)):
+        yield Finding(
+            place(project, rel, ("draft",)),
+            "a draft, so nothing is generated for this table",
+        )
+        for problem in project.problems[rel]:
+            yield Finding(
+                place(project, rel, problem.path, problem.line),
+                problem.message,
+            )
 
 
 @RULES.rule("P101", "warning", "Example rows differ where they must")
@@ -151,7 +187,8 @@ def _with_examples(
     for rel, doc in project.tables.items():
         rows = doc.data.get("examples")
         if (
-            isinstance(rows, list)
+            rel not in _aside(model)
+            and isinstance(rows, list)
             and all(isinstance(r, Mapping) for r in rows)
             and fields.kind_of(doc.data)
         ):

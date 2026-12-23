@@ -9,6 +9,10 @@
 #   on      another title or help for one kind of table
 
 table:
+  draft:
+    title: Draft
+    type: boolean
+    help: Not finished yet. It is left out of everything varda generates, so it does not hold up the other tables.
   title:
     title: Title
     type: text

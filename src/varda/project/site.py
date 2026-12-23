@@ -62,6 +62,9 @@ class Site:
 
     def __init__(self, model: Model) -> None:
         """Set out to write ``model``."""
+        # Readers see a draft too, marked as one: it is there to be discussed.
+        if model.project is not None:
+            model = model.project.model
         self.model = model
         self.groups: tuple[Group, ...] = (
             model.project.groups if model.project is not None else ()
@@ -407,6 +410,8 @@ can be compared by it; a number says it is used in several roles.</p>
     def _badges(self, table: Table, up: str = "../") -> str:
         """Show the fields a project wants seen first."""
         out = []
+        if self._is_draft(table):
+            out.append('<li><span class="tag wanted">Draft</span></li>')
         for group, field in self._indexed():
             value = table.annotations.get(f"{group.name}:{field.name}")
             if value is None:
@@ -417,6 +422,12 @@ can be compared by it; a number says it is used in several roles.</p>
                 f"<span>{_e(field.title)}</span> {_e(value)}</a></li>"
             )
         return _join(out)
+
+    def _is_draft(self, table: Table) -> bool:
+        project = self.model.project
+        return (
+            project is not None and project.files[table.name] in project.drafts
+        )
 
     def _row_facts(self, table: Table) -> str:
         """Say the grain, the type and the keys, each with what it means."""
@@ -1028,6 +1039,7 @@ holds what each one means.</p></div></header>
             "kind": str(table.role or "").lower(),
             "description": table.description,
             "folder": project.folder(table).path if project else "",
+            "draft": self._is_draft(table),
             "physical_name": table.physical,
             "grain": table.grain_statement,
             "means": words.meanings(self.model, table),

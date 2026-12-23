@@ -182,6 +182,7 @@ class Project:
     #: The files that describe a folder, and each folder by its path.
     described: dict[str, Source] = field(default_factory=dict)
     folders: dict[str, Folder] = field(default_factory=dict)
+    #: The model of every file, drafts included: for the form and the site.
     model: Model = field(init=False)
     #: Each table's file, by the table's name.
     files: dict[str, str] = field(default_factory=dict)
@@ -219,6 +220,23 @@ class Project:
             ],
             given=self.types,
             groups=self.groups,
+        )
+
+    @cached_property
+    def drafts(self) -> frozenset[str]:
+        """The files of the tables somebody is still working on."""
+        return frozenset(
+            r for r, s in self.tables.items() if s.data.get("draft") is True
+        )
+
+    @cached_property
+    def final(self) -> Model:
+        """The model without the drafts: what is checked and generated."""
+        if not self.drafts:
+            return self.model
+        described = set(self.files.values()) - self.drafts
+        return _model(
+            self, {r: s for r, s in self.tables.items() if r in described}
         )
 
     def data_of(self, table: Table) -> Mapping[str, Any]:
@@ -329,12 +347,52 @@ def build(
                 )
                 if p.path[:2] not in given
             ]
+        if rel not in project.drafts:
+            wrong += _on_drafts(project, doc.data)
         problems[rel] = wrong
     needs = project.folders[""].needs
     for rel, doc in project.codes.items():
         problems[rel] = [*doc.problems, *fields.check_codes(doc.data, needs)]
-    project.model = _model(project)
+    project.model = _model(project, project.tables)
     return project
+
+
+def uses(data: Mapping[str, Any], name: str) -> list[Path]:
+    """Find where a file names another table, or a code list."""
+    out: list[Path] = []
+    links = {"dimensions": "to"}
+    links |= dict.fromkeys((*fields.COLUMNS.values(), "measures"), "type")
+    for part, short in links.items():
+        found = data.get(part)
+        for key, details in found.items() if isinstance(found, Mapping) else ():
+            if details == name:
+                out.append((part, str(key)))
+            elif isinstance(details, Mapping) and details.get(short) == name:
+                out.append((part, str(key), short))
+    for key, details in _section(data, "hierarchies", "path").items():
+        flat = details.get("flattened_in")
+        if isinstance(flat, Mapping) and flat.get("bridge") == name:
+            out.append(("hierarchies", key, "flattened_in", "bridge"))
+    return out
+
+
+def _on_drafts(project: Project, data: Mapping[str, Any]) -> list[Problem]:
+    """Find what a finished table uses that will not be in the database."""
+    out = []
+    for rel in sorted(project.drafts):
+        draft = project.tables[rel].data
+        name = str(draft.get(fields.kind_of(draft) or "") or "")
+        message = (
+            f"{name} is a draft, so nothing is generated for it to point at; "
+            "finish it, or make this table a draft too"
+        )
+        # A code list may have a table's name, and no draft is a code list.
+        out += [
+            Problem(path, message)
+            for path in uses(data, name)
+            if name and path[0] in {"dimensions", "hierarchies"}
+        ]
+    return out
 
 
 def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
@@ -569,7 +627,7 @@ def _set(obj: object, **values: Any) -> None:
         object.__setattr__(obj, name, value)
 
 
-def _model(project: Project) -> Model:
+def _model(project: Project, described: Mapping[str, Source]) -> Model:
     data = project.settings.data
     prefixes = dict(bind.WELL_KNOWN)
     if project.registry.pinned is not None:
@@ -587,7 +645,7 @@ def _model(project: Project) -> Model:
     reader = _Reader(project, {e.name: e for e in enums}, prefixes)
     tables: list[Table] = []
     seen: set[str] = set()
-    for rel, doc in project.tables.items():
+    for rel, doc in described.items():
         kind = fields.kind_of(doc.data)
         if kind is None or not _named(doc, kind):
             continue

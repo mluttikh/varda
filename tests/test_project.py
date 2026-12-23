@@ -909,6 +909,223 @@ def test_the_policy_is_edited_with_its_effect(project: pathlib.Path) -> None:
         edit.save_requirements({}, asked["hash"])
 
 
+# ---------------------------------------------------------------------------
+# Drafts, another name, and taking away
+# ---------------------------------------------------------------------------
+
+UNFINISHED = "fact: Claim\ndraft: true\ndimensions:\n  party: Party\n"
+
+
+def test_a_draft_holds_up_nothing(
+    project: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """What is generated is what it would be without the draft."""
+    before = api.generate(api.load(project)).artifacts
+    path = project / "tables" / "claim.yaml"
+    path.write_text(UNFINISHED, encoding="utf-8")
+    model = api.load(project)
+    assert api.generate(model, strict=True).artifacts == before
+    issues = [i for i in api.check(model).issues if i.code == "P003"]
+    assert {i.severity for i in issues} == {"info"}
+    assert any("grain is missing" in i.message for i in issues)
+    assert cli.main(["check", str(project), "--strict"]) == 0
+    assert "(1 draft left out)" in capsys.readouterr().out
+    # Without the word it is an unfinished table like any other.
+    change(project, "tables/claim.yaml", "draft: true", "draft: false")
+    assert any("grain is missing" in f for f in said(project))
+
+
+def test_a_draft_is_on_the_site_and_says_so(project: pathlib.Path) -> None:
+    path = project / "tables" / "claim.yaml"
+    path.write_text(UNFINISHED, encoding="utf-8")
+    pages = site.build(api.load(project))
+    assert "Draft</span>" in pages["tables/claim.html"]
+    assert "Draft</span>" not in pages["tables/shipment.html"]
+    tables = json.loads(pages["model.json"])["tables"]
+    assert [t["name"] for t in tables if t["draft"]] == ["Claim"]
+
+
+def test_a_finished_table_cannot_use_a_draft(project: pathlib.Path) -> None:
+    """Its foreign key would point at a table nobody makes."""
+    change(project, CARRIER, "description:", "draft: true\ndescription:")
+    (found,) = said(project)
+    assert found.startswith(f"error P001 {SHIPMENT}:13 carrier.to: Carrier is")
+    edit = editor.Editor(project)
+    findings = edit.preview(CARRIER, edit.table(CARRIER)["data"])["findings"]
+    assert [f["path"] for f in findings if f["severity"] == "error"] == [
+        ["draft"]
+    ]
+    change(project, SHIPMENT, "description:", "draft: true\ndescription:")
+    assert not said(project)
+
+
+def test_a_table_can_use_a_draft_code_lists_name(
+    project: pathlib.Path,
+) -> None:
+    """Tables and code lists are named apart, so one is not the other."""
+    path = project / "tables" / "mode.yaml"
+    path.write_text(
+        "dimension: TransportModeCode\ndraft: true\n", encoding="utf-8"
+    )
+    assert not said(project)
+
+
+def rename(
+    root: pathlib.Path, file: str, name: str, title: str
+) -> dict[str, object]:
+    edit = editor.Editor(root)
+    return edit.rename(file, name, title, edit.table(file)["hash"])
+
+
+def everything(root: pathlib.Path) -> dict[str, str]:
+    return {
+        p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
+        for p in sorted(root.rglob("*.yaml"))
+    }
+
+
+def test_a_new_name_is_new_everywhere(project: pathlib.Path) -> None:
+    """Every file that uses it follows, with its comments where they were."""
+    change(project, SHIPMENT, "  shipper:", "  # who sends it\n  shipper:")
+    before = everything(project)
+    found = rename(project, PARTY, "Partner", "Partner")
+    assert found == {
+        "file": "tables/shared/partner.yaml",
+        "physical": [
+            ("dim_party", "dim_partner"),
+            ("party_key", "partner_key"),
+        ],
+        "users": ["Shipment"],
+    }
+    shipment = (project / SHIPMENT).read_text(encoding="utf-8")
+    assert "  # who sends it\n  shipper: {to: Partner," in shipment
+    assert "consignee: {to: Partner," in shipment
+    assert not said(project)
+    rename(project, "tables/shared/partner.yaml", "Party", "Party")
+    assert everything(project) == before
+
+
+def test_a_code_lists_new_name_reaches_its_columns(
+    project: pathlib.Path,
+) -> None:
+    found = rename(
+        project, "codes/transport_mode_code.yaml", "ModeCode", "Mode code"
+    )
+    assert found["users"] == ["Transport mode"]
+    assert not said(project)
+
+
+def test_what_people_typed_is_kept_as_the_title(project: pathlib.Path) -> None:
+    rename(project, CARRIER, "Haulier3PL", "Haulier (3PL)")
+    text = (project / "tables/transport/haulier3_pl.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert text.startswith("dimension: Haulier3PL\ntitle: Haulier (3PL)\n")
+    # A file that goes by another name than its table keeps it.
+    (project / PARTY).rename(project / "tables/shared/people.yaml")
+    found = rename(project, "tables/shared/people.yaml", "Partner", "Partner")
+    assert found["file"] == "tables/shared/people.yaml"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Date", "already is a table Date"),
+        ("", "letters and digits"),
+        ("A b", "letters and digits"),
+    ],
+)
+def test_a_name_that_cannot_be_is_refused(
+    project: pathlib.Path, name: str, expected: str
+) -> None:
+    before = everything(project)
+    with pytest.raises(editor.EditError, match=expected):
+        rename(project, PARTY, name, name)
+    assert everything(project) == before
+
+
+def test_saying_what_a_name_would_change_changes_nothing(
+    project: pathlib.Path,
+) -> None:
+    before = everything(project)
+    edit = editor.Editor(project)
+    given = edit.table(PARTY)["hash"]
+    found = edit.rename(PARTY, "Partner", "Partner", given, only_say=True)
+    assert found["users"] == ["Shipment"]
+    with pytest.raises(editor.StaleError):
+        edit.rename(PARTY, "Partner", "Partner", "0")
+    assert everything(project) == before
+
+
+def test_a_file_nobody_can_read_stops_both(project: pathlib.Path) -> None:
+    """It may use the table, and nobody would know."""
+    change(project, SHIPMENT, "  shipped_date: {", "\tshipped_date: {")
+    with pytest.raises(editor.EditError, match="cannot be read"):
+        rename(project, PARTY, "Partner", "Partner")
+    edit = editor.Editor(project)
+    with pytest.raises(editor.EditError, match="cannot be read"):
+        edit.delete(PARTY, edit.table(PARTY)["hash"])
+
+
+def test_a_table_in_use_is_not_deleted(project: pathlib.Path) -> None:
+    edit = editor.Editor(project)
+    with pytest.raises(editor.EditError, match="Shipment uses it"):
+        edit.delete(CARRIER, edit.table(CARRIER)["hash"])
+    with pytest.raises(editor.EditError, match="are in this folder"):
+        edit.delete(TRANSPORT, edit.table(TRANSPORT)["hash"])
+    with pytest.raises(editor.StaleError):
+        edit.delete(SHIPMENT, "0")
+    assert everything(project) == everything(LOGISTICS)
+
+
+def test_what_is_deleted_can_come_back(project: pathlib.Path) -> None:
+    edit = editor.Editor(project)
+    before = everything(project)
+    edit.delete(SHIPMENT, edit.table(SHIPMENT)["hash"])
+    assert not (project / SHIPMENT).exists()
+    edit.restore(SHIPMENT)
+    assert everything(project) == before
+    with pytest.raises(editor.EditError, match="cannot be put back"):
+        edit.restore(SHIPMENT)
+
+
+def test_a_folder_gets_another_name(project: pathlib.Path) -> None:
+    before = api.generate(api.load(project)).artifacts
+    edit = editor.Editor(project)
+    given = edit.table(TRANSPORT)["hash"]
+    with pytest.raises(editor.EditError, match="already is a folder"):
+        edit.rename(TRANSPORT, "shared", "Shared", given)
+    found = edit.rename(TRANSPORT, "moving_goods", "Moving goods", given)
+    assert found["file"] == "tables/moving_goods/_folder.yaml"
+    assert not (project / "tables" / "transport").exists()
+    model = api.load(project)
+    assert model.project is not None
+    assert model.project.folders["moving_goods"].title == "Moving goods"
+    assert api.generate(model).artifacts == before
+
+
+def test_an_empty_folder_goes_and_comes_back(project: pathlib.Path) -> None:
+    edit = editor.Editor(project)
+    file = "tables/claims/_folder.yaml"
+    given = edit.save(file, {"title": "Claims"}, None)
+    edit.delete(file, given["hash"])
+    assert not (project / "tables" / "claims").exists()
+    edit.restore(file)
+    assert (project / file).is_file()
+
+
+def test_the_order_in_the_file_is_the_order_everywhere(
+    project: pathlib.Path,
+) -> None:
+    edit = editor.Editor(project)
+    given = edit.table(SHIPMENT)
+    given["data"]["measures"].reverse()
+    edit.save(SHIPMENT, given["data"], given["hash"])
+    sql = api.generate(api.load(project)).artifacts["sql/mart.sql"]
+    table = re.split(r"CREATE TABLE \S*fct_shipment\W", sql)[1]
+    assert table.index("total_gross_weight_kg") < table.index("unit_count")
+
+
 @pytest.fixture
 def running(project: pathlib.Path) -> Iterator[server.Server]:
     """Serve the editor on a free port."""

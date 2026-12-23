@@ -143,6 +143,45 @@ Only what a table can't be built without is always required, such as the type of
 a column. A folder can ask for more or for less, with the same `requirements:`
 in its `_folder.yaml`. The form shows at once which tables would miss something.
 
+## Drafts
+
+A table that isn't finished yet can say so, with a tick in the form or a line in
+the file:
+
+```yaml
+fact: DamageClaim
+draft: true
+```
+
+A draft is in the form and on the site, marked as one, and left out of
+everything Varda generates. So it doesn't hold up the other tables, whatever it
+still misses. `varda check` lists that as information, also with `--strict`.
+Without the word, one unfinished table stops `varda generate` for the whole
+project, because half a model looks finished and isn't.
+
+A finished table can't use a draft: its foreign key would point at a table that
+isn't there. `varda check` names such a table, and so does the form when you
+mark the draft.
+
+## Another name, and taking away
+
+In the form, *Rename* and *Delete* are at the top of a table, a code list or a
+folder.
+
+- **Rename** changes the name in the table's own file and in every file that
+  uses it, and nothing else in them, so comments stay. Before you confirm, it
+  shows which tables follow and which names change in the database. To change
+  only what people read, change the title.
+- **Delete** is refused while another table uses this one, and for a folder with
+  tables in it. *Undo* puts the file back, for as long as you don't stop the
+  editor.
+
+Both are refused while some file can't be read, because it might use the table.
+
+**The order** of the columns in a file is their order on the site and in the
+database, after the keys, which come first. In the form, drag a column by its
+handle, or press Alt with an arrow key.
+
 ## Files from the first version
 
 The words in the files changed after the first people tried them. `varda check`
@@ -215,13 +254,11 @@ way is better than the other by a few points.
 
 - **Comments.** The form keeps the comment at the top of a file. It loses the
   ones between the lines, and warns you when a file has any.
-- **In the form**, you can't delete or rename a table or a folder, or reorder
-  columns. In `varda.yaml` it edits what is required and nothing else, and it
+- **In the form**, you can't rename a column once it is saved, only change its
+  title. In `varda.yaml` it edits what is required and nothing else, and it
   doesn't edit the files in `fields/`. Alternate keys, some hierarchies and a
   folder in a folder can only be written by hand.
-- **Requirements** hold for every table alike, finished or not. A table can't be
-  marked as a draft that is still allowed to miss things. Until then, a folder
-  for drafts that asks for less does it.
+- **Drafts** are tables only. A code list can't be one.
 - **In the editor**, completion also offers words that belong to another kind of
   table. `varda check` tells you when you take one.
 - **The vocabulary.** `varda bind suggest` proposes terms, but doesn't write

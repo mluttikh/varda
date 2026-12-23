@@ -124,6 +124,9 @@ def _scope(model: Model, *, skipped: bool) -> str:
 
     Silent for a model in one file, which is most of them.
     """
+    if model.project is not None and model.project.drafts:
+        drafts = len(model.project.drafts)
+        return f" ({drafts} draft{'s' * (drafts > 1)} left out)"
     imported = sum(1 for t in model.tables if t.is_imported)
     if not imported:
         return ""
@@ -261,6 +264,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
     print(
         f"\n{len(written)} artifacts from "
         f"{len(generation.generators)} generators"
+        f"{_scope(generation.report.model, skipped=False)}"
     )
     return EXIT_OK
 

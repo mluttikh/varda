@@ -78,6 +78,10 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 0.8; }
 .entry > summary .muted { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .entry[open] > summary { border-bottom: 1px solid var(--line); }
 .entry > .inside { padding: 14px; }
+.grip { flex: none; width: 14px; margin-left: -6px; color: var(--muted); cursor: grab; text-align: center; opacity: 0.6; }
+.entry > summary:hover .grip, .entry > summary:focus-visible .grip { opacity: 1; }
+.entry.drop { box-shadow: 0 -4px 0 -1px var(--accent); }
+.entry.drop-after { box-shadow: 0 4px 0 -1px var(--accent); }
 .entry input, .entry select, .entry textarea { background: var(--bg); }
 .count { padding: 0 7px; border-radius: 999px; font-size: 0.75rem; background: var(--soft); color: var(--muted); }
 .count.error { background: var(--bad-soft); color: var(--bad); }
@@ -85,6 +89,19 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 0.8; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 .two > .field { margin-top: 0; }
 .two + .field { margin-top: 16px; }
+/* A draft, another name, and taking away */
+.check { display: flex; gap: 10px; align-items: baseline; font-size: 0.875rem; cursor: pointer; }
+.check input { width: auto; flex: none; }
+.check strong { margin-right: 6px; font-weight: 600; }
+.check strong + span { color: var(--muted); }
+.actions { margin-left: auto; white-space: nowrap; }
+.asking { margin: 12px 0 24px; padding: 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--card); font-size: 0.875rem; }
+.asking > label { display: block; margin-bottom: 4px; font-weight: 600; }
+.asking input { background: var(--bg); }
+.asking .effect p { margin-top: 8px; color: var(--muted); }
+.asking .effect .finding.error { color: var(--bad, inherit); }
+.asking .effect code { overflow-wrap: anywhere; }
+.asking .foot { display: flex; gap: 8px; margin-top: 12px; }
 .inside > .foot { display: flex; justify-content: flex-end; margin-top: 12px; }
 .more { margin-top: 16px; }
 .more > summary { cursor: pointer; color: var(--muted); font-size: 0.875rem; }

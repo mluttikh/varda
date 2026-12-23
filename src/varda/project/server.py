@@ -15,7 +15,7 @@ import secrets
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 from varda import api
@@ -23,10 +23,43 @@ from varda import api
 from . import site
 from .editor import EditError, Editor, StaleError
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 STATIC = pathlib.Path(__file__).parent / "static"
 HOST = "127.0.0.1"
 #: More than any table file, and little enough to read at once.
 LARGEST = 2_000_000
+
+
+#: What the page can ask, and which part of the editor answers.
+QUESTIONS: dict[
+    tuple[str, str], Callable[[Editor, dict[str, Any]], dict[str, Any]]
+] = {
+    ("GET", "/api/project"): lambda e, _: e.project(),
+    ("GET", "/api/table"): lambda e, g: e.table(str(g.get("file"))),
+    ("POST", "/api/preview"): lambda e, g: e.preview(
+        str(g.get("file")), g["data"]
+    ),
+    ("POST", "/api/save"): lambda e, g: e.save(
+        str(g.get("file")), g["data"], g.get("hash"), g.get("was")
+    ),
+    ("POST", "/api/rename"): lambda e, g: e.rename(
+        str(g.get("file")),
+        str(g.get("name") or ""),
+        str(g.get("title") or ""),
+        g.get("hash"),
+        only_say=g.get("only_say") is True,
+    ),
+    ("POST", "/api/delete"): lambda e, g: e.delete(
+        str(g.get("file")), g.get("hash")
+    ),
+    ("POST", "/api/restore"): lambda e, g: e.restore(str(g.get("file"))),
+    ("POST", "/api/requirements"): lambda e, g: e.requirements(g["said"]),
+    ("POST", "/api/requirements/save"): lambda e, g: e.save_requirements(
+        g["said"], str(g.get("hash"))
+    ),
+}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -85,31 +118,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _answer(self, path: str, given: dict[str, Any]) -> None:
         """Answer one question of the page's, or say why not."""
-        editor = self.server.editor
-        reading = self.command == "GET"
+        ask = QUESTIONS.get((self.command, path))
+        if ask is None:
+            self._say(HTTPStatus.NOT_FOUND, "there is nothing here")
+            return
         try:
-            if reading and path == "/api/project":
-                found = editor.project()
-            elif reading and path == "/api/table":
-                found = editor.table(str(given.get("file")))
-            elif not reading and path == "/api/preview":
-                found = editor.preview(str(given["file"]), given["data"])
-            elif not reading and path == "/api/requirements":
-                found = editor.requirements(given["said"])
-            elif not reading and path == "/api/requirements/save":
-                found = editor.save_requirements(
-                    given["said"], str(given["hash"])
-                )
-            elif not reading and path == "/api/save":
-                found = editor.save(
-                    str(given["file"]),
-                    given["data"],
-                    given.get("hash"),
-                    given.get("was"),
-                )
-            else:
-                self._say(HTTPStatus.NOT_FOUND, "there is nothing here")
-                return
+            found = ask(self.server.editor, given)
         except StaleError as exc:
             self._say(HTTPStatus.CONFLICT, str(exc))
         except (EditError, ValueError, OSError) as exc:

@@ -205,11 +205,26 @@ def normal(value: Any) -> Any:
     return value
 
 
-def replace(text: str, key: str, value: Any) -> str:
+def put(text: str, path: Path, value: str) -> str:
+    """Put one word in place of another; leave everything around it."""
+    node: yaml.Node | None = yaml.compose(text, Loader=yaml.SafeLoader)
+    for step in path:
+        found = node.value if isinstance(node, yaml.MappingNode) else ()
+        node = next((v for k, v in found if str(k.value) == step), None)
+    if not isinstance(node, yaml.ScalarNode):
+        msg = f"there is no {'.'.join(path)} to change"
+        raise ValueError(msg)
+    start, end = node.start_mark.index, node.end_mark.index
+    return f"{text[:start]}{_text(value)}{text[end:]}"
+
+
+def replace(text: str, key: str, value: Any, after: str | None = None) -> str:
     """Put one section in place of the one a file has; leave all the rest.
 
     For ``varda.yaml``, which people write by hand and explain with comments
-    that writing the whole file again would lose.
+    that writing the whole file again would lose. A section that was not
+    there comes last, or right after the one called ``after``; ``""`` is
+    before all of them.
     """
     before = parse(pathlib.Path(), text)
     lines = text.splitlines()
@@ -222,17 +237,22 @@ def replace(text: str, key: str, value: Any) -> str:
         while end > start + 1 and re.match(r"\s*(#|$)", lines[end - 1]):
             end -= 1
         lines[start:end] = block
+    elif block and after is not None:
+        at = before.lines.get((after,), 0)
+        first = starts[0] if starts else len(lines)
+        end = next((n for n in starts if n >= at), len(lines))
+        lines[end if at else first : end if at else first] = block
     elif block:
         lines = "\n".join(lines).rstrip().splitlines()
         lines += ["", *block]
-    after = "\n".join(lines).rstrip() + "\n"
+    new = "\n".join(lines).rstrip() + "\n"
     wanted = {**before.data, key: value}
-    if normal(parse(pathlib.Path(), after).data) != normal(
+    if normal(parse(pathlib.Path(), new).data) != normal(
         {k: v for k, v in wanted.items() if k != key or v}
     ):
         msg = f"{key} could not be written without changing the rest"
         raise ValueError(msg)
-    return after
+    return new
 
 
 def header_of(text: str) -> str:

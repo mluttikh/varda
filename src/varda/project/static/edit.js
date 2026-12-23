@@ -130,7 +130,8 @@
           t.kind && way !== "kind" ? h("li", {}, h("span", { class: `chip ${t.kind}` }, KIND_NAMES[t.kind])) : null,
           P.shown.filter((f) => t.shown?.[f.key] && f.key !== way).map((f) =>
             h("li", {}, h("span", { class: "badge" }, h("span", {}, f.title), ` ${t.shown[f.key]}`))),
-          t.open ? h("li", {}, h("span", { class: "tag wanted" }, `${t.open} to do`)) : null));
+          t.draft ? h("li", {}, h("span", { class: "tag wanted" }, "Draft")) : null,
+          t.open ? h("li", {}, h("span", { class: `tag ${t.draft ? "" : "wanted"}` }, `${t.open} to do`)) : null));
     const section = ({ title, folder, about, tables }) =>
       tables.length || folder ? h("section", {},
         h("div", { class: "head" }, h("h2", {}, title),
@@ -284,6 +285,18 @@
     show(found);
     paint();
     bar();
+    nudge();
+  };
+
+  // One unfinished table stops what is generated for all of them, which
+  // nobody expects who only saved it to go on later.
+  const nudge = () => {
+    if (!S.saved || S.dirty || S.nudged || S.data.draft || !KINDS.includes(S.kind) || S.kind === "codes") return;
+    const n = S.findings.filter((f) => f.missing && f.severity === "error").length;
+    if (!n) return;
+    S.nudged = true;
+    notice(`Saved. ${n} required ${n > 1 ? "fields are" : "field is"} still empty, and until then nothing is generated for any table.`,
+      h("button", { onclick: () => { S.data.draft = true; touch(); draw(); save(); } }, "Mark it as a draft"));
   };
 
   const show = (found) => {
@@ -298,12 +311,13 @@
   // What asking for a field does to the tables there are already.
   const gaps = () => {
     const say = (g) => [
+      g.draft ? h("p", {}, h("span", { class: "tag" }, "Draft"), " Nothing is generated for it yet.") : null,
       g.required.length ? h("p", {}, h("span", { class: "tag wanted" }, `${g.required.length} required`), " ",
         [...new Set(g.required.map((p) => p.split(".").pop().replace(/_/g, " ")))].join(", ")) : null,
       g.recommended ? h("p", {}, h("span", { class: "tag" }, `${g.recommended} recommended`)) : null];
     if (!S.gaps.length) return h("p", { class: "muted" }, "Nothing is missing: every table has what is asked.");
     return h("div", {},
-      h("p", { class: "muted" }, "With these settings, this is still to fill in. Nothing is generated while a required field is empty."),
+      h("p", { class: "muted" }, "With these settings, this is still to fill in. Nothing is generated while a required field is empty, except in a draft."),
       h("ul", { class: "gaps" }, S.gaps.map((g) => h("li", {}, h("a", { href: `#/${g.file}` }, g.title), say(g)))));
   };
 
@@ -740,6 +754,59 @@
       h("span", { class: "muted" }, parts.filter(Boolean).join(" · "))];
   };
 
+  // The order here is the order of the columns in the database and on the
+  // site. A drag does it, and so does the keyboard.
+  let dragged = null;
+  const move = (section, pair, to) => {
+    const list = S.data[section];
+    const at = list.indexOf(pair);
+    if (at < 0 || to < 0 || to >= list.length || to === at) return;
+    list.splice(at, 1);
+    list.splice(to, 0, pair);
+    touch();
+    draw();
+    view.querySelectorAll(`section[data-path="${section}"] > .entries > .entry`)[to]?.querySelector("summary").focus({ preventScroll: true });
+  };
+  const shift = (section, pair, by) => move(section, pair, S.data[section].indexOf(pair) + by);
+  const grip = (pair, section) => h("span", {
+    class: "grip", draggable: "true", title: "Drag to move, or press Alt with an arrow key", "aria-hidden": "true",
+    onclick: (e) => e.preventDefault(),
+    ondragstart: (e) => {
+      dragged = { pair, section };
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", pair[0]);
+      e.dataTransfer.setDragImage(e.target.closest(".entry"), 12, 12);
+    },
+    ondragend: () => { dragged = null; pressed = false; unmark(); },
+  }, "⠿");
+  const unmark = () => view.querySelectorAll(".drop, .drop-after").forEach((n) => n.classList.remove("drop", "drop-after"));
+  // Between which two entries it would land, by the middle of each.
+  const landing = (list, y) => {
+    const found = [...list.children].findIndex((n) => { const b = n.getBoundingClientRect(); return y < b.top + b.height / 2; });
+    return found < 0 ? list.children.length : found;
+  };
+  const droppable = (section) => ({
+    ondragover: (e) => {
+      if (dragged?.section !== section) return;
+      e.preventDefault();
+      unmark();
+      const list = e.currentTarget;
+      const at = landing(list, e.clientY);
+      if (at < list.children.length) list.children[at].classList.add("drop");
+      else list.lastElementChild.classList.add("drop-after");
+    },
+    ondrop: (e) => {
+      if (dragged?.section !== section) return;
+      e.preventDefault();
+      const { pair } = dragged;
+      const at = landing(e.currentTarget, e.clientY);
+      dragged = null;
+      pressed = false;
+      unmark();
+      move(section, pair, at > S.data[section].indexOf(pair) ? at - 1 : at);
+    },
+  });
+
   const entry = (pair, section) => {
     const [name, details] = pair;
     const part = SECTIONS[section];
@@ -757,7 +824,12 @@
     const groups = own.map((g) => group(g, g.column, details, path));
     return h("details", { class: "entry", open: opened.has(pair), "data-path": path.join("."),
       ontoggle: (e) => { if (e.target.open) opened.add(pair); else opened.delete(pair); } },
-      h("summary", {}, summary(pair, section)),
+      h("summary", { "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown", onkeydown: (e) => {
+        const by = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+        if (!e.altKey || !by) return;
+        e.preventDefault();
+        shift(section, pair, by);
+      } }, S.data[section].length > 1 ? grip(pair, section) : null, summary(pair, section)),
       h("div", { class: "inside" },
         h("div", { class: "two" }, section === "dimensions"
           ? [box(short, [...path, "to"], linkField(pair)), nameField(pair, section)]
@@ -766,7 +838,10 @@
         section === "dimensions" ? null : groups,
         rest.length ? h("details", { class: "more" }, h("summary", {}, "More"), rest.map(draws),
           section === "dimensions" ? groups : null) : null,
-        h("div", { class: "foot" }, h("button", { type: "button", class: "plain", onclick: () => {
+        h("div", { class: "foot" }, S.data[section].length > 1 ? [["Move up", -1], ["Move down", 1]].map(([label, by]) =>
+          h("button", { type: "button", class: "plain", disabled: !S.data[section][S.data[section].indexOf(pair) + by],
+            onclick: () => shift(section, pair, by) }, label)) : null,
+        h("button", { type: "button", class: "plain", onclick: () => {
           S.data[section] = S.data[section].filter((p) => p !== pair);
           swap(pair[0], "");
           touch();
@@ -786,7 +861,7 @@
     const now = S.data[section] || [];
     return h("section", { "data-path": section },
       headed(section, field.title, field.help, levelOf([section])),
-      now.length ? h("div", { class: "entries" }, now.map((pair) => entry(pair, section))) : null,
+      now.length ? h("div", { class: "entries", ...droppable(section) }, now.map((pair) => entry(pair, section))) : null,
       h("button", { type: "button", onclick: () => {
         const pair = ["", {}];
         S.data[section] = [...now, pair];
@@ -858,8 +933,10 @@
       },
     };
     const example = { fact: "Store visit", dimension: "Customer", bridge: "Account holder", codes: "Transport mode", folder: "Sales" };
-    const help = S.isNew && kind !== "folder" ? "In the singular: Customer, not Customers." : "";
-    return box({ title: "Name", help }, [kind], input(at, { placeholder: example[kind] }));
+    // Once it is saved, other files and the database know it by its name.
+    const help = !S.isNew ? "What people read. To change the name itself, in every file that uses it, choose Rename."
+      : kind === "folder" ? "" : "In the singular: Customer, not Customers.";
+    return box({ title: S.isNew ? "Name" : "Title", help }, [kind], input(at, { placeholder: example[kind] }));
   };
 
   const place = () => (P.folders.length > 1
@@ -880,13 +957,125 @@
     } }, `Fill in the ${fresh.length} codes below ${term.name}`);
   };
 
+  const drafting = () => {
+    const known = P.fields.table.find((f) => f.name === "draft");
+    return h("div", { class: "field", "data-path": "draft" }, h("label", { class: "check" },
+      h("input", { type: "checkbox", checked: S.data.draft === true, onchange: (e) => {
+        if (e.target.checked) S.data.draft = true;
+        else delete S.data.draft;
+        touch();
+        draw();
+      } }), h("span", {}, h("strong", {}, known.title), h("span", {}, known.help))));
+  };
+
+  // --- another name, and taking away ---------------------------------------
+
+  const actions = () => {
+    const there = S.kind === "folder" ? !S.isNew : Boolean(S.file);
+    if (!there || S.kind === "requirements") return null;
+    const act = (what) => () => {
+      if (S.dirty) {
+        notice("Save your changes first.");
+        return;
+      }
+      notice("");
+      S.asking = S.asking === what ? "" : what;
+      draw();
+      view.querySelector(".asking input, .asking .main")?.focus();
+    };
+    return h("span", { class: "actions" },
+      h("button", { type: "button", class: "plain", "aria-expanded": String(S.asking === "rename"), onclick: act("rename") }, "Rename"),
+      h("button", { type: "button", class: "plain", "aria-expanded": String(S.asking === "delete"), onclick: act("delete") }, "Delete"));
+  };
+
+  const called = () => S.data.title || (S.data[S.kind] ? spoken(S.data[S.kind]) : folderAt(S.folder).title);
+  const thing = () => ({ folder: "folder", codes: "code list" })[S.kind] || "table";
+  const leaveFor = (to) => { S = null; if (location.hash === to) route(); else go(to); };
+
+  const renaming = () => {
+    const effect = h("div", { class: "effect", role: "status" });
+    const button = h("button", { type: "button", class: "main", disabled: true, onclick: () => rename() }, "Rename");
+    const name = h("input", { id: `f${++ids}`, value: called(), oninput: () => { button.disabled = true; clearTimeout(wait); wait = setTimeout(say, 200); },
+      onkeydown: (e) => {
+        if (e.key === "Enter" && !button.disabled) rename();
+        if (e.key === "Escape") cancel();
+      } });
+    let wait = 0;
+    let turn = 0;
+    const body = (more) => ({ file: target(), title: name.value.trim(), hash: S.hash,
+      name: S.kind === "folder" ? snake(name.value) : pascal(name.value), ...more });
+    const say = async () => {
+      const now = ++turn;
+      if (!name.value.trim() || name.value.trim() === called()) { effect.replaceChildren(); return; }
+      try {
+        const found = await ask("/api/rename", body({ only_say: true }));
+        if (now !== turn) return;
+        effect.replaceChildren(...[
+          found.users.length ? h("p", {}, `${listed(found.users)} ${found.users.length > 1 ? "refer" : "refers"} to it, and will use the new name.`) : null,
+          found.physical.length ? h("p", {}, "In the database: ", found.physical.flatMap(([a, b], i) =>
+            [i ? ", " : "", h("code", {}, a), " becomes ", h("code", {}, b)]), ".") : null,
+          S.kind === "folder" ? h("p", {}, "Its tables stay in it, and nothing changes in the database.") : null].filter(Boolean));
+        button.disabled = false;
+      } catch (error) {
+        if (now === turn) effect.replaceChildren(h("p", { class: "finding error" }, error.message));
+      }
+    };
+    const rename = async () => {
+      button.disabled = true;
+      try {
+        const found = await ask("/api/rename", body());
+        leaveFor(`#/${found.file}`);
+      } catch (error) {
+        effect.replaceChildren(h("p", { class: "finding error" }, error.message));
+      }
+    };
+    return h("div", { class: "asking" }, h("label", { for: name.id }, `New name of the ${thing()}`), name, effect,
+      h("div", { class: "foot" }, button, h("button", { type: "button", onclick: cancel }, "Cancel")));
+  };
+
+  const cancel = () => { S.asking = ""; draw(); };
+  const listed = (words) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words.join(""));
+
+  const deleting = () => {
+    const effect = h("div", { class: "effect", role: "status" });
+    const remove = async () => {
+      const [file, name] = [target(), called()];
+      try {
+        await ask("/api/delete", { file, hash: S.hash });
+        leaveFor("#/");
+        // After the overview is drawn, which clears what was said before it.
+        undo = { file, name };
+      } catch (error) {
+        effect.replaceChildren(h("p", { class: "finding error" }, error.message));
+      }
+    };
+    return h("div", { class: "asking" }, h("p", {}, `Delete the ${thing()} `, h("strong", {}, called()), "? Its file goes away. You can undo it as long as the editor runs."),
+      effect, h("div", { class: "foot" }, h("button", { type: "button", class: "main", onclick: remove }, "Delete"),
+        h("button", { type: "button", onclick: cancel }, "Cancel")));
+  };
+
+  let undo = null; // what was just deleted, to offer it back
+  const offer = () => {
+    if (!undo) return;
+    const { file, name } = undo;
+    undo = null;
+    notice(`${name} is deleted.`, h("button", { onclick: async () => {
+      try {
+        await ask("/api/restore", { file });
+        leaveFor(`#/${file}`);
+      } catch (error) {
+        notice(error.message);
+      }
+    } }, "Undo"));
+  };
+
   const table = () => {
     const kind = S.kind;
     const fields = P.fields[kind === "codes" ? "codes" : "table"].filter((f) => !f.kinds.length || f.kinds.includes(kind));
     const by = (name) => fields.find((f) => f.name === name);
     const one = (name) => by(name) && box(by(name), [name], control(by(name), S.data, [name]));
     const own = ownSection();
-    const placed = ["title", "description", "fact_type", "scd_type", "grain", "grain_columns", "natural_key", "means", "dimensions", own, "measures", "examples", "values", "hierarchies"];
+    const placed = ["draft", "title", "description", "fact_type", "scd_type", "grain", "grain_columns", "natural_key", "means", "dimensions", own, "measures", "examples", "values", "hierarchies"];
     const versions = ["durable_key", "version_columns"];
     const more = fields.filter((f) => !placed.includes(f.name) && (S.data.scd_type === 2 || !versions.includes(f.name)));
     const asked = more.filter((f) => ["required", "recommended"].includes(levelOf([f.name])));
@@ -898,7 +1087,7 @@
     }
     const lists = kind === "dimension" ? [own, "dimensions"] : ["dimensions", own];
     return [
-      h("section", {}, h("div", { class: "two" }, title(kind), place()), one("description")),
+      h("section", {}, h("div", { class: "two" }, title(kind), place()), drafting(), one("description")),
       h("section", {}, one("fact_type"), one("scd_type"), one("grain"), one("means")),
       lists.map((n) => entries(by(n))),
       h("section", {}, one("grain_columns"), S.data.alternate_keys ? null : one("natural_key")),
@@ -980,15 +1169,27 @@
 
   const draw = () => {
     const scroll = window.scrollY;
-    const focus = [...view.querySelectorAll(".form input, .form select, .form textarea, .form button")].indexOf(document.activeElement);
+    // The same place in the same field, as other fields may come and go. An
+    // entry goes by its place in the list: typing a name changes its path.
+    const CONTROLS = "input, select, textarea, button, summary";
+    const active = document.activeElement;
+    const row = active.closest?.(".form .entry");
+    const at = row?.closest("section") || active.closest?.(".form [data-path]");
+    const nth = row ? [...at.querySelectorAll(".entry")].indexOf(row) : -1;
+    const focus = at ? [...(row || at).querySelectorAll(CONTROLS)].indexOf(active) : -1;
     const form = h("div", { class: `form ${S.kind}` },
       h("p", { class: "kind" }, S.kind !== "requirements" && h("span", { class: `chip ${S.kind}` }, KIND_NAMES[S.kind]),
-        S.file && h("code", {}, S.file)),
+        S.data.draft && h("span", { class: "tag wanted" }, "Draft"),
+        S.file && h("code", {}, S.file), actions()),
+      { rename: renaming, delete: deleting }[S.asking]?.() || null,
       { folder, requirements: policy }[S.kind]?.() || table());
     const old = view.querySelector(".form");
     if (old) old.replaceWith(form);
     else view.replaceChildren(h("div", { class: "split" }, form, pane()));
-    if (focus >= 0) [...form.querySelectorAll("input, select, textarea, button")][focus]?.focus({ preventScroll: true });
+    if (focus >= 0) {
+      const again = form.querySelector(`[data-path="${CSS.escape(at.dataset.path)}"]`);
+      (row ? again?.querySelectorAll(".entry")[nth] : again)?.querySelectorAll(CONTROLS)[focus]?.focus({ preventScroll: true });
+    }
     window.scrollTo(0, scroll);
     paint();
     bar();
@@ -1040,7 +1241,10 @@
       else if (at === "requirements") requirements();
       else if (at.endsWith(`/${FOLDER}`) && !P.folders.find((f) => f.path === folderOf(at))?.described) await describe(at);
       else if (at) await open(at);
-      else home();
+      else {
+        home();
+        offer();
+      }
     } catch (error) {
       notice(error.message);
     }
