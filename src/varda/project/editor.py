@@ -143,7 +143,9 @@ class Editor:
                     ],
                 }
                 for t in model.tables
+                if not t.is_imported
             ],
+            "shared": self._shared(project),
             "codes": [
                 {
                     "file": rel,
@@ -215,18 +217,55 @@ class Editor:
         }
 
     @staticmethod
+    def _shared(project: reader.Project) -> list[dict[str, Any]]:
+        """List the dimensions other projects offer, the ones in use marked.
+
+        They are changed where they are, so there is no file to open here.
+        """
+        used = {t.name: t for t in project.model.tables if t.is_imported}
+        out = []
+        for name, lent in project.shared.tables.items():
+            data = lent.doc.data
+            if lent.is_draft or (lent.kind != "dimension" and name not in used):
+                continue
+            out.append(
+                {
+                    "name": name,
+                    "title": str(data.get("title") or words.spoken(name)),
+                    "kind": lent.kind,
+                    "description": " ".join(
+                        str(data.get("description") or "").split()
+                    ),
+                    "by": lent.project.title,
+                    "from": lent.origin,
+                    "used": name in used,
+                    "page": site.page_of(used[name]) if name in used else "",
+                    "links": fields.tables_in(data),
+                }
+            )
+        return out
+
+    @staticmethod
     def _types(project: reader.Project) -> dict[str, list[dict[str, str]]]:
         named = [
             {"name": n, "title": words.spoken(n), "help": schema.type_help(t)}
             for n, t in project.types.items()
         ]
+        found = {
+            name: lent.doc.data for name, lent in project.shared.codes.items()
+        }
+        found |= {
+            doc.data["codes"]: doc.data
+            for doc in project.codes.values()
+            if isinstance(doc.data.get("codes"), str)
+        }
         lists = [
             {
-                "name": e.name,
-                "title": words.spoken(e.name),
-                "help": ", ".join(e.codes[:6]),
+                "name": name,
+                "title": words.spoken(name),
+                "help": ", ".join(list(map(str, data.get("values") or {}))[:6]),
             }
-            for e in project.model.enums
+            for name, data in sorted(found.items())
         ]
         base = [
             {"name": n, "title": label, "help": ""}
@@ -290,7 +329,7 @@ class Editor:
         project = self._with(file, text)
         model = project.model
         table = next(
-            (t for t in model.tables if project.files[t.name] == file), None
+            (t for t in model.tables if project.files.get(t.name) == file), None
         )
         listed = project.codes.get(file)
         folder = (

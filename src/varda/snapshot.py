@@ -882,6 +882,8 @@ class Place:
     #: The keys that lead there, from the top of the file.
     path: tuple[str, ...] = ()
     label: str = ""
+    #: The other project it is in, for a line of a file this one only uses.
+    origin: str | None = None
 
     def __str__(self) -> str:
         """Render as ``tables/sale.yaml:12 net_amount``."""
@@ -910,7 +912,7 @@ def origin_of(element: Element) -> str | None:
     the enum's.
     """
     if isinstance(element, Place):
-        return None
+        return element.origin
     if isinstance(element, Enumeration):
         return element.origin
     if isinstance(element, PermissibleValue):

@@ -35,7 +35,7 @@ an editor that completes and explains each word. Both give the same file.
 
 ## Try it
 
-You need this repository, on the branch `feat/table-files`, and its `.venv`.
+You need this repository and its `.venv`.
 Work on a copy of the example, because the form saves into the folder it opens.
 Give it a new name if you still have an earlier copy:
 
@@ -217,6 +217,43 @@ A few things are up to GitHub:
 - Asking is all it does, unless the branch's protection rules say *Require
   review from Code Owners*.
 
+## Sharing conformed dimensions
+
+Two marts can only be compared by customer or by date when they use the same
+dimension. So keep the conformed dimensions in a project of their own, and name
+its folder in the `varda.yaml` of each mart:
+
+```yaml
+shared: [../conformed]
+```
+
+From then on `customer: Customer` works in the mart as if the dimension were
+there. The form lists it under the name of the other project, and the bus matrix
+and the site show it too.
+
+- **What you get** is every dimension of that project, with the bridges, the
+  types and the code lists it needs, and the vocabulary it pins. Only what your
+  tables use becomes part of your model. Facts are never shared.
+- **A shared dimension stays what it is.** Its own project decides its name in
+  the database, its defaults and its metadata, and it can only be changed there.
+  `varda check` in the mart also names what is wrong with the dimensions you
+  use. With `--skip-imported` it leaves that to their owner.
+- **One name is one table.** A mart can't have a `Customer` of its own beside
+  the shared one. A shared draft can't be used until it is finished.
+- **In the database**, `varda generate` creates the shared dimensions too. If
+  they are already there, say in which schema: `--imported-in core`.
+
+The path starts at the folder of `varda.yaml`, so it has to be the same for
+everybody: a folder beside this one in the same repository, or a git submodule.
+A project may share from a project that shares from another.
+
+A new name for a shared dimension changes the files of its own project only.
+`varda check` in each mart then names the places that still have the old one.
+
+If you convert a LinkML model that imports another, the imported tables come
+along as copies. Convert the other schema by itself, name its folder under
+`shared:`, and delete the copies.
+
 ## Drafts
 
 A table that isn't finished yet can say so, with a tick in the form or a line in
@@ -334,6 +371,8 @@ way is better than the other by a few points.
 - **In the form**, you can only change what is required in `varda.yaml`, and
   nothing in `fields/`. Alternate keys, some hierarchies and a folder in a
   folder can only be written by hand.
+- **Sharing** is for tables, code lists, types and the vocabulary. The files in
+  `fields/` are not shared, so each project has its own.
 - **Drafts** are tables only. A code list can't be one.
 - **Owners on GitHub** are for tables and their folders. Code lists have no
   metadata of your own, so nobody is asked about those.

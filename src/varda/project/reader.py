@@ -50,7 +50,9 @@ from varda.snapshot import (
 )
 
 from . import checks, codeowners, fields, source, words
+from . import shared as sharing
 from .fields import Field, Group, Names, Needs
+from .shared import Lent, Shared
 from .source import Path, Problem, Source
 
 PROJECT = "varda.yaml"
@@ -127,6 +129,7 @@ PROJECT_KEYS = (
     "types",
     "defaults",
     "requirements",
+    "shared",
     "codeowners",
     "vocabulary",
     "prefixes",
@@ -183,16 +186,31 @@ class Project:
     #: The files that describe a folder, and each folder by its path.
     described: dict[str, Source] = field(default_factory=dict)
     folders: dict[str, Folder] = field(default_factory=dict)
+    #: What other projects give this one.
+    shared: Shared = field(default_factory=Shared)
     #: The model of every file, drafts included: for the form and the site.
     model: Model = field(init=False)
     #: Each table's file, by the table's name.
     files: dict[str, str] = field(default_factory=dict)
 
     @property
+    def title(self) -> str:
+        """What people call the project."""
+        data = self.settings.data
+        name = str(data.get("name") or self.root.name)
+        return str(data.get("title") or words.spoken(name))
+
+    @property
     def types(self) -> dict[str, dict[str, Any]]:
-        """The named types, each as the column details it stands for."""
+        """The named types, each as the column details it stands for.
+
+        One of this project goes before one of the same name it is given.
+        """
         found = self.settings.data.get("types") or {}
-        return {
+        given: dict[str, dict[str, Any]] = {}
+        for project in self.shared.projects.values():
+            given = {**project.types, **given}
+        return given | {
             str(name): dict(raw) if isinstance(raw, Mapping) else {"type": raw}
             for name, raw in found.items()
         }
@@ -205,9 +223,11 @@ class Project:
                 str(s.data["dimension"])
                 for s in self.tables.values()
                 if isinstance(s.data.get("dimension"), str)
-            ],
+            ]
+            + [n for n, t in self.shared.tables.items() if t.kind != "bridge"],
             types=[
                 *self.types,
+                *self.shared.codes,
                 *(
                     str(s.data["codes"])
                     for s in self.codes.values()
@@ -218,7 +238,8 @@ class Project:
                 str(s.data["codes"])
                 for s in self.codes.values()
                 if isinstance(s.data.get("codes"), str) and _bound(s.data)
-            ],
+            ]
+            + [n for n, c in self.shared.codes.items() if _bound(c.doc.data)],
             given=self.types,
             groups=self.groups,
         )
@@ -241,11 +262,25 @@ class Project:
         )
 
     def data_of(self, table: Table) -> Mapping[str, Any]:
-        """Return a table's file as written."""
+        """Return a table's file as written, in whichever project it is."""
+        lent = self.lent(table)
+        if lent is not None:
+            return lent.doc.data
         return self.tables[self.files[table.name]].data
 
+    def lent(self, table: Table) -> Lent | None:
+        """Return the file of another project a table is from, if it is."""
+        return self.shared.tables[table.name] if table.is_imported else None
+
+    def is_draft(self, table: Table) -> bool:
+        """Say whether somebody is still working on a table."""
+        lent = self.lent(table)
+        if lent is not None:
+            return lent.is_draft
+        return self.files[table.name] in self.drafts
+
     def folder(self, table: Table) -> Folder:
-        """Return the folder a table is in."""
+        """Return the folder one of this project's own tables is in."""
         return self.folders[folder_of(self.files[table.name])]
 
     def path_of(self, column: Column) -> Path:
@@ -271,11 +306,16 @@ def is_project(path: str | pathlib.Path) -> bool:
     return found.name == PROJECT or (found / PROJECT).is_file()
 
 
-def load(path: str | pathlib.Path) -> Project:
-    """Read a project from its folder, or from its ``varda.yaml``."""
+def load(
+    path: str | pathlib.Path, above: tuple[pathlib.Path, ...] = ()
+) -> Project:
+    """Read a project from its folder, or from its ``varda.yaml``.
+
+    ``above`` are the projects that use this one, on the way to it.
+    """
     found = pathlib.Path(path)
     root = found.parent if found.name == PROJECT else found
-    return build(root, source.read(root / PROJECT), texts(root))
+    return build(root, source.read(root / PROJECT), texts(root), above)
 
 
 def texts(root: pathlib.Path) -> dict[str, str]:
@@ -294,7 +334,10 @@ def texts(root: pathlib.Path) -> dict[str, str]:
 
 
 def build(
-    root: pathlib.Path, settings: Source, files: Mapping[str, str]
+    root: pathlib.Path,
+    settings: Source,
+    files: Mapping[str, str],
+    above: tuple[pathlib.Path, ...] = (),
 ) -> Project:
     """Build a project from the text of its files.
 
@@ -307,12 +350,14 @@ def build(
         group, wrong = fields.own(source.read(path))
         groups.append(group)
         problems[f"fields/{path.name}"] = wrong
+    shared = sharing.read(root, settings.data.get(sharing.SETTING), load, above)
     problems[PROJECT] = [
         *settings.problems,
         *_check_settings(settings.data),
         *fields.check_defaults(settings.data.get("defaults"), groups),
         *fields.check_requirements(settings.data.get("requirements"), groups),
         *codeowners.check(settings.data.get("codeowners"), groups),
+        *shared.problems,
     ]
     read = {rel: source.parse(root / rel, text) for rel, text in files.items()}
     described = {r: s for r, s in read.items() if r.endswith(f"/{FOLDER}")}
@@ -326,10 +371,12 @@ def build(
             if r.startswith("tables/") and r not in described
         },
         codes={r: s for r, s in read.items() if r.startswith("codes/")},
-        registry=_registry(root, settings, groups),
+        registry=_registry(root, settings, groups, shared),
         problems=problems,
         described=described,
+        shared=shared,
     )
+    problems[PROJECT] += _other_prefixes(project)
     for rel, doc in described.items():
         problems[rel] = [*doc.problems, *_check_folder(doc.data, groups)]
         if not folder_of(rel):
@@ -351,10 +398,16 @@ def build(
             ]
         if rel not in project.drafts:
             wrong += _on_drafts(project, doc.data)
+        kind = fields.kind_of(doc.data) or ""
+        wrong += sharing.clashes(shared, kind, str(doc.data.get(kind)))
         problems[rel] = wrong
     needs = project.folders[""].needs
     for rel, doc in project.codes.items():
-        problems[rel] = [*doc.problems, *fields.check_codes(doc.data, needs)]
+        problems[rel] = [
+            *doc.problems,
+            *fields.check_codes(doc.data, needs),
+            *sharing.clashes(shared, "codes", str(doc.data.get("codes"))),
+        ]
     project.model = _model(project, project.tables)
     return project
 
@@ -394,6 +447,17 @@ def _on_drafts(project: Project, data: Mapping[str, Any]) -> list[Problem]:
             for path in uses(data, name)
             if name and path[0] in {"dimensions", "hierarchies"}
         ]
+    for name, lent in project.shared.tables.items():
+        if lent.is_draft:
+            message = (
+                f"{name} is still a draft in {lent.origin}, so nothing is "
+                "generated for it to point at"
+            )
+            out += [
+                Problem(path, message)
+                for path in uses(data, name)
+                if path[0] in {"dimensions", "hierarchies"}
+            ]
     return out
 
 
@@ -519,7 +583,10 @@ def _bound(codes: Mapping[str, Any]) -> bool:
 
 
 def _registry(
-    root: pathlib.Path, settings: Source, groups: Sequence[Group]
+    root: pathlib.Path,
+    settings: Source,
+    groups: Sequence[Group],
+    shared: Shared,
 ) -> Registry:
     """Make the extension set: varda, these checks, and each field file.
 
@@ -534,10 +601,22 @@ def _registry(
     config["exempt"] = [str(c) for c in rules.get("skip") or []]
     config["severity"] = dict(rules.get("severity") or {})
     vocabulary = data.get("vocabulary") or {}
-    if vocabulary:
+    # A dimension of another project is bound to what that project pins, so
+    # its terms are known here too. This project's own pins go first.
+    pinned: dict[str, str] = {}
+    standard: list[str] = []
+    for project in shared.projects.values():
+        pins = project.registry.bind
+        if pins is not None:
+            there = {n: str(p.resolve()) for n, p in pins.ontologies.items()}
+            pinned = {**there, **pinned}
+            standard += pins.standard
+    pinned |= vocabulary.get("pinned") or {}
+    standard = [*(vocabulary.get("standard") or []), *standard]
+    if vocabulary or pinned or standard:
         bound = {
-            "ontologies": vocabulary.get("pinned"),
-            "standard": vocabulary.get("standard"),
+            "ontologies": pinned or None,
+            "standard": list(dict.fromkeys(standard)) or None,
             "language": vocabulary.get("language"),
             # `requirements:` says who has to give a meaning, as it does for
             # every other field.
@@ -629,22 +708,57 @@ def _set(obj: object, **values: Any) -> None:
         object.__setattr__(obj, name, value)
 
 
-def _model(project: Project, described: Mapping[str, Source]) -> Model:
-    data = project.settings.data
+def _code_lists(project: Project) -> dict[str, Enumeration]:
+    """Read every code list there is to use, in the order of their names."""
+    found = {
+        name: _enum(lent.doc, lent.origin)
+        for name, lent in project.shared.codes.items()
+    }
+    found |= {
+        str(s.data["codes"]): _enum(s)
+        for s in project.codes.values()
+        if _named(s, "codes")
+    }
+    return dict(sorted(found.items()))
+
+
+def _prefixes(project: Project) -> dict[str, str]:
+    """Say what each prefix stands for, this project's own word last."""
     prefixes = dict(bind.WELL_KNOWN)
     if project.registry.pinned is not None:
         for digest in project.registry.pinned.digests:
             prefixes.update(digest.prefixes)
-    prefixes |= {
-        str(k): str(v) for k, v in (data.get("prefixes") or {}).items()
-    }
-    enums = tuple(
-        sorted(
-            (_enum(s) for s in project.codes.values() if _named(s, "codes")),
-            key=lambda e: e.name,
+    # The nearest project last, so that its word goes before the others'.
+    for one in (*reversed(project.shared.projects.values()), project):
+        said = one.settings.data.get("prefixes") or {}
+        prefixes |= {str(k): str(v) for k, v in said.items()}
+    return prefixes
+
+
+def _other_prefixes(project: Project) -> list[Problem]:
+    """Refuse a prefix that stands for something else in another project.
+
+    A shared table is read here with this project's prefixes, so its terms
+    would become other ones without anybody noticing.
+    """
+    here = _prefixes(project)
+    return [
+        Problem(
+            (sharing.SETTING,),
+            f"the prefix {prefix} stands for {iri} in {origin} and for "
+            f"{here[prefix]} here; give one of them another name",
         )
-    )
-    reader = _Reader(project, {e.name: e for e in enums}, prefixes)
+        for origin, other in project.shared.projects.items()
+        for prefix, iri in _prefixes(other).items()
+        if here[prefix] != iri
+    ]
+
+
+def _model(project: Project, described: Mapping[str, Source]) -> Model:
+    data = project.settings.data
+    prefixes = _prefixes(project)
+    known = _code_lists(project)
+    reader = _Reader(project, known, prefixes)
     tables: list[Table] = []
     seen: set[str] = set()
     for rel, doc in described.items():
@@ -661,6 +775,14 @@ def _model(project: Project, described: Mapping[str, Source]) -> Model:
         seen.add(name)
         project.files[name] = rel
         tables.append(reader.table(kind, name, doc.data))
+    for name, lent in project.shared.needed(described).items():
+        if name not in seen:
+            of = _Reader(lent.project, known, prefixes)
+            table = of.table(lent.kind, name, lent.doc.data)
+            _set(table, origin=lent.origin)
+            tables.append(table)
+    used = {c.enum.name for t in tables for c in t.columns if c.enum}
+    enums = tuple(e for n, e in known.items() if not e.origin or n in used)
     # By their names in the database, so facts, dimensions and bridges stay
     # together in every generated file, as they do for a LinkML model.
     tables.sort(key=lambda t: t.physical)
@@ -693,7 +815,7 @@ def _named(doc: Source, key: str) -> bool:
     return isinstance(doc.data.get(key), str) and bool(doc.data[key])
 
 
-def _enum(doc: Source) -> Enumeration:
+def _enum(doc: Source, origin: str | None = None) -> Enumeration:
     """Read one code list."""
     data = doc.data
     values = []
@@ -714,6 +836,7 @@ def _enum(doc: Source) -> Enumeration:
         description=str(data.get("description") or ""),
         uri=means if isinstance(means, str) else None,
         values=tuple(values),
+        origin=origin,
     )
 
 

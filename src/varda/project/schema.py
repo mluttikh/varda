@@ -104,6 +104,15 @@ class _Builder:
                     for s in project.tables.values()
                     if isinstance(s.data.get("dimension"), str)
                 ]
+                + [
+                    {
+                        "const": name,
+                        "description": f"{_said(lent.doc.data)} Shared by "
+                        f"{lent.origin}.".strip(),
+                    }
+                    for name, lent in project.shared.tables.items()
+                    if lent.kind == "dimension"
+                ]
                 or [{"type": "string"}]
             },
         }
@@ -152,7 +161,10 @@ class _Builder:
         ]
         lists = [
             {"const": s.data["codes"], "description": _said(s.data)}
-            for s in project.codes.values()
+            for s in (
+                *project.codes.values(),
+                *(lent.doc for lent in project.shared.codes.values()),
+            )
             if isinstance(s.data.get("codes"), str)
         ]
         base = [
@@ -275,6 +287,12 @@ class _Builder:
                     "money: decimal(18,2).",
                 },
                 **self._shared(),
+                "shared": {
+                    "type": "array",
+                    "items": text,
+                    "description": "The folders of other projects whose "
+                    "dimensions this one uses, such as ../conformed.",
+                },
                 "codeowners": {
                     **text,
                     "description": "The field that says who reviews a table, "

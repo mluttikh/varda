@@ -71,6 +71,12 @@ class Site:
         )
         #: The folders with tables in them, or none when nobody uses folders.
         self.folders: list[tuple[Folder, list[Table]]] = self._in_folders()
+        #: What is used of other projects, by the title of each. With the
+        #: rest when there are no folders to set it apart from.
+        self.shared: dict[str, list[Table]] = defaultdict(list)
+        for table in _by_kind(model.tables) if self.folders else ():
+            if table.is_imported:
+                self.shared[self._lender(table)].append(table)
 
     def _in_folders(self) -> list[tuple[Folder, list[Table]]]:
         project = self.model.project
@@ -78,7 +84,8 @@ class Site:
             return []
         found: dict[str, list[Table]] = defaultdict(list)
         for table in _by_kind(self.model.tables):
-            found[project.folder(table).path].append(table)
+            if not table.is_imported:
+                found[project.folder(table).path].append(table)
         if set(found) <= {""}:
             return []
         # What is in no folder comes last, as the exception it then is.
@@ -133,7 +140,7 @@ class Site:
 
     @staticmethod
     def _at(table: Table) -> str:
-        return f"tables/{_slug(table.name)}.html"
+        return page_of(table)
 
     def _indexed(self) -> list[tuple[Group, Field]]:
         """List the fields that get a page of their own: those shown big."""
@@ -197,6 +204,10 @@ class Site:
                 )
                 for folder, found in self.folders
             ]
+            tables += [
+                (f"Shared by {name}", [table(t, _mark(t)) for t in found])
+                for name, found in self.shared.items()
+            ]
         groups = [
             ("", [item("index.html", "Overview", "home")]),
             *tables,
@@ -256,6 +267,11 @@ class Site:
         lead = f"<p>{_e(words.sentence(str(said)))}</p>" if said else ""
         if self.folders:
             lists = _join(self._section(f, found) for f, found in self.folders)
+            lists += _join(
+                f"<section><h2>Shared by {_e(name)}</h2>"
+                f"{self._cards(found)}</section>"
+                for name, found in self.shared.items()
+            )
         else:
             lists = _join(
                 f"<section><h2>{name}</h2>{self._cards(found)}</section>"
@@ -297,7 +313,8 @@ class Site:
             [
                 t
                 for t in _by_kind(self.model.tables)
-                if f"{project.folder(t).path}/".startswith(f"{folder.path}/")
+                if not t.is_imported
+                and f"{project.folder(t).path}/".startswith(f"{folder.path}/")
             ]
             if project
             else []
@@ -338,9 +355,9 @@ class Site:
         facts = [*self.model.facts, *self.model.bridges]
         if self.folders:
             # One folder's facts together, as they are of one process.
-            facts = [
-                t for _, found in self.folders for t in found if t in facts
-            ]
+            ordered = [t for _, found in self.folders for t in found]
+            ordered += [t for found in self.shared.values() for t in found]
+            facts = [t for t in ordered if t in facts]
         used = {
             c.references.name
             for f in facts
@@ -381,12 +398,13 @@ can be compared by it; a number says it is used in several roles.</p>
             else ""
         )
         project = self.model.project
-        folder = project.folder(table) if project else None
-        inside = (
-            f'<a href="../{_folder_page(folder)}">{_e(folder.title)}</a>'
-            if folder and folder.path
-            else ""
-        )
+        inside = ""
+        if table.is_imported:
+            inside = f"<span>Shared by {_e(self._lender(table))}</span>"
+        elif project and (folder := project.folder(table)).path:
+            inside = (
+                f'<a href="../{_folder_page(folder)}">{_e(folder.title)}</a>'
+            )
         badges = self._badges(table)
         parts = [
             f"""<header class="top">
@@ -425,9 +443,19 @@ can be compared by it; a number says it is used in several roles.</p>
 
     def _is_draft(self, table: Table) -> bool:
         project = self.model.project
-        return (
-            project is not None and project.files[table.name] in project.drafts
-        )
+        return project is not None and project.is_draft(table)
+
+    def _lender(self, table: Table) -> str:
+        """Name the project a table is shared by."""
+        project = self.model.project
+        lent = project.lent(table) if project else None
+        return lent.project.title if lent else str(table.origin or "")
+
+    def _groups_of(self, table: Table) -> tuple[Group, ...]:
+        """List the own metadata of the project a table is in."""
+        project = self.model.project
+        lent = project.lent(table) if project else None
+        return lent.project.groups if lent else self.groups
 
     def _row_facts(self, table: Table) -> str:
         """Say the grain, the type and the keys, each with what it means."""
@@ -649,12 +677,11 @@ can be compared by it; a number says it is used in several roles.</p>
 <ul class="measures">{_join(out)}</ul>
 </section>"""
 
-    @cached_property
-    def _shown(self) -> list[tuple[Group, Field]]:
+    def _shown(self, table: Table) -> list[tuple[Group, Field]]:
         """List the columns' own fields that get a column in the list."""
         return [
             (group, field)
-            for group in self.groups
+            for group in self._groups_of(table)
             for field in group.column.values()
             if field.show == "column"
         ]
@@ -686,7 +713,7 @@ can be compared by it; a number says it is used in several roles.</p>
             return ""
         shown = [
             (g, f)
-            for g, f in self._shown
+            for g, f in self._shown(table)
             if any(f"{g.name}:{f.name}" in c.annotations for c in found)
         ]
         extra = _join(f"<th>{_e(f.title)}</th>" for _, f in shown)
@@ -776,7 +803,7 @@ can be compared by it; a number says it is used in several roles.</p>
         """Write every own field a measure has, as there is no table of them."""
         out = [
             f"{_e(field.title)}: {self._own_value(field, column, group)}"
-            for group in self.groups
+            for group in self._groups_of(column.table)
             for field in group.column.values()
             if f"{group.name}:{field.name}" in column.annotations
         ]
@@ -802,7 +829,7 @@ can be compared by it; a number says it is used in several roles.</p>
     def _own(self, table: Table) -> str:
         """Write a card for each of a project's own groups of fields."""
         cards = []
-        for group in self.groups:
+        for group in self._groups_of(table):
             rows = _join(
                 f"<dt>{_e(field.title)}</dt>"
                 f"<dd>{self._own_value(field, table, group)}"
@@ -1043,7 +1070,10 @@ holds what each one means.</p></div></header>
             "title": words.title(table),
             "kind": str(table.role or "").lower(),
             "description": table.description,
-            "folder": project.folder(table).path if project else "",
+            "folder": project.folder(table).path
+            if project and not table.is_imported
+            else "",
+            "shared_from": table.origin,
             "draft": self._is_draft(table),
             "physical_name": table.physical,
             "grain": table.grain_statement,
@@ -1083,6 +1113,11 @@ class _Bound:
 
         self.uri = uri
         self.mappings = Mappings()
+
+
+def page_of(table: Table) -> str:
+    """Say where a table's page is in the site."""
+    return f"tables/{_slug(table.name)}.html"
 
 
 def preview(model: Model, shown: Table | Enumeration | Folder) -> str:
