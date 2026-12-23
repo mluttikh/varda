@@ -6,6 +6,7 @@ these tests hold is what somebody trying the format sees.
 
 from __future__ import annotations
 
+import difflib
 import html.parser
 import http.client
 import json
@@ -24,6 +25,7 @@ from varda.project import (
     editor,
     fields,
     load,
+    merge,
     reader,
     schema,
     server,
@@ -122,8 +124,10 @@ def test_the_table_in_the_docs_works(project: pathlib.Path) -> None:
     page = (EXAMPLES.parent / "docs" / "table-files.md").read_text(
         encoding="utf-8"
     )
+    blocks = [part.split("```")[0] for part in page.split("```yaml\n")[1:]]
     table, folder, policy = (
-        part.split("```")[0] for part in page.split("```yaml\n")[1:4]
+        next(b for b in blocks if b.startswith(first))
+        for first in ("fact:", "title:", "requirements:")
     )
     wanted = files.parse(pathlib.Path("varda.yaml"), policy).data
     groups = load(project).groups
@@ -441,7 +445,7 @@ def policy(root: pathlib.Path, said: dict[str, object]) -> None:
     """Replace what the project asks for."""
     path = root / "varda.yaml"
     text = path.read_text(encoding="utf-8")
-    path.write_text(files.replace(text, "requirements", said), encoding="utf-8")
+    path.write_text(merge.replace(text, "requirements", said), encoding="utf-8")
 
 
 def test_a_table_gets_what_its_folder_says() -> None:
@@ -562,12 +566,12 @@ def test_what_is_optional_may_be_left_out(
 
 def test_replacing_a_section_keeps_the_comments() -> None:
     text = (LOGISTICS / "varda.yaml").read_text(encoding="utf-8")
-    new = files.replace(text, "requirements", {"table": {"means": "optional"}})
+    new = merge.replace(text, "requirements", {"table": {"means": "optional"}})
     lines = [x for x in text.splitlines() if x.startswith("#")]
     assert lines == [x for x in new.splitlines() if x.startswith("#")]
     data = files.parse(pathlib.Path("varda.yaml"), new).data
     assert data["requirements"] == {"table": {"means": "optional"}}
-    gone = files.replace(text, "requirements", {})
+    gone = merge.replace(text, "requirements", {})
     data = files.parse(pathlib.Path("varda.yaml"), gone).data
     assert "requirements" not in data
     assert "vocabulary" in data
@@ -592,6 +596,9 @@ def test_opening_and_saving_changes_nothing(file: str) -> None:
     text = (LOGISTICS / file).read_text(encoding="utf-8")
     given = editor.Editor(LOGISTICS).table(file)
     through = json.loads(json.dumps(given["data"]))
+    found = editor.Editor(LOGISTICS).preview(file, through, file)
+    assert found["text"] == text
+    # The same goes for one that is written from nothing.
     found = editor.Editor(LOGISTICS).preview(file, through)
     assert found["text"] == text
 
@@ -747,29 +754,6 @@ def test_the_commands(
     assert "is not a project" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(
-    ("command", "instead"),
-    [
-        (["bind", "fix", "."], "`varda check` names each retired term"),
-        (["bind", "suggest", ".", "--apply"], "`varda edit` proposes"),
-        (["bind", "enums"], "`varda edit` fills in a code list"),
-        (["bind", "pull", "acme", "new.json"], "put the new digest where"),
-    ],
-)
-def test_what_writes_linkml_says_so(
-    project: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    command: list[str],
-    instead: str,
-) -> None:
-    """A command that is not made for table files yet names what is."""
-    monkeypatch.chdir(project)
-    assert cli.main(command) == cli.EXIT_USAGE
-    assert instead in capsys.readouterr().err
-    assert not said(project)
-
-
 def test_schema_leaves_an_editors_settings_alone(
     project: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -828,12 +812,144 @@ def test_saving_keeps_the_comment_a_file_opens_with(
     path.write_text(f"# Ask Transport first.\n{text}", encoding="utf-8")
     edit = editor.Editor(project)
     given = edit.table(CARRIER)
-    assert not given["comments"]
     given["data"]["description"] = "Somebody who moves shipments."
     edit.save(CARRIER, given["data"], given["hash"])
     after = path.read_text(encoding="utf-8")
     assert after.startswith("# Ask Transport first.\ndimension: Carrier\n")
     assert "Somebody who moves shipments." in after
+
+
+COMMENTED = """\
+# Ask Transport first.
+
+fact: Parcel  # one box
+grain_columns: [parcel_no]
+
+# --- who ---
+
+dimensions:
+  # The one who pays.
+  sender: {to: Party, means: acmeo:hasShipper}
+  day: Date  # local time
+
+  # --- where ---
+
+  # Not the driver.
+  carrier:
+    to: Carrier  # as booked
+    # Said by Transport.
+    title: Haulier
+degenerate_dimensions:
+    parcel_no: code # on the label
+    # Ends the list.
+measures:
+  weight:
+    type: decimal(12,1)
+    unit: kg
+    additivity: additive
+    # In a sentence.
+    description: >-
+      The weight
+      of the box.
+  # Still to do: volume.
+examples:
+  # A small one.
+  - {parcel_no: A1, weight: 1}
+  - {parcel_no: A2, weight: 2}  # heavier
+# The end.
+"""
+
+
+def comments(text: str) -> list[str]:
+    return [
+        line[line.index("#") :] for line in text.splitlines() if "#" in line
+    ]
+
+
+def lines_changed(before: str, after: str) -> list[str]:
+    found = difflib.ndiff(before.splitlines(), after.splitlines())
+    return [line for line in found if line[0] in "+-"]
+
+
+def test_a_change_leaves_every_other_line_alone() -> None:
+    data = files.parse(pathlib.Path(), COMMENTED).data
+    assert merge.update(COMMENTED, data) == COMMENTED
+    data["dimensions"]["carrier"]["title"] = "Carrier"
+    data["measures"]["weight"]["unit"] = "g"
+    data["grain_columns"] = ["parcel_no", "day"]
+    data["examples"][1] = {"parcel_no": "A2", "weight": 3}
+    first = {"fact": "Parcel", "fact_type": "transaction"}
+    data = {**first, **data}
+    assert lines_changed(COMMENTED, merge.update(COMMENTED, data)) == [
+        "+ fact_type: transaction",
+        "- grain_columns: [parcel_no]",
+        "+ grain_columns: [parcel_no, day]",
+        "-     title: Haulier",
+        "+     title: Carrier",
+        "-     unit: kg",
+        "+     unit: g",
+        "-   - {parcel_no: A2, weight: 2}  # heavier",
+        "+   - {parcel_no: A2, weight: 3}  # heavier",
+    ]
+
+
+def test_an_entry_takes_its_comments_along() -> None:
+    """Up and down, and away; what is about others stays."""
+    data = files.parse(pathlib.Path(), COMMENTED).data
+    was = data["dimensions"]
+    data["dimensions"] = {n: was[n] for n in ("carrier", "sender", "day")}
+    new = merge.update(COMMENTED, data)
+    assert sorted(comments(new)) == sorted(comments(COMMENTED))
+    assert "  # Not the driver.\n  carrier:\n" in new
+    assert "  # The one who pays.\n  sender:" in new
+    del data["dimensions"]["carrier"]
+    del data["examples"][0]
+    gone = set(comments(COMMENTED)) - set(comments(merge.update(new, data)))
+    assert gone == {
+        "# Not the driver.",
+        "# as booked",
+        "# Said by Transport.",
+        "# A small one.",
+    }
+
+
+def test_a_value_in_another_form_keeps_its_comments() -> None:
+    data = files.parse(pathlib.Path(), COMMENTED).data
+    data["dimensions"]["carrier"] = "Carrier"
+    data["dimensions"]["day"] = {"to": "Date", "title": "Day"}
+    data["degenerate_dimensions"]["parcel_no"] = {"type": "text(9)"}
+    data["measures"]["weight"]["description"] = "Its weight."
+    new = merge.update(COMMENTED, data)
+    assert files.parse(pathlib.Path(), new).data == data
+    assert sorted(comments(new)) == sorted(comments(COMMENTED))
+
+
+@pytest.mark.parametrize("file", table_files())
+def test_no_comment_is_lost_wherever_it_is(
+    project: pathlib.Path, file: str
+) -> None:
+    """Above and beside each line, through any one change in the form."""
+    path = project / file
+    lines = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines()):
+        pad = line[: len(line) - len(line.lstrip())]
+        folded = line.endswith(">-") or ":" not in line
+        lines += [f"{pad}# above {n}"] if ":" in line else []
+        lines += [line if folded else f"{line}  # beside {n}"]
+    text = "\n".join(lines) + "\n"
+    path.write_text(text, encoding="utf-8")
+    edit = editor.Editor(project)
+    given = edit.table(file)
+    data = given["data"]
+    assert edit.preview(file, data, file)["text"] == text
+    data["description"] = "Another one."
+    for section in ("dimensions", "attributes", "measures", "values"):
+        for _, details in data.get(section, []):
+            details["title"] = "Another title"
+    found = edit.preview(file, data, file)
+    assert sorted(comments(found["text"])) == sorted(comments(text))
+    edit.save(file, data, given["hash"])
+    assert path.read_text(encoding="utf-8") == found["text"]
 
 
 def test_saving_over_somebody_elses_change_is_refused(
@@ -1678,6 +1794,226 @@ def test_a_model_with_imports_says_what_became_of_them(
     model = str(tmp_path / "mart.yaml")
     assert cli.main(["convert", model, "--out", str(out)]) == 0
     assert "left behind  the import of core.yaml" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# Following the vocabulary
+# ---------------------------------------------------------------------------
+
+ACME = "https://example.org/acme/def/"
+MODES = "codes/transport_mode_code.yaml"
+
+
+@pytest.fixture
+def release(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Write the next release: renames, a term replaced, and a new code."""
+    text = (LOGISTICS / "meaning/acme.digest.json").read_text(encoding="utf-8")
+    digest = json.loads(text)
+    digest["ontology"]["version"] = "1.5.0"
+    found = {e["iri"]: e for e in digest["entities"]}
+
+    def copied(old: str, new: str, **more: object) -> None:
+        digest["entities"].append(
+            {**found[ACME + old], "iri": ACME + new, **more}
+        )
+
+    for old, new in (
+        ("ontology/Carrier", "ontology/TransportCompany"),
+        ("rail-transport", "train-transport"),
+    ):
+        copied(old, new)
+        found[ACME + old].update(
+            status="deprecated", replacedBy=[ACME + new], renamed=True
+        )
+    found[ACME + "sea-transport"].update(
+        status="deprecated", replacedBy=[ACME + "air-transport"]
+    )
+    found[ACME + "ontology/Party"].update(
+        status="deprecated", replacedBy=[ACME + "ontology/Shipment"]
+    )
+    codes = [{"code": "BARGE", "system": ACME + "transport-codes"}]
+    copied("road-transport", "barge", name={"en": "Barge"}, notations=codes)
+    path = tmp_path / "release.json"
+    path.write_text(json.dumps(digest), encoding="utf-8")
+    return path
+
+
+def test_a_new_release_is_pinned_with_its_codes(
+    project: pathlib.Path,
+    release: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The digest, the setting and the code list change; nothing else does."""
+    change(project, MODES, "  RAIL:", "  # By train.\n  RAIL:")
+    before = everything(project)
+    monkeypatch.chdir(project / "tables")
+    assert cli.main(["bind", "pull", "acme", str(release)]) == 0
+    out = capsys.readouterr().out
+    assert "acmeo:Carrier was renamed to acmeo:TransportCompany" in out
+    assert "+ BARGE Barge" in out
+    after = everything(project)
+    changed = {rel for rel in after if after[rel] != before[rel]}
+    assert changed == {"varda.yaml", MODES}
+    assert lines_changed(before["varda.yaml"], after["varda.yaml"]) == [
+        "-   pinned: {acme: meaning/acme.digest.json}",
+        "+   pinned: {acme: meaning/acme-1.5.0.digest.json}",
+    ]
+    assert after[MODES].endswith(
+        "  # By train.\n"
+        "  RAIL: {title: Rail, means: acme:train-transport}\n"
+        "  AIR: {title: Air, means: acme:air-transport}\n"
+        "  BARGE: {title: Barge, means: acme:barge}\n"
+    )
+    assert [p.name for p in (project / "meaning").iterdir()] == [
+        "acme-1.5.0.digest.json"
+    ]
+    assert cli.main(["bind", "pull", "acme", str(release)]) == 0
+    assert "pinned already" in capsys.readouterr().out
+
+
+def test_a_list_that_differed_is_left_by_a_pull(
+    project: pathlib.Path, release: pathlib.Path
+) -> None:
+    change(
+        project, MODES, "  AIR: {title: Air, means: acme:air-transport}\n", ""
+    )
+    before = (project / MODES).read_text(encoding="utf-8")
+    where = ["--model", str(project)]
+    assert cli.main(["bind", "pull", "acme", str(release), *where]) == 0
+    assert (project / MODES).read_text(encoding="utf-8") == before
+    # Until somebody asks for it.
+    assert cli.main(["bind", "enums", *where]) == 0
+    text = (project / MODES).read_text(encoding="utf-8")
+    assert "  AIR: {title: Air transport, means: acme:air-transport}" in text
+
+
+def test_a_code_nobody_else_knows_stays(
+    project: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = (project / MODES).read_text(encoding="utf-8")
+    text = text.replace(", means: acme:road-transport", "")
+    text = text.replace("acme:sea-transport", "acme:rail-transport")
+    (project / MODES).write_text(f"{text}  PIPE: Pipeline\n", encoding="utf-8")
+    assert cli.main(["bind", "enums", "--model", str(project)]) == 0
+    out = capsys.readouterr().out
+    assert "PIPE is not a code of acme:transport-mode" in out
+    assert "SEA means acme:rail-transport, and is the code of" in out
+    after = (project / MODES).read_text(encoding="utf-8")
+    assert "  PIPE: Pipeline\n" in after
+    assert "ROAD: {title: Road, means: acme:road-transport}" in after
+
+
+def test_a_code_list_is_made_from_a_term(
+    project: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    where = ["--model", str(project)]
+    enums = ["bind", "enums", "acme:transport-mode", *where]
+    assert cli.main([*enums, "--name", "Mode"]) == 1
+    assert "TransportModeCode is the code list of" in capsys.readouterr().err
+    given = (project / MODES).read_text(encoding="utf-8")
+    (project / MODES).unlink()
+    assert cli.main(enums) == 0
+    assert "`type: TransportModeCode`" in capsys.readouterr().out
+    made = files.parse(
+        pathlib.Path(), (project / MODES).read_text(encoding="utf-8")
+    ).data
+    was = files.parse(pathlib.Path(), given).data
+    assert set(made["values"]) == set(was["values"])
+    assert not said(project)
+    # One that is there without a term gets it.
+    (project / MODES).write_text(
+        re.sub(r",? ?means: [\w:-]+\n?", "", given), encoding="utf-8"
+    )
+    assert cli.main([*enums, "--name", "TransportModeCode"]) == 0
+    text = (project / MODES).read_text(encoding="utf-8")
+    assert files.parse(pathlib.Path(), text).data == was
+    assert cli.main(["bind", "enums", "acme:nothing", *where]) == 1
+    assert cli.main(["bind", "enums", "--name", "X", *where]) == cli.EXIT_USAGE
+
+
+def test_retired_terms_are_followed(
+    project: pathlib.Path,
+    release: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A rename always, a replacement when asked, and only after `means:`."""
+    change(
+        project, CARRIER, "means: acmeo:Carrier", "means: acmeo:Carrier  # !"
+    )
+    add(project, CARRIER, "# Was acmeo:Carrier.")
+    where = ["--model", str(project)]
+    assert cli.main(["bind", "pull", "acme", str(release), *where]) == 0
+    before = everything(project)
+    assert cli.main(["bind", "fix", str(project), "--dry-run"]) == 1
+    assert everything(project) == before
+    capsys.readouterr()
+    assert cli.main(["bind", "fix", str(project)]) == 0
+    out = capsys.readouterr().out
+    assert "party.yaml:5 means: acmeo:Party is deprecated; use" in out
+    after = everything(project)
+    assert lines_changed(before[CARRIER], after[CARRIER]) == [
+        "- means: acmeo:Carrier  # !",
+        "+ means: acmeo:TransportCompany  # !",
+    ]
+    assert [r for r in after if after[r] != before[r]] == [CARRIER]
+    assert cli.main(["bind", "fix", str(project), "--replaced"]) == 0
+    assert "means: acmeo:Shipment" in everything(project)[PARTY]
+    assert cli.main(["bind", "fix", str(project), "--dry-run"]) == 0
+
+
+def test_a_proposal_is_written_where_it_belongs(
+    project: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = everything(project)
+    change(project, SHIPMENT, ", means: acmeo:hasCarrier}", "}")
+    change(project, CARRIER, "means: acmeo:Carrier\n", "")
+    suggest = ["bind", "suggest", str(project)]
+    assert cli.main(suggest) == 0
+    assert "Carrier: means: acmeo:Carrier" in capsys.readouterr().out
+    assert cli.main([*suggest, "--accept", "Nobody"]) == cli.EXIT_USAGE
+    assert cli.main([*suggest, "--accept", "Carrier"]) == 0
+    after = everything(project)
+    assert after[CARRIER] == before[CARRIER]
+    assert after[SHIPMENT] != before[SHIPMENT]
+    assert cli.main([*suggest, "--apply"]) == 0
+    text = (project / SHIPMENT).read_text(encoding="utf-8")
+    assert "carrier: {to: Carrier, means: acmeo:hasCarrier}" in text
+
+
+def test_a_shared_vocabulary_is_pulled_where_it_is(
+    mart: pathlib.Path,
+    release: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pull = ["bind", "pull", "acme", str(release), "--model"]
+    assert cli.main([*pull, str(mart)]) == 1
+    assert "pinned in ../conformed, so pull it there" in capsys.readouterr().err
+    assert cli.main([*pull, str(mart.parent / "conformed")]) == 0
+    capsys.readouterr()
+    assert cli.main(["bind", "fix", str(mart)]) == 0
+    assert "../conformed uses retired terms too" in capsys.readouterr().out
+
+
+def test_where_the_releases_are_is_a_setting(
+    project: pathlib.Path,
+    release: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pull = ["bind", "pull", "acme", "1.5.0", "--model", str(project)]
+    assert cli.main(pull) == 1
+    assert "releases: {acme: 'github:OWNER/REPO'}" in capsys.readouterr().err
+    address = f"'{release.parent.as_uri()}/{{version}}.json'"
+    release.rename(release.with_name("1.5.0.json"))
+    change(
+        project,
+        "varda.yaml",
+        "  standard: [rdfs",
+        f"  releases: {{acme: {address}}}\n  standard: [rdfs",
+    )
+    assert not said(project)
+    assert cli.main(pull) == 0
+    assert "pinned acme 1.5.0" in capsys.readouterr().out
 
 
 @pytest.fixture

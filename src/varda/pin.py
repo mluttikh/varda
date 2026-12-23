@@ -36,7 +36,7 @@ from . import bind
 from .bind import BindError, Digest
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from .registry import Config
     from .snapshot import Model
@@ -150,11 +150,19 @@ class Pulled:
     unchanged: bool
 
 
-def pull(config: Config, name: str, source: str) -> Pulled:
+def pull(
+    config: Config,
+    name: str,
+    source: str,
+    point: Callable[[str, str, str | None, str], str | None] | None = None,
+) -> Pulled:
     """Fetch a digest, write it beside the one it replaces, and pin it.
 
     Nothing is written until the digest has been fetched and read, and the
     edited ``varda.toml`` read back; a failure leaves the package as it was.
+
+    ``point`` edits a config file that is not TOML: from its text, the name,
+    the path written before and the new one, to the new text.
     """
     if config.path is None:
         msg = "no varda.toml; make one beside the model, then pull again"
@@ -185,14 +193,9 @@ def pull(config: Config, name: str, source: str) -> Pulled:
 
     relative = path.relative_to(config.path.parent).as_posix()
     written = settings.written.get(name) if settings else None
-    edited = _pinned_text(
-        config.path.read_text(encoding="utf-8"), name, written, relative
-    )
-    try:
-        found = tomllib.loads(edited)["bind"]["ontologies"][name]
-    except (tomllib.TOMLDecodeError, KeyError, TypeError):
-        found = None
-    if found != relative:
+    before = config.path.read_text(encoding="utf-8")
+    edited = (point or _in_toml)(before, name, written, relative)
+    if edited is None:
         msg = (
             f"{config.where}: could not pin {name} in [bind] ontologies; "
             f'set {name} = "{relative}" there by hand'
@@ -207,6 +210,18 @@ def pull(config: Config, name: str, source: str) -> Pulled:
         pinned.unlink()
         removed = pinned
     return Pulled(name, new, old, path, removed, unchanged=False)
+
+
+def _in_toml(
+    text: str, name: str, written: str | None, relative: str
+) -> str | None:
+    """Pin a digest in ``varda.toml``; ``None`` if it does not read back."""
+    edited = _pinned_text(text, name, written, relative)
+    try:
+        found = tomllib.loads(edited)["bind"]["ontologies"][name]
+    except (tomllib.TOMLDecodeError, KeyError, TypeError):
+        return None
+    return edited if found == relative else None
 
 
 def _pinned_text(

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import pathlib
 import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
@@ -16,12 +17,20 @@ from typing import TYPE_CHECKING, Any
 from varda import api, bind, suggest
 from varda.snapshot import Place, Table
 
-from . import changes, columns, fields, reader, schema, site, source, words
+from . import (
+    changes,
+    columns,
+    fields,
+    merge,
+    reader,
+    schema,
+    site,
+    source,
+    words,
+)
 from .source import Problem
 
 if TYPE_CHECKING:
-    import pathlib
-
     from .fields import Field
 
 _NAME = "[a-z][a-z0-9_]*"
@@ -305,7 +314,6 @@ class Editor:
             "file": file,
             "data": _open(doc.data),
             "hash": _hash(doc.text),
-            "comments": source.has_comments(doc.text),
             "readable": not doc.problems,
         }
 
@@ -321,11 +329,20 @@ class Editor:
 
     # --- what it would be --------------------------------------------------
 
-    def preview(self, file: str, data: Mapping[str, Any]) -> dict[str, Any]:
-        """Say what a file would be with this in it, and what is wrong."""
+    def preview(
+        self, file: str, data: Mapping[str, Any], was: str | None = None
+    ) -> dict[str, Any]:
+        """Say what a file would be with this in it, and what is wrong.
+
+        ``was`` is the file the form was filled from, if there is one yet.
+        """
         self._path(file)
         plain, twice = _close(data)
-        text = source.write(plain)
+        old = self._path(was) if was else None
+        text = _written(
+            old.read_text(encoding="utf-8") if old and old.is_file() else "",
+            plain,
+        )
         project = self._with(file, text)
         model = project.model
         table = next(
@@ -394,7 +411,7 @@ class Editor:
 
     def _settings(self, said: Mapping[str, Any]) -> str:
         text = (self.root / reader.PROJECT).read_text(encoding="utf-8")
-        return source.replace(text, "requirements", _trim(said))
+        return merge.replace(text, "requirements", _trim(said))
 
     # --- saving ------------------------------------------------------------
 
@@ -419,10 +436,10 @@ class Editor:
         if path.exists() and (opened is None or old != path):
             msg = f"there already is a file {file}; choose another name"
             raise EditError(msg)
-        header = ""
+        before = ""
         if opened is not None:
-            header = source.header_of(_unchanged(old, was or file, opened))
-        text = source.write(plain, header)
+            before = _unchanged(old, was or file, opened)
+        text = _written(before, plain)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         if old != path and opened is not None:
@@ -739,6 +756,27 @@ def _close(
         at = last.index("attributes") + 1 if "attributes" in last else 0
         last.insert(at, "dimensions")
     return {k: plain[k] for k in (*first, *own, *last)}, problems
+
+
+def rewritten(before: str, data: Mapping[str, Any]) -> str:
+    """Write a file's data over its text, as saving it in the form does."""
+    return _written(before, _close(_open(data))[0])
+
+
+def _written(before: str, plain: dict[str, Any]) -> str:
+    """Write what the form holds over what the file had."""
+    had = source.parse(pathlib.Path(), before).data
+    for section, short in ENTRIES.items():
+        old, new = had.get(section), plain.get(section)
+        if isinstance(old, Mapping) and isinstance(new, Mapping):
+            # The form gives `code` for `{type: code}`, which says the same.
+            plain[section] = {
+                name: old[name]
+                if name in old and old[name] == {short: details}
+                else details
+                for name, details in new.items()
+            }
+    return merge.update(before, plain)
 
 
 def _trim(value: Any) -> Any:

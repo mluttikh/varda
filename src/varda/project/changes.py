@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from . import fields, reader, source, words
+from . import fields, merge, reader, source, words
 from .shared import clashes
 
 if TYPE_CHECKING:
@@ -109,11 +109,11 @@ def rename(project: Project, file: str, name: str, title: str) -> Change:
     if doc is None or not old:
         msg = f"there is no table in {file}"
         raise ChangeError(msg)
-    _free(project, file, kind, name)
+    free(project, file, kind, name)
     text = source.put(doc.text, (kind,), name) if name != old else doc.text
     shown = title if title and title != words.spoken(name) else ""
     if shown != str(doc.data.get("title") or ""):
-        text = source.replace(text, "title", shown, after=kind)
+        text = merge.replace(text, "title", shown, after=kind)
     # The file goes by the table's name, unless somebody chose another.
     folder, _, own = file.rpartition("/")
     to = file
@@ -138,7 +138,7 @@ def rename(project: Project, file: str, name: str, title: str) -> Change:
     return change
 
 
-def _free(project: Project, file: str, kind: str, name: str) -> None:
+def free(project: Project, file: str, kind: str, name: str) -> None:
     """Refuse a name that is no name, or that something else has."""
     if _NAME.fullmatch(name) is None:
         msg = "give it a name of letters and digits, starting with a letter"
@@ -213,7 +213,7 @@ def rename_folder(project: Project, path: str, name: str, title: str) -> str:
     text = doc.text if doc else ""
     if shown != str((doc.data if doc else {}).get("title") or ""):
         text = (
-            source.replace(text, "title", shown, after="")
+            merge.replace(text, "title", shown, after="")
             if doc
             else source.write({"title": shown})
         )
