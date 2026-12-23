@@ -128,7 +128,11 @@ def rename(project: Project, file: str, name: str, title: str) -> Change:
         now = to if rel == file else rel
         new = change.texts.get(now, project.tables[rel].text)
         for path in paths:
-            new = source.put(new, path, name)
+            said = project.tables[rel].data
+            for step in path:
+                said = said.get(step, "") if isinstance(said, dict) else said
+            # A code list keeps the width it was given: ``Mode(20)``.
+            new = source.put(new, path, str(said).replace(old, name, 1))
         change.texts[now] = new
         if rel != file:
             change.users.append(title_of(project, rel))

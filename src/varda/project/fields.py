@@ -17,6 +17,8 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Any
 
+from varda.analysis import number
+
 from . import source
 from .source import Path, Problem
 
@@ -123,6 +125,9 @@ UNIT_KEYS = (
     "ucum_code",
     "abbreviation",
     "descriptive_name",
+    "iec61360code",
+    "has_quantity_kind",
+    "derivation",
     "exact_mappings",
 )
 
@@ -650,6 +655,8 @@ def _is_number(
     value: Any, declared: Field, path: Path, names: Names, table: Any
 ) -> Iterator[Problem]:
     whole = declared.type == "integer"
+    if not whole and isinstance(value, str) and number(value) is not None:
+        return  # Quoted, for a number that a float would round.
     if isinstance(value, bool) or not isinstance(
         value, int if whole else (int, float)
     ):
@@ -709,10 +716,12 @@ def _is_datatype(
     known = [*DATATYPES, *names.types]
     if base not in known:
         yield Problem(path, _not_one_of(base, known, "a type"))
-    elif first and base not in {"text", "decimal"}:
+    elif first and base in {*DATATYPES} - {"text", "uri", "decimal"}:
         yield Problem(path, f"{base} takes no length")
-    elif second and base == "text":
-        yield Problem(path, "text takes one length, as in text(20)")
+    elif first and base in names.given:
+        yield Problem(path, f"{base} has its length where it is named")
+    elif second and base != "decimal":
+        yield Problem(path, f"{base} takes one length, as in {base}(20)")
 
 
 def _is_dimension(
@@ -814,7 +823,7 @@ def _said_elsewhere(
     if isinstance(whole, Mapping) and whole.keys() & {"wanted", "nothing"}:
         out.add("means")  # why the table has no term holds for what is in it
     typed = str(details.get("type"))
-    if typed in names.bound:
+    if typed.partition("(")[0] in names.bound:
         out.add("means")  # its codes have a meaning
     out |= set(names.given.get(typed, ()))
     base = typed.partition("(")[0]

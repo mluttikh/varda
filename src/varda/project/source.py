@@ -13,6 +13,7 @@ import re
 import textwrap
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 import yaml
@@ -349,7 +350,7 @@ def _flat(value: Any, *, small: bool = True) -> str | None:
         if any(isinstance(v, Mapping) for v in value):
             return None if value else "[]"
         return "[" + ", ".join(_inline(v) for v in value) + "]"
-    if isinstance(value, str) and "\n" in value:
+    if small and isinstance(value, str) and "\n" in value:
         return None
     return _text(value)
 
@@ -367,6 +368,9 @@ def _text(value: Any) -> str:
         return "null"
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, float):
+        # In full: `1e-06` is a word to some readers of YAML.
+        return format(Decimal(repr(value)), "f")
     if not isinstance(value, str) or _DATE.fullmatch(value):
         return str(value)
     text = " ".join(value.split())

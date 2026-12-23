@@ -100,7 +100,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
     _write(out, files)
     print(f"wrote {len(files)} files to {out}")
     for what in left:
-        print(f"left behind  {what}")
+        print(what)
     return EXIT_OK
 
 

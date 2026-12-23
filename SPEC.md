@@ -63,8 +63,8 @@ reason the core can stay small enough to be correct.
 | `project/` | ~8720 | **A prototype.** Table files, the other way to write a model: reading and checking them (`source`, `fields`, `reader`, `checks`), writing them from a LinkML model (`convert`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). See `docs/table-files.md`. |
 | `cli.py` | ~1095 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
 
-**25,039 lines of source**: 16,925 of code, 3,631 of docstrings, 1,222 of
-comment, 3,261 blank. The prose share is deliberate and is house style —
+**25,354 lines of source**: 17,188 of code, 3,654 of docstrings, 1,230 of
+comment, 3,282 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 

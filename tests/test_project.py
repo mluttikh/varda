@@ -1793,7 +1793,138 @@ def test_a_model_with_imports_says_what_became_of_them(
     out = tmp_path / "out"
     model = str(tmp_path / "mart.yaml")
     assert cli.main(["convert", model, "--out", str(out)]) == 0
-    assert "left behind  the import of core.yaml" in capsys.readouterr().out
+    assert "copied: the tables of core.yaml" in capsys.readouterr().out
+
+
+HARD = """
+id: https://example.org/m
+name: m
+imports: [varda, linkml:types]
+default_range: string
+types:
+  money: {typeof: decimal}
+enums:
+  Transport_Mode:
+    permissible_values:
+      ROAD: {close_mappings: [skos:Concept]}
+      RAIL: {}
+classes:
+  dim_thing:
+    description: A thing.
+    annotations: {varda:role: DIMENSION, varda:scd: TYPE_2}
+    unique_keys:
+      code: {unique_key_slots: [thing_code, vf]}
+      ref: {unique_key_slots: [source_ref, vf]}
+    attributes:
+      thing_key:
+        range: integer
+        required: true
+        description: |-
+          Made by the loader,
+          and by nobody else.
+        annotations: {varda:role: SURROGATE_KEY}
+      thing_code:
+        required: true
+        annotations: {varda:role: NATURAL_KEY, varda:max_length: 9}
+      source_ref:
+        required: true
+        annotations: {varda:role: ATTRIBUTE, varda:max_length: 9}
+      Mode:
+        range: Transport_Mode
+        annotations: {varda:role: ATTRIBUTE, varda:max_length: 10}
+      price:
+        range: money
+        minimum_value: "-0.000001"
+        maximum_value: "99999999999999.99"
+        annotations:
+          {varda:role: ATTRIBUTE, varda:precision: 18, varda:scale: 6,
+           acme:tier: gold}
+      since:
+        range: date
+        minimum_value: "2000-01-01"
+        annotations: {varda:role: ATTRIBUTE}
+      vf: {range: datetime, annotations: {varda:role: VERSION_START}}
+"""
+HARD_SETTINGS = """
+exempt = ["V707"]
+
+[severity]
+V807 = "info"
+
+[options]
+schema = "wh"
+
+[[extension]]
+name = "acme"
+prefix = "acme"
+profile = "acme.yaml"
+"""
+HARD_PROFILE = """
+id: https://example.org/acme
+name: acme
+prefixes: {acme: https://example.org/acme/}
+default_prefix: acme
+default_range: string
+enums:
+  Tier: {permissible_values: {gold: {description: The best.}, tin: {}}}
+classes:
+  Column:
+    annotations: {acme:applies_to: column}
+    attributes:
+      tier: {range: Tier, description: How good it is.}
+"""
+
+
+def test_nothing_is_lost_without_a_word(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every table comes out the same, and what does not come along is said."""
+    (tmp_path / "m.yaml").write_text(HARD, encoding="utf-8")
+    (tmp_path / "varda.toml").write_text(HARD_SETTINGS, encoding="utf-8")
+    (tmp_path / "acme.yaml").write_text(HARD_PROFILE, encoding="utf-8")
+    out = tmp_path / "out"
+    source_file = str(tmp_path / "m.yaml")
+    assert cli.main(["convert", source_file, "--out", str(out)]) == 0
+    said_so = capsys.readouterr().out
+    assert "changed: dim_thing.vf is called valid_from now" in said_so
+    assert "is still vf in the database" in said_so
+    assert "left behind: the minimum 2000-01-01 of dim_thing.since" in said_so
+    assert "left behind: the close mapping of Transport_Mode.ROAD" in said_so
+    assert said(out) == []
+
+    text = (out / "tables/thing.yaml").read_text(encoding="utf-8")
+    assert "dimension: Thing" in text
+    assert "mode: TransportMode(10)" in text
+    assert "Made by the loader, and by nobody else." in " ".join(text.split())
+    assert "type: money" in text
+    settings = (out / "varda.yaml").read_text(encoding="utf-8")
+    assert "money: decimal(18,6)" in settings
+    assert "skip: [V707]" in settings
+
+    before = api.generate(api.load(tmp_path / "m.yaml")).artifacts
+    after = api.generate(api.load(out)).artifacts
+
+    def lines(sql: str) -> list[str]:
+        """Read what the statements say, in whatever order they say it."""
+        kept = [x.strip().rstrip(",") for x in sql.splitlines()]
+        return sorted(x for x in kept if x and not x.startswith("--"))
+
+    assert lines(before["sql/mart.sql"]) == lines(after["sql/mart.sql"])
+    assert '"mode" VARCHAR(10)' in after["sql/mart.sql"]
+    assert "99999999999999.99" in after["sql/mart.sql"]
+
+
+def test_a_code_list_keeps_its_width_when_it_is_renamed(
+    project: pathlib.Path,
+) -> None:
+    mode = "tables/transport/transport_mode.yaml"
+    change(project, mode, ": TransportModeCode", ": TransportModeCode(20)")
+    assert said(project) == []
+    edit = editor.Editor(project)
+    given = edit.table(MODES)["hash"]
+    edit.rename(MODES, "ModeCode", "Mode code", given)
+    text = (project / mode).read_text(encoding="utf-8")
+    assert "transport_mode_code: ModeCode(20)" in text
 
 
 # ---------------------------------------------------------------------------

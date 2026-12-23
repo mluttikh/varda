@@ -69,7 +69,7 @@ The other commands:
 | `varda site ~/varda-try --out out/site` | Writes the documentation site |
 | `varda generate ~/varda-try --out out/gen` | Writes the SQL and the rest, as for a LinkML model |
 | `varda codeowners ~/my-mart` | Has GitHub ask a table's owner to review its changes |
-| `varda convert model.yaml --out ~/my-mart` | Turns a LinkML model into table files, and names what it left behind |
+| `varda convert model.yaml --out ~/my-mart` | Turns a LinkML model into table files, and says what it changed or left behind |
 
 ## What is in the folder
 

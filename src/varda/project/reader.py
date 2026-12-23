@@ -420,10 +420,13 @@ def uses(data: Mapping[str, Any], name: str) -> list[Path]:
     for part, short in links.items():
         found = data.get(part)
         for key, details in found.items() if isinstance(found, Mapping) else ():
-            if details == name:
-                out.append((part, str(key)))
-            elif isinstance(details, Mapping) and details.get(short) == name:
-                out.append((part, str(key), short))
+            whole = isinstance(details, Mapping)
+            said = details.get(short) if whole else details
+            # A code list may have a width: ``type: TransportMode(20)``.
+            if str(said).partition("(")[0] == name:
+                out.append(
+                    (part, str(key), short) if whole else (part, str(key))
+                )
     for key, details in _section(data, "hierarchies", "path").items():
         flat = details.get("flattened_in")
         if isinstance(flat, Mapping) and flat.get("bridge") == name:
@@ -1134,7 +1137,7 @@ class _Reader:
         rng = fields.DATATYPES.get(base, (base, ""))[0]
         annotations: dict[str, Any] = {"varda:role": str(role)}
         annotations.update(extra or {})
-        if first and rng == "string":
+        if first and (enum is not None or rng in {"string", "uri"}):
             annotations["varda:max_length"] = int(first)
         if first and rng == "decimal":
             annotations["varda:precision"] = int(first)
