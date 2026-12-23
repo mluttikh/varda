@@ -1455,6 +1455,231 @@ def test_owners_need_a_repository_and_plain_names(
     assert "not in a git repository" in capsys.readouterr().err
 
 
+# ---------------------------------------------------------------------------
+# Sharing dimensions between projects
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def mart(project: pathlib.Path) -> pathlib.Path:
+    """Split the example: a mart, and the conformed dimensions beside it.
+
+    The mart is left without the types, the code lists and the vocabulary,
+    so it has those from the other project too.
+    """
+    conformed = project.parent / "conformed"
+    shutil.copytree(project, conformed)
+    for folder in ("transport", "warehousing"):
+        shutil.rmtree(conformed / "tables" / folder)
+    for folder in ("tables/shared", "codes", "meaning"):
+        shutil.rmtree(project / folder)
+    change(conformed, "varda.yaml", "Acme Logistics data mart", "Conformed")
+    path = project / "varda.yaml"
+    text = path.read_text(encoding="utf-8")
+    start, end = text.index("# Types you can"), text.index("# What each table")
+    text = f"{text[:start]}shared: [../conformed]\n{text[end:]}"
+    path.write_text(text[: text.index("# The vocabulary")], encoding="utf-8")
+    return project
+
+
+def test_a_shared_dimension_is_the_same_one(mart: pathlib.Path) -> None:
+    """The two together make what the one project did, file by file."""
+    assert not said(mart)
+    one = api.generate(api.load(LOGISTICS)).artifacts
+    assert api.generate(api.load(mart), strict=True).artifacts == one
+    party = api.load(mart).table("Party")
+    assert party is not None
+    assert party.origin == "../conformed"
+
+
+def test_only_what_is_used_comes_along(mart: pathlib.Path) -> None:
+    """And never a fact, nor what is wrong with what nobody uses."""
+    tables = mart.parent / "conformed" / "tables"
+    (tables / "unused.yaml").write_text("dimension: Unused\n", encoding="utf-8")
+    (tables / "sale.yaml").write_text("fact: Sale\n", encoding="utf-8")
+    model = api.load(mart)
+    assert model.table("Unused") is None
+    assert model.table("Sale") is None
+    assert not said(mart)
+    # A mart may have a fact of its own by that name, and use the dimension.
+    (mart / "tables" / "sale.yaml").write_text(
+        "fact: Sale\ndraft: true\n", encoding="utf-8"
+    )
+    assert not said(mart)
+    change(mart, SHIPMENT, "to: Carrier", "to: Unused")
+    found = said(mart)
+    assert any("../conformed/tables/unused.yaml:1" in f for f in found)
+
+
+def test_what_is_wrong_elsewhere_says_where(
+    mart: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With the file and the line, and it can be left to its owner."""
+    conformed = mart.parent / "conformed"
+    change(conformed, PARTY, "scd_type: 1", "scd_type: 9")
+    (found,) = said(mart)
+    assert found.startswith("error P001 ../conformed/tables/shared/party.yaml:")
+    (issue,) = [
+        i for i in api.check(api.load(mart)).issues if i.severity == "error"
+    ]
+    assert issue.origin == "../conformed"
+    assert cli.main(["check", str(mart)]) == 1
+    assert "../conformed" in capsys.readouterr().out
+    assert cli.main(["check", str(mart), "--skip-imported"]) == 0
+
+
+def test_a_shared_draft_cannot_be_used_yet(mart: pathlib.Path) -> None:
+    conformed = mart.parent / "conformed"
+    change(conformed, PARTY, "description:", "draft: true\ndescription:")
+    found = said(mart)
+    assert len(found) == 2  # shipper and consignee
+    assert all("Party is still a draft in ../conformed" in f for f in found)
+
+
+def test_one_name_is_one_dimension(mart: pathlib.Path) -> None:
+    path = mart / "tables" / "party.yaml"
+    path.write_text("dimension: Party\n", encoding="utf-8")
+    expected = "../conformed/tables/shared/party.yaml is Party already"
+    assert any(expected in f for f in said(mart))
+    path.unlink()
+    with pytest.raises(editor.EditError, match="is Party already"):
+        rename(mart, CARRIER, "Party", "Party")
+
+
+def test_a_prefix_is_one_vocabulary_in_both(mart: pathlib.Path) -> None:
+    """Otherwise a shared table would mean something else in the mart."""
+    add(mart, "varda.yaml", "prefixes: {acmeo: 'https://example.org/other#'}")
+    (found,) = [f for f in said(mart) if "the prefix" in f]
+    assert "acmeo stands for" in found
+    assert "in ../conformed and for https://example.org/other# here" in found
+
+
+def test_a_mart_does_not_need_the_same_metadata(mart: pathlib.Path) -> None:
+    """A shared table shows what its own project keeps of it."""
+    shutil.rmtree(mart / "fields")
+    path = mart / "varda.yaml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text[: text.index("# What each table")], encoding="utf-8")
+    for path in (mart / "tables").rglob("*.yaml"):
+        text = path.read_text(encoding="utf-8")
+        text = re.sub(
+            r"(?m)^(ownership|source|defaults):.*\n(  .*\n)*", "", text
+        )
+        path.write_text(text, encoding="utf-8")
+    assert not said(mart)
+    pages = site.build(api.load(mart))
+    assert "Customer care" in pages["tables/party.html"]
+
+
+def test_a_new_name_stays_in_its_own_project(mart: pathlib.Path) -> None:
+    conformed = mart.parent / "conformed"
+    before = everything(conformed)
+    rename(mart, CARRIER, "Haulier", "Haulier")
+    at = (SHIPMENT, "dimensions", "shipper")
+    rename_column(mart, at, "sender")
+    assert not said(mart)
+    assert everything(conformed) == before
+
+
+def test_sharing_goes_on_through_a_project(mart: pathlib.Path) -> None:
+    """Two ways to one project are one project, whichever is nearer."""
+    calendar = mart.parent / "calendar"
+    conformed = mart.parent / "conformed"
+    (calendar / "tables").mkdir(parents=True)
+    (calendar / "varda.yaml").write_text(
+        "name: calendar\ntypes: {name: text(9)}\nnaming: {dimension: cal_}\n",
+        encoding="utf-8",
+    )
+    text = (conformed / "tables/shared/date.yaml").read_text(encoding="utf-8")
+    text = re.sub(r"(?m)^(ownership|source|means): .*\n", "", text)
+    (calendar / "tables" / "date.yaml").write_text(text, encoding="utf-8")
+    (conformed / "tables/shared/date.yaml").unlink()
+    add(conformed, "varda.yaml", "shared: [../calendar]")
+    for given in ("[../conformed]", "[../conformed, ../calendar]"):
+        path = mart / "varda.yaml"
+        found = path.read_text(encoding="utf-8")
+        path.write_text(
+            re.sub(r"(?m)^shared: .*$", f"shared: {given}", found),
+            encoding="utf-8",
+        )
+        assert not said(mart)
+        date = api.load(mart).table("Date")
+        assert date is not None
+        # Its names are the ones its own project gives it.
+        assert (date.origin, date.physical) == ("../calendar", "cal_date")
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("../conformed", "list the folders"),
+        ("[../nowhere]", "there is no project in ../nowhere"),
+        ("[/srv/conformed]", "on this computer only"),
+        ("[3]", "write the folder"),
+        ("[.]", "shares from this project in turn"),
+    ],
+)
+def test_a_project_that_cannot_be_shared_from_is_said(
+    mart: pathlib.Path, given: str, expected: str
+) -> None:
+    change(mart, "varda.yaml", "[../conformed]", given)
+    assert any(expected in f for f in said(mart) if "varda.yaml" in f)
+
+
+def test_two_projects_that_share_with_each_other(mart: pathlib.Path) -> None:
+    add(mart.parent / "conformed", "varda.yaml", "shared: [../logistics]")
+    found = said(mart)
+    assert any("../logistics shares from this project" in f for f in found)
+
+
+def test_the_site_says_who_shares_a_table(mart: pathlib.Path) -> None:
+    pages = site.build(api.load(mart))
+    assert "Shared by Conformed" in pages["index.html"]
+    assert "Shared by Conformed" in pages["tables/party.html"]
+    # With the metadata its own project has for it.
+    assert "Customer care" in pages["tables/party.html"]
+    assert "Party" in pages["index.html"].split("Bus matrix")[1]
+    tables = json.loads(pages["model.json"])["tables"]
+    found = {t["name"]: t["shared_from"] for t in tables}
+    assert found["Party"] == "../conformed"
+    assert found["Shipment"] is None
+
+
+def test_the_form_offers_what_is_shared(mart: pathlib.Path) -> None:
+    edit = editor.Editor(mart)
+    given = edit.project()
+    assert "Party" not in {t["name"] for t in given["tables"]}
+    (party,) = [t for t in given["shared"] if t["name"] == "Party"]
+    assert party["by"] == "Conformed"
+    assert party["used"] is True
+    assert party["page"] == "tables/party.html"
+    codes = {c["name"] for c in given["types"]["codes"]}
+    assert "TransportModeCode" in codes
+    with pytest.raises(editor.EditError, match="not a file this editor"):
+        edit.table("../conformed/tables/shared/party.yaml")
+    found = edit.preview(SHIPMENT, edit.table(SHIPMENT)["data"])
+    assert not [f for f in found["findings"] if f["severity"] == "error"]
+    model = api.load(mart)
+    assert model.project is not None
+    offered = json.dumps(schema.build(model.project)["table"]["definitions"])
+    assert "Shared by ../conformed." in offered
+
+
+def test_a_model_with_imports_says_what_became_of_them(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = (EXAMPLES / "retail.yaml").read_text(encoding="utf-8")
+    (tmp_path / "core.yaml").write_text(text, encoding="utf-8")
+    (tmp_path / "mart.yaml").write_text(
+        "id: https://example.org/mart\nname: mart\nimports: [core]\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    model = str(tmp_path / "mart.yaml")
+    assert cli.main(["convert", model, "--out", str(out)]) == 0
+    assert "left behind  the import of core.yaml" in capsys.readouterr().out
+
+
 @pytest.fixture
 def running(project: pathlib.Path) -> Iterator[server.Server]:
     """Serve the editor on a free port."""

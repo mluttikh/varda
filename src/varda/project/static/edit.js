@@ -113,18 +113,22 @@
       { title: `No ${field.title.toLowerCase()}`, tables: tables.filter((t) => !t.shown[way]) }];
   };
 
+  // What another project shares is changed there, so it leads to its page.
+  const tableLink = (t) => (t.page ? h("a", { href: `/site/${t.page}`, target: "_blank", rel: "noopener" }, t.title) : h("a", { href: `#/${t.file}` }, t.title));
+
   const home = () => {
     S = null;
     bar();
-    const facts = P.tables.filter((t) => t.kind !== "dimension")
+    const lent = P.shared.filter((t) => t.used).map((t) => ({ ...t, folder: "" }));
+    const facts = [...P.tables, ...lent].filter((t) => t.kind !== "dimension")
       .sort((a, b) => a.folder.localeCompare(b.folder) || a.title.localeCompare(b.title));
     const used = new Set(facts.flatMap((f) => f.links));
-    const dims = P.tables.filter((t) => t.kind === "dimension" && used.has(t.name));
+    const dims = [...P.tables, ...lent].filter((t) => t.kind === "dimension" && used.has(t.name));
     const known = ways();
     const way = known.find(([w]) => w === recall("way", ""))?.[0] || known[0][0];
     const card = (t) =>
       h("li", { class: "card" },
-        h("a", { href: `#/${t.file}` }, t.title),
+        tableLink(t),
         h("p", {}, t.description),
         h("ul", { class: "badges" },
           t.kind && way !== "kind" ? h("li", {}, h("span", { class: `chip ${t.kind}` }, KIND_NAMES[t.kind])) : null,
@@ -144,10 +148,10 @@
           h("div", { class: "scroll" },
             h("table", { class: "matrix" },
               h("thead", {}, h("tr", {}, h("td"),
-                dims.map((d) => h("th", { scope: "col" }, h("span", {}, h("a", { href: `#/${d.file}` }, d.title)))))),
+                dims.map((d) => h("th", { scope: "col" }, h("span", {}, tableLink(d)))))),
               h("tbody", {}, facts.map((f) =>
                 h("tr", {},
-                  h("th", { scope: "row" }, h("a", { href: `#/${f.file}` }, f.title)),
+                  h("th", { scope: "row" }, tableLink(f)),
                   dims.map((d) => {
                     const n = f.links.filter((l) => l === d.name).length;
                     return h("td", {}, n
@@ -172,6 +176,8 @@
           h("div", { class: "chips", role: "group", "aria-labelledby": "by" }, known.map(([w, label]) =>
             h("button", { "aria-pressed": String(w === way), onclick: () => { remember("way", w); home(); } }, label)))),
         inGroups(way).map(section),
+        [...new Set(lent.map((t) => t.by))].map((by) => section({ title: `Shared by ${by}`, tables: lent.filter((t) => t.by === by),
+          about: "These are changed in their own project, and the same for everybody who uses them." })),
         P.codes.length ? section({ title: "Code lists", tables: P.codes }) : null));
   };
 
@@ -530,7 +536,9 @@
     columns: (f, at) => (f.name === "natural_key" ? chips(at, ["attributes"], true) : chips(at, ["dimensions", ownSection()])),
     column: (f, at) => select(at, [["", "None"], ...(S.data[ownSection()] || []).map(([n, d]) => [n, d.title || spoken(n)])]),
     dimension: (f, at) =>
-      select(at, [["", "Choose…"], ...P.tables.filter((t) => t.kind === "dimension").map((t) => [t.name, t.title])],
+      select(at, [["", "Choose…"], ...P.tables.filter((t) => t.kind === "dimension").map((t) => [t.name, t.title]),
+        ...[...new Set(P.shared.map((t) => t.by))].map((by) => ({ group: `Shared by ${by}`,
+          options: P.shared.filter((t) => t.by === by && t.kind === "dimension").map((t) => [t.name, t.title, t.description]) }))],
         { onchange: (e) => { at.set(e.target.value); later(400); } }),
     versions: (f, at) => toggles(at, P.versions.map((v) => [v, spoken(v)])),
     rows: (f, at) => rows(at),
@@ -762,7 +770,7 @@
     const [name, d] = pair;
     const type = String(d.type || "");
     const of = [...P.types.named, ...P.types.codes, ...P.types.base].find((t) => t.name === type.replace(/\(.*/, ""));
-    const dimension = P.tables.find((t) => t.name === d.to)?.title || d.to;
+    const dimension = [...P.tables, ...P.shared].find((t) => t.name === d.to)?.title || d.to;
     const parts = {
       dimensions: [dimension === (d.title || spoken(name)) ? "" : dimension],
       values: [d.title],

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from . import fields, reader, source, words
+from .shared import clashes
 
 if TYPE_CHECKING:
     import pathlib
@@ -142,6 +143,8 @@ def _free(project: Project, file: str, kind: str, name: str) -> None:
     if _NAME.fullmatch(name) is None:
         msg = "give it a name of letters and digits, starting with a letter"
         raise ChangeError(msg)
+    for wrong in clashes(project.shared, kind, name):
+        raise ChangeError(wrong.message)
     others = project.codes if kind == "codes" else project.tables
     for rel, other in others.items():
         if rel != file and kind_and_name(other.data)[1] == name:

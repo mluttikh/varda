@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from varda.snapshot import Model
 
     from .reader import Project
-    from .source import Path
+    from .source import Path, Problem
 
 RULES = RuleSet(tag="P")
 
@@ -45,7 +45,11 @@ def _label(path: Path) -> str:
 
 
 def place(project: Project, rel: str, path: Path, line: int = 0) -> Place:
-    """Point at a place in one of the project's files."""
+    """Point at a place in one of the files, another project's included."""
+    origin, doc = project.shared.files.get(rel, (None, None))
+    if doc is not None:
+        line = line or doc.line(path)
+        return Place(rel, line, path, _label(path), origin)
     if not line:
         docs = {
             **project.tables,
@@ -56,6 +60,28 @@ def place(project: Project, rel: str, path: Path, line: int = 0) -> Place:
         doc = docs.get(rel)
         line = doc.line(path) if doc is not None else 1
     return Place(file=rel, line=line, path=path, label=_label(path))
+
+
+def _in_use(model: Model) -> dict[str, list[Problem]]:
+    """Find what is wrong in other projects with what this model uses.
+
+    With its tables and code lists, and with the files that hold for all of
+    them. Not with a draft: using one is this project's mistake.
+    """
+    project = model.project
+    if project is None:
+        return {}
+    shared = project.shared
+    used = [shared.tables[t.name] for t in model.tables if t.is_imported]
+    used += [shared.codes[e.name] for e in model.enums if e.origin]
+    files = {lent.shown for lent in used if not lent.is_draft}
+    return {
+        shown: found
+        for origin, other in shared.projects.items()
+        for rel, found in other.problems.items()
+        if (shown := f"{origin}/{rel}") in files
+        or (used and rel not in other.tables and rel not in other.codes)
+    }
 
 
 def _aside(model: Model) -> frozenset[str]:
@@ -74,8 +100,9 @@ def _problems(model: Model, severity: str) -> Iterator[Finding]:
     project = model.project
     if project is None:
         return
-    for rel, found in project.problems.items():
-        if rel in _aside(model):
+    aside = _aside(model)
+    for rel, found in {**project.problems, **_in_use(model)}.items():
+        if rel in aside:
             continue
         for problem in found:
             if problem.severity == severity:
@@ -341,7 +368,7 @@ def reword(model: Model, issues: Iterable[Issue]) -> list[Issue]:
         return list(issues)
     broken = {
         (rel, problem.path)
-        for rel, found in project.problems.items()
+        for rel, found in {**project.problems, **_in_use(model)}.items()
         for problem in found
         if problem.severity == "error"
     }
@@ -390,12 +417,15 @@ def locate(project: Project, subject: Element) -> Place | None:
         return subject
     if isinstance(subject, (Enumeration, PermissibleValue)):
         enum = subject if isinstance(subject, Enumeration) else subject.enum
+        if enum.origin is not None:
+            return place(project, project.shared.codes[enum.name].shown, ())
         for listed, doc in project.codes.items():
             if doc.data.get("codes") == enum.name:
                 return place(project, listed, ())
         return None
     table = subject if isinstance(subject, Table) else subject.table
-    rel = project.files.get(table.name)
+    lent = project.lent(table)
+    rel = lent.shown if lent else project.files.get(table.name)
     if rel is None:
         return None
     path: Path = ()

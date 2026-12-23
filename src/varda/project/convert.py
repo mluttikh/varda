@@ -72,6 +72,13 @@ class _Converter:
             files[f"tables/{name}.yaml"] = source.write(self._table(table))
         for enum in self.model.enums:
             files[f"codes/{snake(enum.name)}.yaml"] = source.write(_codes(enum))
+        imported = sorted({t.origin for t in self.model.tables if t.origin})
+        self.left += [
+            f"the import of {origin}: its tables are now copies in this "
+            "project; to share them, convert that file by itself, name its "
+            "folder under shared: in varda.yaml, and delete the copies"
+            for origin in imported
+        ]
         return files, self.left
 
     def _settings(self) -> dict[str, Any]:

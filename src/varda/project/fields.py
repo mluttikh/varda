@@ -426,6 +426,21 @@ def columns_in(data: Mapping[str, Any]) -> str:
     return COLUMNS.get(kind_of(data) or "", "attributes")
 
 
+def tables_in(data: Mapping[str, Any]) -> list[str]:
+    """List the other tables a file names: dimensions, and bridges."""
+    out: list[str] = []
+    found = data.get("dimensions")
+    for held in found.values() if isinstance(found, Mapping) else ():
+        to = held.get("to") if isinstance(held, Mapping) else held
+        out.append(str(to))
+    found = data.get("hierarchies")
+    for held in found.values() if isinstance(found, Mapping) else ():
+        flat = held.get("flattened_in") if isinstance(held, Mapping) else None
+        if isinstance(flat, Mapping):
+            out.append(str(flat.get("bridge")))
+    return out
+
+
 def names_in(data: Mapping[str, Any]) -> list[str]:
     """List the dimensions, columns and measures a table names."""
     out: list[str] = []
