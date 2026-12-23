@@ -64,7 +64,7 @@ dev = [
     # a column named `select` and a CREATE TABLE ordered before its own
     # foreign key target both read fine and both fail in a database.
     # DuckDB is one wheel with no server, so the check costs a second.
-    "duckdb>=1.0",
+    "duckdb>=2.0.1",
     # SQLAlchemy's DuckDB driver, for the one check that needs SQLAlchemy
     # to talk to a database that already exists rather than compile against
     # one: a sequence-drawn surrogate key on a table `create_all` did not
