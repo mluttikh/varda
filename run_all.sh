@@ -29,14 +29,14 @@ step "the docs agree with the tool"
 "$PY/python" scripts/check_docs.py
 
 step "varda check the examples --strict"
-for model in examples/*.yaml examples/logistics; do
+for model in examples/*/; do
   "$PY/varda" check "$model" --strict
 done
 
 step "varda generate (into a temp tree, then discarded)"
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
-"$PY/varda" generate examples/retail.yaml --out "$OUT"
+"$PY/varda" generate examples/retail --out "$OUT"
 
 step "every dialect and level generates from every example"
 # The tables are checked against sqlglot in the suite; this checks that a
@@ -49,7 +49,7 @@ DIA=$(mktemp -d)
 trap 'rm -rf "$OUT" "$DIA"' EXIT
 for dialect in postgres duckdb snowflake sqlserver; do
   for level in enforced asserted none; do
-    for model in examples/*.yaml examples/logistics; do
+    for model in examples/*/; do
       "$PY/varda" generate "$model" --out "$DIA/$dialect-$level" \
         --dialect "$dialect" --constraints "$level" >/dev/null
     done
@@ -57,14 +57,23 @@ for dialect in postgres duckdb snowflake sqlserver; do
 done
 echo "4 dialects x 3 levels x 3 examples ok"
 
+step "varda convert turns a LinkML model into a project that passes"
+CONV=$(mktemp -d)
+trap 'rm -rf "$OUT" "$DIA" "$CONV"' EXIT
+for model in tests/fixtures/linkml/*.yaml; do
+  made="$CONV/$(basename "$model" .yaml)"
+  "$PY/varda" convert "$model" --out "$made" >/dev/null
+  "$PY/varda" check "$made" --strict
+done
+
 step "generation is deterministic"
 OUT2=$(mktemp -d)
-trap 'rm -rf "$OUT" "$DIA" "$OUT2"' EXIT
-"$PY/varda" generate examples/retail.yaml --out "$OUT2" >/dev/null
+trap 'rm -rf "$OUT" "$DIA" "$CONV" "$OUT2"' EXIT
+"$PY/varda" generate examples/retail --out "$OUT2" >/dev/null
 diff -r "$OUT" "$OUT2"
 echo "same bytes on a second run"
 
 step "varda verify accepts what generate wrote"
-"$PY/varda" verify examples/retail.yaml --out "$OUT"
+"$PY/varda" verify examples/retail --out "$OUT"
 
 printf '\n\033[1;32mPASS\033[0m\n'

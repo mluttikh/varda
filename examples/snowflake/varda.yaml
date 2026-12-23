@@ -1,0 +1,14 @@
+name: snowflake
+title: A snowflaked geography, and a product identified two ways
+description: >-
+  The companion to the retail example, which is a flat star and exercises the core.
+  This one carries the forms a flat star has no use for: dimensions that
+  reference other dimensions, hierarchy levels that reach through a foreign key
+  to reach something readable, a level whose name is not what tells its members
+  apart, a dimension two sources identify differently, and a reporting line of
+  any depth, stored both as a tree and as its closure. The geography is
+  snowflaked and the fact still joins every level directly. That is deliberate,
+  and it is the arrangement the reference form of a level exists for: the
+  dimensions normalize so a region is stored once, while the fact keeps a star's
+  join path to each of them.
+iri: https://example.org/snowflake

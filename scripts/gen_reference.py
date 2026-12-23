@@ -2,7 +2,7 @@
 
 Run before the site build. Nothing it produces is committed —
 ``docs/reference/`` is git-ignored — which is the point: a hand-written table
-of twenty-two rules disagrees with the code within two releases, and the
+of the rules disagrees with the code within two releases, and the
 disagreement is invisible because both halves look authoritative.
 
 Everything here reads the same registry ``varda check`` reads, so the docs and
@@ -22,11 +22,13 @@ import inspect
 import pathlib
 import subprocess
 import sys
-from typing import Any
+from typing import TYPE_CHECKING
 
-from varda import _linkml
-from varda.registry import Registry
-from varda.vocabulary import TARGETS
+from varda.project import checks, fields
+from varda.registry import Config, Registry, installed
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "docs" / "reference"
 
@@ -38,21 +40,21 @@ SEVERITY_ICON = {
 
 FAMILIES = (
     (
-        "V0",
-        "The annotations themselves",
+        "P0",
+        "The files",
         (
-            "Whether a model's annotations are ones a profile declares. "
-            "Without these, the difference between a constraint that is "
-            "enforced and one that is not is a typo nobody can see."
+            "Whether the files say what a table file can say. Each finding "
+            "names the file and the line, and everything after this reads "
+            "what they describe."
         ),
     ),
     (
-        "V1",
-        "Roles, and where each one is legal",
+        "P1",
+        "Example rows",
         (
-            "What a table is, what a column is, and the placements that "
-            "make no sense. Every other band reads the roles these "
-            "establish."
+            "Whether a table's own made-up rows agree with what it says: "
+            "that its grain tells them apart, and that each value fits its "
+            "column. A row that does not is a mistake in one of the two."
         ),
     ),
     (
@@ -119,187 +121,130 @@ FAMILIES = (
             "parameterizes the emitted type, or it parameterizes nothing."
         ),
     ),
+    (
+        "V9",
+        "Meaning",
+        (
+            "What a table, a column and a code mean, held against the "
+            "vocabulary the project pins. Silent in a project that pins none."
+        ),
+    ),
 )
 
 
-def _clean(text: object) -> str:
-    """Collapse a LinkML description into one paragraph of Markdown."""
-    return " ".join(str(text).split()) if text else ""
+#: What a heading and an introduction say of each part a field is on.
+PARTS = {
+    "table": (
+        "A table",
+        (
+            "At the top level of a file in `tables/`, after `dimension:`, "
+            "`fact:` or `bridge:` and the name."
+        ),
+    ),
+    "link": (
+        "A referenced dimension",
+        (
+            "Under `dimensions:`, for each role. `carrier: Carrier` is short "
+            "for `carrier: {to: Carrier}`."
+        ),
+    ),
+    "column": (
+        "An attribute or a degenerate dimension",
+        (
+            "Under `attributes:` and `degenerate_dimensions:`, for each "
+            "column. `scac: text(4)` is short for `scac: {type: text(4)}`."
+        ),
+    ),
+    "measure": ("A measure", "Under `measures:`, for each one."),
+    "codes": (
+        "A code list",
+        "At the top level of a file in `codes/`, after `codes:` and the name.",
+    ),
+    "value": (
+        "A code",
+        (
+            "Under `values:`, for each code. `ROAD: Road` is short for "
+            "`ROAD: {title: Road}`."
+        ),
+    ),
+}
 
 
-def _structured(ext: Any) -> list[str]:
-    """Name the classes an annotation may take as its range.
-
-    A profile class carrying `applies_to` declares annotations; one without
-    it is the shape of an annotation's value. Told apart by that rather than
-    by a hard-coded list, so an extension defining its own structured range
-    is documented on the same terms as the core's.
-    """
-    view = _linkml.schema(ext.profile)
-    return [
-        str(name)
-        for name, cls in view.schema.classes.items()
-        if _linkml.text(cls, f"{ext.prefix}:applies_to") is None
-    ]
+def _cell(text: str) -> str:
+    """Write text so it stays in one cell of a table."""
+    return " ".join(text.split()).replace("|", "\\|")
 
 
-def _range_link(rng: str, view: Any, structured: list[str]) -> str:
-    """Link a range to the section describing it, when there is one."""
-    if rng in view.schema.enums or rng in structured:
-        return f"[`{rng}`](#{rng.lower()})"
-    return f"`{rng}`"
-
-
-def _structure_section(view: Any, name: str) -> list[str]:
-    """Render the shape of one structured annotation value."""
-    cls = view.schema.classes[name]
-    out = [f"### {name}", ""]
-    if cls.description:
-        out += [_clean(cls.description), ""]
-    out += ["| Key | Range | Meaning |", "| --- | --- | --- |"]
-    for key, attr in (cls.attributes or {}).items():
-        rng = f"`{attr.range or 'string'}`"
-        if attr.multivalued:
-            rng = f"{rng}, list"
-        required = " **required**" if attr.required else ""
+def _field_rows(declared: Mapping[str, fields.Field]) -> list[str]:
+    """Render the fields of one part, in the order the form has them."""
+    out = ["| Field | Holds | Asked | Meaning |", "| --- | --- | --- | --- |"]
+    for name, one in declared.items():
+        kind = f"several: {one.type}" if one.many else one.type
+        asked = "always" if one.locked else one.level
+        where = f" Only on a {' or '.join(one.kinds)}." if one.kinds else ""
+        shown = f" For example `{one.example}`." if one.example else ""
         out.append(
-            f"| `{key}` | {rng}{required} | {_clean(attr.description)} |"
+            f"| `{name}` | {_cell(kind)} | {asked} "
+            f"| {_cell(one.help + where + shown)} |"
         )
     return [*out, ""]
 
 
-def _annotation_rows(ext: Any, target: str) -> list[str]:
-    """Render one table's worth of annotation rows for a target."""
-    view = _linkml.schema(ext.profile)
-    structured = _structured(ext)
-    rows: list[str] = []
-    for cls in view.schema.classes.values():
-        if _linkml.text(cls, f"{ext.prefix}:applies_to") != target:
-            continue
-        for name, attr in (cls.attributes or {}).items():
-            rng = _range_link(str(attr.range or "string"), view, structured)
-            # A multivalued annotation takes a YAML list, and a reference
-            # that renders it identically to a scalar one teaches the wrong
-            # syntax. `varda:grain` is the case: `[a, b]`, not `a`.
-            if attr.multivalued:
-                rng = f"{rng}, list"
-            required = " **required**" if attr.required else ""
-            rows.append(
-                f"| `{ext.prefix}:{name}` | {rng}{required} "
-                f"| {_clean(attr.description)} |"
-            )
-    return sorted(rows)
-
-
-def _enum_section(view: Any, name: str) -> list[str]:
-    """Render one enumeration and its permissible values."""
-    enum = view.schema.enums[name]
-    out = [f"### `{name}`", ""]
-    if enum.description:
-        out += [_clean(enum.description), ""]
-    out += ["| Value | Meaning |", "| --- | --- |"]
-    for value, meta in (enum.permissible_values or {}).items():
-        desc = _clean(getattr(meta, "description", ""))
-        # A permissible value bound to an ontology term through LinkML's
-        # `meaning:` is the one place a Varda model reaches outside itself.
-        # Rendering the CURIE puts that on the page instead of leaving it in
-        # the schema for whoever thinks to look.
-        term = getattr(meta, "meaning", None)
-        if term:
-            desc = f"{desc} <br>Ontology term: `{term}`".strip()
-        out.append(f"| `{value}` | {desc} |")
-    out.append("")
-    return out
-
-
-def _extension_vocabulary(ext: Any, *, titled: bool) -> list[str]:
-    """Render one extension's annotations and enumerations."""
-    view = _linkml.schema(ext.profile)
+def _choices(declared: Mapping[str, fields.Field], mark: str) -> list[str]:
+    """Render what each field with choices can hold."""
     out: list[str] = []
-    if titled:
-        out += [f"## {ext.name} — `{ext.prefix}:`", ""]
-
-    for target in TARGETS:
-        rows = _annotation_rows(ext, target)
-        if rows:
-            out += [
-                f"## Annotations on a {target}",
-                "",
-                "| Annotation | Range | Meaning |",
-                "| --- | --- | --- |",
-                *rows,
-                "",
-            ]
-
-    structured = _structured(ext)
-    if structured:
-        out += [
-            "## Structured values",
-            "",
-            (
-                "The shapes an annotation's value takes when its range is "
-                "not a scalar."
-            ),
-            "",
-        ]
-        for name in structured:
-            out += _structure_section(view, name)
-
-    if view.schema.types:
-        out += [
-            "## Types",
-            "",
-            (
-                "Ranges this profile declares that LinkML's own type set "
-                "does not carry. A model reaches them by importing the "
-                "profile."
-            ),
-            "",
-            "| Type | Based on | Meaning |",
-            "| --- | --- | --- |",
-        ]
-        for name, spec in view.schema.types.items():
-            described = _clean(spec.description)
-            out.append(f"| `{name}` | `{spec.typeof}` | {described} |")
+    for name, one in declared.items():
+        if not one.choices:
+            continue
+        out += [f"{mark} `{name}`", ""]
+        for value, helped in one.choices.items():
+            title = one.labels.get(value, "")
+            text = ". ".join(x.rstrip(".") for x in (title, helped) if x)
+            out.append(
+                f"- `{value}`: {_cell(text)}." if text else f"- `{value}`"
+            )
         out.append("")
-
-    if view.schema.enums:
-        out += [
-            "## Enumerations",
-            "",
-            (
-                "These are closed. An extension may **not** add a value to "
-                "one — see "
-                "[Extending](../extending.md#what-an-extension-may-not-do)."
-            ),
-            "",
-        ]
-        for name in view.schema.enums:
-            out += _enum_section(view, name)
     return out
 
 
-def vocabulary() -> str:
-    """Build the annotation and enumeration reference."""
-    active = [e for e in Registry.discover().extensions if e.profile]
+def fields_page() -> str:
+    """Build the reference of everything a file can say."""
     out = [
-        "# Vocabulary",
+        "# Fields",
         "",
         (
-            "Every annotation any active extension permits, generated from "
-            "the profiles themselves. If an annotation is not listed here, "
-            "rule [`V001`](rules.md#v001) rejects it."
+            "Everything a table file and a code list can say, generated from "
+            "the declaration the form, the JSON Schema and the checks are "
+            "made from. *Asked* is what varda asks out of the box; a project "
+            "and a folder say otherwise under "
+            "[`requirements:`](../table-files.md)."
         ),
         "",
     ]
-    for ext in active:
-        out += _extension_vocabulary(ext, titled=len(active) > 1)
+    for part, declared in fields.core().items():
+        title, said = PARTS[part]
+        out += [f"## {title}", "", said, ""]
+        out += [*_field_rows(declared), *_choices(declared, "###")]
+    for ext in installed(Config()):
+        if ext.fields is None:
+            continue
+        group = fields.given(ext)
+        out += [f"## {group.title} — `{group.name}:`", ""]
+        if group.help:
+            out += [group.help, ""]
+        for title, own in (
+            ("On a table", group.table),
+            ("On a column", group.column),
+        ):
+            if own:
+                out += [f"### {title}", ""]
+                out += [*_field_rows(own), *_choices(own, "####")]
     return "\n".join(out)
 
 
 def rules_page() -> str:
     """Build the conformance-rule reference."""
-    found = Registry.discover()
+    found = Registry.of(checks.EXTENSION, *installed(Config()))
     registered = found.rules
     overrides = found.severities
     out = [
@@ -311,9 +256,9 @@ def rules_page() -> str:
         ),
         "",
         (
-            "Severity is what the rule ships with. A repository overrides it "
-            "in `varda.toml`, and an extension may propose a different "
-            "default — see [Extending](../extending.md#severity)."
+            "Severity is what the rule ships with. A project overrides it "
+            "under `rules:` in `varda.yaml`, and an extension may propose a "
+            "different default — see [Extending](../extending.md#severity)."
         ),
         "",
     ]
@@ -368,12 +313,18 @@ def cli_page() -> str:
         "check",
         "generate",
         "verify",
+        "edit",
+        "site",
+        "schema",
+        "codeowners",
         "bind",
-        "bind enums",
         "bind pull",
+        "bind enums",
+        "bind suggest",
+        "bind fix",
         "rules",
         "ext",
-        "importmap",
+        "convert",
     ):
         tail = cmd.split()
         argv = [sys.executable, "-m", "varda", *tail, "--help"]
@@ -396,7 +347,7 @@ def main() -> None:
     """Write every generated reference page."""
     OUT.mkdir(parents=True, exist_ok=True)
     for filename, builder in (
-        ("vocabulary.md", vocabulary),
+        ("fields.md", fields_page),
         ("rules.md", rules_page),
         ("cli.md", cli_page),
     ):

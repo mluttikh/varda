@@ -173,7 +173,9 @@ class _Builder:
         ]
         sized = {
             "type": "string",
-            "pattern": r"^(text\(\d+\)|decimal\(\d+(, *\d+)?\))$",
+            "pattern": (
+                r"^((text|uri|[A-Z]\w*)\(\d+\)|decimal\(\d+(, *\d+)?\))$"
+            ),
         }
         return {"anyOf": [*named, *lists, *base, sized]}
 
@@ -387,7 +389,13 @@ class _Builder:
             },
             "boolean": {"type": "boolean"},
             "boolean or name": {"type": ["boolean", "string"]},
-            "decimal": {"type": "number"},
+            "decimal": {
+                "anyOf": [
+                    {"type": "number"},
+                    # In quotes, for a number a float would round.
+                    {"type": "string", "pattern": r"^-?\d+(\.\d+)?$"},
+                ]
+            },
             "integer": {"type": "integer"},
             "unit": {"type": ["string", "object"]},
             "rows": {"type": "array", "items": {"type": "object"}},

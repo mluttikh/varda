@@ -1,0 +1,39 @@
+fact: Sale
+description: A line on a sales receipt.
+fact_type: transaction
+grain: one row per product per line of a sales receipt
+grain_columns: [order_number, product]
+dimensions:
+  date: Date
+  customer: Customer
+  customer_durable:
+    to: Customer
+    joins_on: durable_key
+    description: >-
+      The same customer, by their durable key: join on this and the current flag
+      to report a sale by the customer's attributes now rather than at the time
+      of the sale.
+  product: Product
+  store: Store
+degenerate_dimensions:
+  order_number:
+    type: text(20)
+    description: >-
+      The receipt identifier. A degenerate dimension: it groups the lines of one
+      transaction but has no attributes of its own.
+measures:
+  quantity: {type: integer, unit: count, additivity: additive}
+  net_amount:
+    type: decimal(18,2)
+    unit: EUR
+    additivity: additive
+    description: Line total after discount, excluding tax.
+  unit_price:
+    # Four digits: the line total is computed from it.
+    type: decimal(18,4)
+    unit: EUR
+    additivity: non_additive
+    description: >-
+      Price of one unit. Non-additive: summing prices across lines produces a
+      number with no meaning.
+    required: false

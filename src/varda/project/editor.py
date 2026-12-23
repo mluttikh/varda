@@ -807,9 +807,9 @@ def _suggestions(
     project: reader.Project, table: Table
 ) -> dict[str, dict[str, str]]:
     """Propose what an element may mean, by the path of its field."""
-    settings = bind.Settings.read(project.registry.config)
+    bind.Settings.read(project.registry.config)
     out: dict[str, dict[str, str]] = {}
-    for found in suggest.plan(project.model, settings).found:
+    for found in suggest.plan(project.model).found:
         if found.table != table.name:
             continue
         path: tuple[str, ...] = ()
@@ -820,7 +820,7 @@ def _suggestions(
             path = project.path_of(column)
             if not path:
                 continue
-        close = found.slot == "close_mappings"
+        close = found.close
         out[".".join((*path, "means"))] = {
             "term": found.written,
             "grade": "close" if close else "is",

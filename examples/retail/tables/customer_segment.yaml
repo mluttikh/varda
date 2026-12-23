@@ -1,0 +1,21 @@
+bridge: CustomerSegment
+description: >-
+  Resolves the many-to-many between customers and segments. Weighted, because a
+  customer belonging to three segments must not be counted three times in a
+  segment rollup.
+grain: one row per customer per segment they belong to
+grain_columns: [customer, segment]
+dimensions:
+  customer: Customer
+  segment: Segment
+measures:
+  allocation_factor:
+    # Six digits: with two, eight equal shares would add up to 1.04.
+    type: decimal(9,6)
+    unit: ratio
+    additivity: non_additive
+    description: >-
+      The share of this customer attributable to this segment. The factors for
+      one customer sum to 1.
+    minimum: 0
+    maximum: 1

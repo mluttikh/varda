@@ -18,7 +18,7 @@ updates:
     commit-message:
       prefix: deps
     # The runtime dependency is deliberately a single lower bound
-    # (`linkml-runtime>=1.9`). Grouping the dev tools keeps their routine
+    # (`pyyaml>=6`). Grouping the dev tools keeps their routine
     # bumps to one pull request a month instead of four.
     groups:
       dev-tools:

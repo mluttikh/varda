@@ -13,15 +13,18 @@ import json
 import pathlib
 import re
 import shutil
+import subprocess
+import sys
 import threading
 from typing import TYPE_CHECKING
 
 import pytest
 import yaml
 
-from varda import api, cli
+from varda import api, cli, linkml
+from varda.ext import Extension, ExtensionError, Options
+from varda.linkml import settings as linkml_settings
 from varda.project import (
-    convert,
     editor,
     fields,
     load,
@@ -37,6 +40,9 @@ from varda.snapshot import ColumnRole, Place, UnboundReason
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from varda.snapshot import Model
+
+LINKML = pathlib.Path(__file__).parent / "fixtures" / "linkml"
 EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
 LOGISTICS = EXAMPLES / "logistics"
 
@@ -71,8 +77,13 @@ def said(root: pathlib.Path) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def described(model: pathlib.Path) -> Model:
+    """Read a LinkML model as `varda convert` does."""
+    return linkml_settings.Settings.near(model).model(model)
+
+
 def converted(model: str, out: pathlib.Path) -> pathlib.Path:
-    found, _ = convert.convert(api.load(EXAMPLES / model))
+    found, _ = linkml.convert(LINKML / model)
     for rel, text in found.items():
         target = out / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -88,7 +99,7 @@ def test_a_converted_model_generates_the_same_files(
     But for the logical names, which lose the ``Dim`` and ``Fct`` that a
     table file has no use for, and the name of the file read.
     """
-    before = api.generate(api.load(EXAMPLES / "retail.yaml")).artifacts
+    before = api.generate(described(LINKML / "retail.yaml")).artifacts
     root = converted("retail.yaml", tmp_path / "retail")
     after = api.generate(api.load(root)).artifacts
     assert set(before) == set(after)
@@ -102,7 +113,7 @@ def test_a_harder_model_converts_without_an_error(
 ) -> None:
     root = converted("snowflake.yaml", tmp_path / "snowflake")
     assert not said(root)
-    before = api.load(EXAMPLES / "snowflake.yaml")
+    before = described(LINKML / "snowflake.yaml")
     after = api.load(root)
     for old, new in zip(before.tables, after.tables, strict=True):
         assert old.physical == new.physical
@@ -741,7 +752,7 @@ def test_the_commands(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     out = tmp_path / "mart"
-    model = str(EXAMPLES / "retail.yaml")
+    model = str(LINKML / "retail.yaml")
     assert cli.main(["convert", model, "--out", str(out)]) == 0
     assert cli.main(["check", str(out), "--strict"]) == 0
     assert cli.main(["convert", model, "--out", str(out)]) == cli.EXIT_USAGE
@@ -1207,7 +1218,7 @@ def test_a_table_in_use_is_not_deleted(project: pathlib.Path) -> None:
 def snowflake(tmp_path: pathlib.Path) -> pathlib.Path:
     """Convert the example with a tree, a bridge and levels in other tables."""
     root = tmp_path / "snowflake"
-    model = str(EXAMPLES / "snowflake.yaml")
+    model = str(LINKML / "snowflake.yaml")
     assert cli.main(["convert", model, "--out", str(root)]) == 0
     return root
 
@@ -1627,6 +1638,25 @@ def test_only_what_is_used_comes_along(mart: pathlib.Path) -> None:
     assert any("../conformed/tables/unused.yaml:1" in f for f in found)
 
 
+def test_a_shared_table_can_be_somewhere_else(
+    mart: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Its project checked it already, and may have made it already."""
+    model = str(mart)
+    assert cli.main(["check", model, "--skip-imported"]) == 0
+    assert "11 tables checked (2 imported, not reported)" in (
+        capsys.readouterr().out
+    )
+    out = mart.parent / "out"
+    run = [model, "--out", str(out), "--imported-in", "core", "--only", "sql"]
+    assert cli.main(["generate", *run]) == 0
+    sql = (out / "sql/mart.sql").read_text(encoding="utf-8")
+    assert 'CREATE TABLE "mart"."dim_carrier"' in sql
+    assert 'dim_party" (\n' not in sql
+    assert "-- shipper_key references core.dim_party.party_key" in sql
+    assert cli.main(["verify", *run]) == 0
+
+
 def test_what_is_wrong_elsewhere_says_where(
     mart: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1784,7 +1814,7 @@ def test_the_form_offers_what_is_shared(mart: pathlib.Path) -> None:
 def test_a_model_with_imports_says_what_became_of_them(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    text = (EXAMPLES / "retail.yaml").read_text(encoding="utf-8")
+    text = (LINKML / "retail.yaml").read_text(encoding="utf-8")
     (tmp_path / "core.yaml").write_text(text, encoding="utf-8")
     (tmp_path / "mart.yaml").write_text(
         "id: https://example.org/mart\nname: mart\nimports: [core]\n",
@@ -1793,7 +1823,303 @@ def test_a_model_with_imports_says_what_became_of_them(
     out = tmp_path / "out"
     model = str(tmp_path / "mart.yaml")
     assert cli.main(["convert", model, "--out", str(out)]) == 0
-    assert "left behind  the import of core.yaml" in capsys.readouterr().out
+    assert "copied: the tables of core.yaml" in capsys.readouterr().out
+
+
+HARD = """
+id: https://example.org/m
+name: m
+imports: [varda, linkml:types]
+default_range: string
+types:
+  money: {typeof: decimal}
+enums:
+  Transport_Mode:
+    permissible_values:
+      ROAD: {close_mappings: [skos:Concept]}
+      RAIL: {}
+classes:
+  dim_thing:
+    description: A thing.
+    annotations: {varda:role: DIMENSION, varda:scd: TYPE_2}
+    unique_keys:
+      code: {unique_key_slots: [thing_code, vf]}
+      ref: {unique_key_slots: [source_ref, vf]}
+    attributes:
+      thing_key:
+        range: integer
+        required: true
+        description: |-
+          Made by the loader,
+          and by nobody else.
+        annotations: {varda:role: SURROGATE_KEY}
+      thing_code:
+        required: true
+        annotations: {varda:role: NATURAL_KEY, varda:max_length: 9}
+      source_ref:
+        required: true
+        annotations: {varda:role: ATTRIBUTE, varda:max_length: 9}
+      Mode:
+        range: Transport_Mode
+        annotations: {varda:role: ATTRIBUTE, varda:max_length: 10}
+      price:
+        range: money
+        minimum_value: "-0.000001"
+        maximum_value: "99999999999999.99"
+        annotations:
+          {varda:role: ATTRIBUTE, varda:precision: 18, varda:scale: 6,
+           acme:tier: gold}
+      since:
+        range: date
+        minimum_value: "2000-01-01"
+        annotations: {varda:role: ATTRIBUTE}
+      vf: {range: datetime, annotations: {varda:role: VERSION_START}}
+"""
+HARD_SETTINGS = """
+exempt = ["V707"]
+
+[severity]
+V807 = "info"
+
+[options]
+schema = "wh"
+
+[[extension]]
+name = "acme"
+prefix = "acme"
+profile = "acme.yaml"
+"""
+HARD_PROFILE = """
+id: https://example.org/acme
+name: acme
+prefixes: {acme: https://example.org/acme/}
+default_prefix: acme
+default_range: string
+enums:
+  Tier: {permissible_values: {gold: {description: The best.}, tin: {}}}
+classes:
+  Column:
+    annotations: {acme:applies_to: column}
+    attributes:
+      tier: {range: Tier, description: How good it is.}
+"""
+
+
+def test_nothing_is_lost_without_a_word(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every table comes out the same, and what does not come along is said."""
+    (tmp_path / "m.yaml").write_text(HARD, encoding="utf-8")
+    (tmp_path / "varda.toml").write_text(HARD_SETTINGS, encoding="utf-8")
+    (tmp_path / "acme.yaml").write_text(HARD_PROFILE, encoding="utf-8")
+    out = tmp_path / "out"
+    source_file = str(tmp_path / "m.yaml")
+    assert cli.main(["convert", source_file, "--out", str(out)]) == 0
+    said_so = capsys.readouterr().out
+    assert "changed: dim_thing.vf is called valid_from now" in said_so
+    assert "is still vf in the database" in said_so
+    assert "left behind: the minimum 2000-01-01 of dim_thing.since" in said_so
+    assert "left behind: the close mapping of Transport_Mode.ROAD" in said_so
+    assert said(out) == []
+
+    text = (out / "tables/thing.yaml").read_text(encoding="utf-8")
+    assert "dimension: Thing" in text
+    assert "mode: TransportMode(10)" in text
+    assert "Made by the loader, and by nobody else." in " ".join(text.split())
+    assert "type: money" in text
+    settings = (out / "varda.yaml").read_text(encoding="utf-8")
+    assert "money: decimal(18,6)" in settings
+    assert "skip: [V707]" in settings
+
+    before = api.generate(
+        described(tmp_path / "m.yaml"), Options(schema="wh")
+    ).artifacts
+    after = api.generate(api.load(out)).artifacts
+
+    def lines(sql: str) -> list[str]:
+        """Read what the statements say, in whatever order they say it."""
+        kept = [x.strip().rstrip(",") for x in sql.splitlines()]
+        return sorted(x for x in kept if x and not x.startswith("--"))
+
+    assert lines(before["sql/mart.sql"]) == lines(after["sql/mart.sql"])
+    assert '"mode" VARCHAR(10)' in after["sql/mart.sql"]
+    assert "99999999999999.99" in after["sql/mart.sql"]
+
+
+def test_a_code_list_keeps_its_width_when_it_is_renamed(
+    project: pathlib.Path,
+) -> None:
+    mode = "tables/transport/transport_mode.yaml"
+    change(project, mode, ": TransportModeCode", ": TransportModeCode(20)")
+    assert said(project) == []
+    edit = editor.Editor(project)
+    given = edit.table(MODES)["hash"]
+    edit.rename(MODES, "ModeCode", "Mode code", given)
+    text = (project / mode).read_text(encoding="utf-8")
+    assert "transport_mode_code: ModeCode(20)" in text
+
+
+# ---------------------------------------------------------------------------
+# An extension: fields and rules in a package
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def extended(project: pathlib.Path) -> pathlib.Path:
+    """Use Acme's extension, which asks every table for a cost center."""
+    add(project, "varda.yaml", "extensions: [acme_ext]")
+    for path in project.glob("tables/**/*.yaml"):
+        if path.name != "_folder.yaml":
+            said = "acme: {cost_center: CC-1, retention_days: 365}"
+            add(project, path.relative_to(project).as_posix(), said)
+    return project
+
+
+def test_an_extension_brings_fields_and_rules(extended: pathlib.Path) -> None:
+    """Both are checked in the file, as varda's own are."""
+    assert not said(extended)
+    carrier = "tables/transport/carrier.yaml"
+    change(extended, carrier, "cost_center: CC-1, ", "")
+    change(extended, SHIPMENT, "retention_days: 365", "sensitivity: public")
+    change(extended, "tables/warehousing/sku.yaml", "365", "a year")
+    found = said(extended)
+    assert [x.split(":")[0] for x in found if carrier in x] == [
+        f"error P001 {carrier}"
+    ]
+    assert any("cost_center is missing: The cost center" in x for x in found)
+    assert any("a year is not a whole number" in x for x in found)
+    assert any(
+        x.startswith(f"error P001 {SHIPMENT}") and "sensitivity" in x
+        for x in found
+    )
+    assert any(
+        x.startswith(f"error ACME101 {SHIPMENT}") and "retention_days" in x
+        for x in found
+    )
+
+
+def test_the_form_offers_an_extensions_fields(extended: pathlib.Path) -> None:
+    model = api.load(extended)
+    assert model.project is not None
+    built = json.dumps(schema.build(model.project))
+    assert "The cost center that pays for this table's storage." in built
+    page = json.dumps(editor.Editor(extended).project())
+    assert "Named access list only." in page
+    assert "Retention" in site.build(model)["tables/shipment.html"]
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("acme", "acme is the name of the extension acme; rename the file"),
+        ("varda", "rename the file"),
+    ],
+)
+def test_a_field_file_cannot_take_an_extensions_name(
+    extended: pathlib.Path, name: str, message: str
+) -> None:
+    path = extended / "fields" / f"{name}.yaml"
+    path.write_text("table: {a: {help: A.}}\n", encoding="utf-8")
+    [found] = [x for x in said(extended) if f"fields/{name}.yaml" in x]
+    assert message in found
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (None, "there is no field file"),
+        ("table: {a: {typ: text}}", "gov.yaml:1 there is no field typ"),
+        ("tabel: {a: {}}", "tabel"),
+    ],
+)
+def test_an_extension_with_a_wrong_field_file_is_refused(
+    tmp_path: pathlib.Path, text: str | None, message: str
+) -> None:
+    """Whoever ships it hears it, before anybody writes a table with it."""
+    path = tmp_path / "gov.yaml"
+    if text is not None:
+        path.write_text(text, encoding="utf-8")
+    gov = Extension(name="gov", prefix="gov", fields=path)
+    with pytest.raises(ExtensionError, match=re.escape(message)):
+        api.load(LOGISTICS, [gov])
+
+
+# ---------------------------------------------------------------------------
+# varda.yaml, and what is no project
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("setting", "message"),
+    [
+        ("vocabulary: {standard: rdfs}", "vocabulary.standard: write a list"),
+        ("vocabulary: {pinned: [a]}", "vocabulary.pinned: write names here"),
+        ("vocabulary: acme", "vocabulary: write names here"),
+        ("vocabulary: {pined: {}}", "did you mean pinned?"),
+        ("rules: {skip: V707}", "rules.skip: write a list"),
+        ("rules: {skp: [V707]}", "did you mean skip?"),
+        ("types: [money]", "types: write names here"),
+        ("prefixes: {ex: 3}", "prefixes.ex: write the address ex stands for"),
+        ("title: [A, B]", "title: write a piece of text"),
+        ("extensions: 3", "extensions: write a list"),
+    ],
+)
+def test_a_setting_of_another_shape_is_said(
+    project: pathlib.Path, setting: str, message: str
+) -> None:
+    """With its line, whatever else would have read it."""
+    path = project / "varda.yaml"
+    text = path.read_text(encoding="utf-8")
+    key = setting.partition(":")[0]
+    text = re.sub(rf"(?m)^{key}:.*\n(?:[ #].*\n)*", "", text)
+    path.write_text(f"{text}\n{setting}\n", encoding="utf-8")
+    line = len(path.read_text(encoding="utf-8").splitlines())
+    found = [x for x in said(project) if f"varda.yaml:{line} " in x]
+    assert any(message in x for x in found), said(project)
+
+
+def test_what_is_no_project_is_told_apart(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A LinkML model gets the command that makes a project of it."""
+    model = LINKML / "retail.yaml"
+    assert cli.main(["check", str(model)]) == cli.EXIT_USAGE
+    said_so = capsys.readouterr().err
+    assert f"`varda convert {model} --out FOLDER`" in said_so
+    assert cli.main(["check", str(tmp_path)]) == cli.EXIT_USAGE
+    assert "it has no varda.yaml" in capsys.readouterr().err
+
+
+def test_only_converting_needs_linkml(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An installation without `varda[linkml]` does everything else."""
+    program = (
+        "import sys\n"
+        "class Without:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name.partition('.')[0].startswith('linkml'):\n"
+        "            raise ModuleNotFoundError(f'no {name}', name=name)\n"
+        "sys.meta_path.insert(0, Without())\n"
+        "from varda import cli\n"
+        "sys.exit(cli.main(sys.argv[1:]))\n"
+    )
+    monkeypatch.chdir(tmp_path)
+
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603 - this very interpreter
+            [sys.executable, "-c", program, *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+
+    done = run("generate", str(LOGISTICS), "--out", "out", "--strict")
+    assert done.returncode == 0, done.stderr
+    told = run("convert", str(LINKML / "retail.yaml"), "--out", "made")
+    assert told.returncode == cli.EXIT_USAGE
+    assert 'pip install "varda[linkml]"' in told.stderr
 
 
 # ---------------------------------------------------------------------------
@@ -1872,6 +2198,45 @@ def test_a_new_release_is_pinned_with_its_codes(
     assert "pinned already" in capsys.readouterr().out
 
 
+def test_a_renamed_term_is_compared_with_its_new_self(
+    project: pathlib.Path,
+    release: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """What termloom leaves of the old name isn't a change of meaning."""
+    digest = json.loads(release.read_text(encoding="utf-8"))
+    found = {e["iri"]: e for e in digest["entities"]}
+    for field in ("domain", "range", "definition", "superclasses"):
+        found[ACME + "ontology/Carrier"].pop(field, None)
+    found[ACME + "ontology/TransportCompany"]["definition"] = {"en": "New."}
+    release.write_text(json.dumps(digest), encoding="utf-8")
+    where = ["--model", str(project)]
+    assert cli.main(["bind", "pull", "acme", str(release), *where]) == 0
+    out = capsys.readouterr().out
+    said = [line for line in out.splitlines() if "acmeo:Carrier " in line]
+    assert len(said) == 2
+    assert said[0].endswith("was renamed to acmeo:TransportCompany")
+    assert said[1].endswith("has a new definition")
+    assert "varda bind fix" in out
+
+
+def test_a_release_that_changes_nothing_here_says_so(
+    project: pathlib.Path,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    text = (project / "meaning/acme.digest.json").read_text(encoding="utf-8")
+    digest = json.loads(text)
+    digest["ontology"]["version"] = "1.5.0"
+    release = tmp_path / "same.json"
+    release.write_text(json.dumps(digest), encoding="utf-8")
+    where = ["--model", str(project)]
+    assert cli.main(["bind", "pull", "acme", str(release), *where]) == 0
+    out = capsys.readouterr().out
+    assert "none of the terms these files name has changed" in out
+    assert "varda bind fix" not in out
+
+
 def test_a_list_that_differed_is_left_by_a_pull(
     project: pathlib.Path, release: pathlib.Path
 ) -> None:
@@ -1930,6 +2295,71 @@ def test_a_code_list_is_made_from_a_term(
     assert files.parse(pathlib.Path(), text).data == was
     assert cli.main(["bind", "enums", "acme:nothing", *where]) == 1
     assert cli.main(["bind", "enums", "--name", "X", *where]) == cli.EXIT_USAGE
+
+
+def coded(root: pathlib.Path, *codes: str, system: str = "") -> None:
+    """Add a mode of transport to the vocabulary for each of these codes."""
+    path = root / "meaning" / "acme.digest.json"
+    digest = json.loads(path.read_text(encoding="utf-8"))
+    sea = next(
+        e for e in digest["entities"] if e["iri"] == f"{ACME}sea-transport"
+    )
+    where = system or sea["notations"][0]["system"]
+    digest["entities"] += [
+        {
+            **sea,
+            "iri": f"{ACME}mode-{n}{len(system)}",
+            "name": {"en": f"Mode {n}"},
+            "notations": [{"code": code, "system": where}],
+        }
+        for n, code in enumerate(codes)
+    ]
+    path.write_text(json.dumps(digest), encoding="utf-8")
+
+
+def test_a_code_reads_back_as_itself(project: pathlib.Path) -> None:
+    """In YAML, `NO` is false, `01` is one and `#1` is nothing at all."""
+    awkward = ["01", "1.0", "NO", "N/A: none", "#1", "- x", "a b", "null", "~"]
+    coded(project, *awkward)
+    assert cli.main(["bind", "enums", "--model", str(project)]) == 0
+    read = files.read(project / MODES).data["values"]
+    assert set(awkward) < set(read)
+    assert not [x for x in said(project) if MODES in x]
+
+
+def test_codes_from_another_system_are_asked_for(
+    project: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A list that is there says which it is in by the codes it has."""
+    coded(project, "4", system=f"{ACME}customs")
+    where = ["--model", str(project)]
+    assert cli.main(["bind", "enums", *where]) == 0
+    assert "4" not in files.read(project / MODES).data["values"]
+    new = ["bind", "enums", "acme:transport-mode", *where]
+    (project / MODES).unlink()
+    assert cli.main(new) == 1
+    assert "have codes in 2 systems" in capsys.readouterr().err
+    assert cli.main([*new, "--system", "acme:customs"]) == 0
+    assert list(files.read(project / MODES).data["values"]) == ["4"]
+
+
+def test_the_codes_of_a_group_keep_its_order(project: pathlib.Path) -> None:
+    path = project / "meaning" / "acme.digest.json"
+    digest = json.loads(path.read_text(encoding="utf-8"))
+    members = ["sea-transport", "air-transport", "road-transport"]
+    digest["groups"].append(
+        {
+            "iri": f"{ACME}booking-modes",
+            "name": {"en": "Booking modes"},
+            "members": [f"{ACME}{m}" for m in members],
+            "ordered": True,
+        }
+    )
+    path.write_text(json.dumps(digest), encoding="utf-8")
+    new = ["bind", "enums", "acme:booking-modes", "--model", str(project)]
+    assert cli.main(new) == 0
+    made = files.read(project / "codes" / "booking_modes_code.yaml").data
+    assert list(made["values"]) == ["SEA", "AIR", "ROAD"]
 
 
 def test_retired_terms_are_followed(

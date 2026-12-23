@@ -15,7 +15,7 @@ import pathlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from . import _linkml, project
+from . import project
 from .ext import (
     Context,
     Issue,
@@ -24,13 +24,14 @@ from .ext import (
     RuleError,
     Severity,
 )
-from .registry import Output, Registry, path_fault
+from .registry import Output, path_fault
 from .snapshot import origin_of
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-    from .ext import Finding, Generator, Rule
+    from .ext import Extension, Finding, Generator, Rule
+    from .registry import Registry
     from .snapshot import Model
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "Generation",
     "GeneratorFailedError",
     "NonconformingError",
+    "NotAProjectError",
     "UnknownGeneratorError",
     "check",
     "compare",
@@ -47,21 +49,29 @@ __all__ = [
 ]
 
 
-def load(path: str | pathlib.Path, registry: Registry | None = None) -> Model:
-    """Read a model under an extension set.
+class NotAProjectError(Exception):
+    """What was named is not a folder of table files."""
 
-    Without one, the set is discovered from the model's own directory —
-    installed extensions and the nearest ``varda.toml`` above the model —
-    so the answer depends on where the model is and not on where the
-    caller happens to be running.
+
+def load(
+    path: str | pathlib.Path, extensions: Iterable[Extension] = ()
+) -> Model:
+    """Read a project: its folder, or the ``varda.yaml`` in it.
+
+    Under the extensions its ``varda.yaml`` names and those installed, and
+    ``extensions`` besides. The drafts are left out.
     """
     source = pathlib.Path(path)
     if project.is_project(source):
-        # A project's settings are its own `varda.yaml`, never a `varda.toml`.
-        return project.load(source).final
-    if registry is None:
-        registry = Registry.discover(source.parent)
-    return _linkml.read(source, registry)
+        return project.load(source, extensions=tuple(extensions)).final
+    if source.is_file() and source.suffix in {".yaml", ".yml"}:
+        msg = (
+            f"{source} is not a project; if it is a LinkML model, `varda "
+            f"convert {source} --out FOLDER` turns it into one"
+        )
+    else:
+        msg = f"{source} is not a project: it has no {project.reader.PROJECT}"
+    raise NotAProjectError(msg)
 
 
 # ---------------------------------------------------------------------------
@@ -77,7 +87,7 @@ def check(
 ) -> Report:
     """Run every rule of the model's extension set and report the findings.
 
-    ``exempt`` names rules to skip, in addition to the ones ``varda.toml``
+    ``exempt`` names rules to skip, in addition to the ones ``varda.yaml``
     exempts. Severity overrides come from the registry, which has already
     refused any two extensions disagree about.
 
@@ -109,7 +119,7 @@ def check(
                 _issue(rule, finding, overrides.get(rule.code, rule.severity))
             )
     if model.project is not None:
-        issues = project.reword(model, issues)
+        issues = project.placed(model, issues)
     return Report(
         model=model,
         issues=tuple(issues),
@@ -204,7 +214,7 @@ class Generation:
     #: Every path the generators that ran declare, produced or not. A
     #: directory claim appears as declared, ending in ``/``.
     declared: tuple[str, ...] = ()
-    #: Where ``varda.toml`` moves an artifact to, from ``[output]``.
+    #: Where ``varda.yaml`` moves an artifact to, from ``output:``.
     output: Output = field(default_factory=Output)
 
     def where(self, rel: str, out: str | pathlib.Path) -> pathlib.Path:
@@ -232,7 +242,7 @@ def generate(  # noqa: PLR0913 — one keyword per CLI flag, all optional
 
     Then every generator runs and every result is collected before anything
     is returned, so :func:`write` is never handed half a tree. Without
-    ``options``, the run takes ``[options]`` from the model's `varda.toml`,
+    ``options``, the run takes ``options:`` from its ``varda.yaml``,
     as the CLI does where no flag is given.
     """
     chosen = _selected(model.registry, only)
@@ -329,7 +339,7 @@ def _check_produced(gen: Generator, path: str, folded: dict[str, str]) -> None:
 def write(
     generation: Generation, out: str | pathlib.Path
 ) -> list[pathlib.Path]:
-    """Write a run's artifacts under ``out``, or where ``[output]`` moves them.
+    """Write a run's artifacts under ``out``, or where ``output:`` moves them.
 
     In artifact path order. Nothing is written when two would land on one
     file: :func:`placed` refuses first.
@@ -389,7 +399,7 @@ def placed(
         if prior != rel:
             msg = (
                 f"{prior!r} and {rel!r} would both be written to {path}; "
-                "change [output] in varda.toml"
+                "change output: in varda.yaml"
             )
             raise PlacementError(msg)
     for claim in generation.declared:
@@ -401,7 +411,7 @@ def placed(
                 msg = (
                     f"{rel!r} would be written to {path}, inside directory "
                     f"{claim!r}, which another generator claims whole; "
-                    "change [output] in varda.toml"
+                    "change output: in varda.yaml"
                 )
                 raise PlacementError(msg)
     return places

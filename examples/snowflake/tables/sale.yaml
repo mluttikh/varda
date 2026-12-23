@@ -1,0 +1,20 @@
+fact: Sale
+description: >-
+  Joins every geography level directly, not only the city. The dimensions
+  snowflake; the fact stays a star.
+fact_type: transaction
+grain: one row per product per line of a customer order
+grain_columns: [order_line, product]
+dimensions:
+  country: Country
+  region: Region
+  city: City
+  product: Product
+  employee: Employee
+degenerate_dimensions:
+  order_line: text(20)
+measures:
+  net_amount:
+    type: decimal(18,2)
+    unit: EUR
+    additivity: additive

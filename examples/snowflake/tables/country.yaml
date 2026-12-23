@@ -1,0 +1,7 @@
+dimension: Country
+description: The coarsest geography level, in its own table.
+scd_type: 1
+natural_key: country_code
+attributes:
+  country_code: {type: text(2), description: ISO 3166-1 alpha-2.}
+  country_name: text(60)

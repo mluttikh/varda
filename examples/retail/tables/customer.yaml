@@ -1,0 +1,20 @@
+dimension: Customer
+description: A purchasing party, versioned as its attributes change.
+scd_type: 2
+natural_key: customer_id
+durable_key: true
+attributes:
+  customer_id:
+    type: uuid
+    description: >-
+      The identifier the ordering service issues. A UUID, and a natural key
+      rather than the surrogate one: `customer_key` is an integer because it is
+      repeated in every fact row that joins here, and a UUID is four times as
+      wide.
+  customer_name: text(120)
+  country: text(2)
+  customer_durable_key:
+    description: >-
+      One value per customer across every version, assigned by the warehouse.
+      Survives a change to `customer_id` itself — two accounts merged into one
+      keep the survivor's durable key.

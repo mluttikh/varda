@@ -17,6 +17,9 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Any
 
+from varda.analysis import number
+from varda.ext import Extension, ExtensionError
+
 from . import source
 from .source import Path, Problem
 
@@ -58,13 +61,6 @@ SIMPLE_TYPES = (
     "github",
 )
 
-#: The LinkML type the engine checks and publishes each as.
-ENGINE_TYPES = {
-    "integer": "integer",
-    "decimal": "decimal",
-    "boolean": "boolean",
-    "date": "date",
-}
 
 #: Where a project's own field may be shown, apart from its own card.
 SHOWN = ("badge", "column")
@@ -86,7 +82,7 @@ GITHUB = re.compile(
 DATATYPE = re.compile(r"([A-Za-z_]\w*)(?:\((\d+)(?:\s*,\s*(\d+))?\))?")
 
 #: The types a column may have without anybody declaring them, with the
-#: LinkML name of each and what the editor calls it.
+#: name the engine has for each and what the editor calls it.
 DATATYPES = {
     "text": ("string", "Text"),
     "integer": ("integer", "Integer"),
@@ -123,6 +119,9 @@ UNIT_KEYS = (
     "ucum_code",
     "abbreviation",
     "descriptive_name",
+    "iec61360code",
+    "has_quantity_kind",
+    "derivation",
     "exact_mappings",
 )
 
@@ -219,9 +218,28 @@ def core() -> dict[str, dict[str, Field]]:
     }
 
 
-def own(doc: source.Source) -> tuple[Group, list[Problem]]:
-    """Read one of a project's own field files, and what is wrong in it."""
-    name = doc.path.stem
+def given(ext: Extension) -> Group:
+    """Read the field file of an extension, or refuse the extension."""
+    if ext.fields is None or not ext.fields.is_file():
+        msg = f"{ext.name}: there is no field file {ext.fields}"
+        raise ExtensionError(msg)
+    doc = source.read(ext.fields)
+    group, problems = own(doc, ext.prefix)
+    if problems:
+        first = problems[0]
+        line = first.line or doc.line(first.path)
+        msg = f"{ext.name}: {ext.fields.name}:{line} {first.message}"
+        raise ExtensionError(msg)
+    return group
+
+
+def own(doc: source.Source, called: str = "") -> tuple[Group, list[Problem]]:
+    """Read one of a project's own field files, and what is wrong in it.
+
+    The file's name is the group's, but for the one of an extension: that is
+    ``called`` after the extension's prefix.
+    """
+    name = called or doc.path.stem
     problems = list(doc.problems)
     taken = {*KINDS, *core()["table"], *core()["column"], *core()["measure"]}
     if not WORD.fullmatch(name):
@@ -650,6 +668,8 @@ def _is_number(
     value: Any, declared: Field, path: Path, names: Names, table: Any
 ) -> Iterator[Problem]:
     whole = declared.type == "integer"
+    if not whole and isinstance(value, str) and number(value) is not None:
+        return  # Quoted, for a number that a float would round.
     if isinstance(value, bool) or not isinstance(
         value, int if whole else (int, float)
     ):
@@ -709,10 +729,12 @@ def _is_datatype(
     known = [*DATATYPES, *names.types]
     if base not in known:
         yield Problem(path, _not_one_of(base, known, "a type"))
-    elif first and base not in {"text", "decimal"}:
+    elif first and base in {*DATATYPES} - {"text", "uri", "decimal"}:
         yield Problem(path, f"{base} takes no length")
-    elif second and base == "text":
-        yield Problem(path, "text takes one length, as in text(20)")
+    elif first and base in names.given:
+        yield Problem(path, f"{base} has its length where it is named")
+    elif second and base != "decimal":
+        yield Problem(path, f"{base} takes one length, as in {base}(20)")
 
 
 def _is_dimension(
@@ -814,7 +836,7 @@ def _said_elsewhere(
     if isinstance(whole, Mapping) and whole.keys() & {"wanted", "nothing"}:
         out.add("means")  # why the table has no term holds for what is in it
     typed = str(details.get("type"))
-    if typed in names.bound:
+    if typed.partition("(")[0] in names.bound:
         out.add("means")  # its codes have a meaning
     out |= set(names.given.get(typed, ()))
     base = typed.partition("(")[0]
@@ -1070,73 +1092,3 @@ def check_defaults(said: Any, groups: Sequence[Group]) -> Iterator[Problem]:
             declared = group.table.get(key)
             if declared is not None and value not in (None, "", [], {}):
                 yield from _value(value, declared, (*at, key), Names(), {})
-
-
-# ---------------------------------------------------------------------------
-# To the engine
-# ---------------------------------------------------------------------------
-
-
-def is_field_file(path: pathlib.Path) -> bool:
-    """Tell a field file from a LinkML profile, which always has an ``id``."""
-    if path.parent.name != "fields":
-        return False
-    return "id" not in source.read(path).data
-
-
-def as_profile(path: pathlib.Path) -> str:
-    """Write a field file as the LinkML profile the engine reads.
-
-    The engine learns what an extension declares from a LinkML schema. This
-    makes that schema, so a field file needs no other change to it.
-    """
-    import yaml  # noqa: PLC0415
-
-    group, _ = own(source.read(path))
-    base = "".join(word.capitalize() for word in group.name.split("_"))
-    enums: dict[str, Any] = {}
-    classes: dict[str, Any] = {}
-    for part in ("table", "column"):
-        attributes: dict[str, Any] = {}
-        for name, declared in getattr(group, part).items():
-            entry: dict[str, Any] = {"range": "string"}
-            if declared.help:
-                entry["description"] = declared.help
-            if declared.many:
-                entry["multivalued"] = True
-            if declared.choices:
-                label = "".join(w.capitalize() for w in name.split("_"))
-                enum = f"{base}{part.capitalize()}{label}"
-                enums[enum] = {
-                    "permissible_values": {
-                        code: {"description": text or code}
-                        for code, text in declared.choices.items()
-                    }
-                }
-                entry["range"] = enum
-            elif declared.type in ENGINE_TYPES:
-                entry["range"] = ENGINE_TYPES[declared.type]
-            attributes[name] = entry
-        if attributes:
-            classes[f"{base}{part.capitalize()}Fields"] = {
-                "annotations": {f"{group.name}:applies_to": part},
-                "attributes": attributes,
-            }
-    iri = f"https://varda.invalid/fields/{group.name}"
-    return yaml.safe_dump(
-        {
-            "id": iri,
-            "name": group.name,
-            "prefixes": {
-                "linkml": "https://w3id.org/linkml/",
-                group.name: f"{iri}/",
-            },
-            "default_prefix": group.name,
-            "default_range": "string",
-            "imports": ["linkml:types"],
-            "enums": enums,
-            "classes": classes,
-        },
-        sort_keys=False,
-        allow_unicode=True,
-    )

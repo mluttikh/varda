@@ -1,8 +1,6 @@
 """Table files: varda's own format, one short YAML file per table.
 
-A prototype beside the LinkML path, which it does not change. A project is a
-folder with a ``varda.yaml``; everything after reading it is the engine that
-LinkML models already use::
+A project is a folder with a ``varda.yaml``::
 
     varda.yaml      name, named types, defaults, pinned vocabulary
     tables/         one file per table
@@ -18,7 +16,7 @@ owners GitHub asks for a review (:mod:`~varda.project.codeowners`).
 
 from __future__ import annotations
 
-from .checks import reword
+from .checks import placed
 from .reader import Project, is_project, load
 
-__all__ = ["Project", "is_project", "load", "reword"]
+__all__ = ["Project", "is_project", "load", "placed"]

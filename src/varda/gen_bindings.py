@@ -2,10 +2,11 @@
 
 ``bindings.json``, in the ``binding-manifest/1`` format whose JSON Schema
 termloom publishes. It is what the ontology's side reads to say where data
-uses a term — termloom never reads LinkML — so it holds everything a reader
+uses a term — termloom never reads a model — so it holds everything a reader
 of the database needs and nothing they could not see in it: each table and
-column under its physical name, what it is (``is``: a ``class_uri`` or
-``slot_uri``) and what it is about (``about``: the graded mappings), the
+column under its physical name, what it is (``is``: the class or
+property it means) and what it is about (``about``: the terms it means more
+loosely, each with how closely), the
 code lists with the term each code means, and the dimensional facts only a
 star knows — role, grain, joins, units and what may be summed. No data
 values; codes only.
@@ -36,7 +37,7 @@ FORMAT = "binding-manifest/1"
 ARTIFACT = "bindings.json"
 
 #: What ``[generator.bindings]`` may say about the source, each overriding
-#: what the LinkML schema says: its ``name``, ``title`` and ``version``.
+#: what varda.yaml says: its ``name``, ``title`` and ``version``.
 SETTINGS: dict[str, type] = {
     "source": str,
     "title": str,
@@ -45,7 +46,7 @@ SETTINGS: dict[str, type] = {
 }
 
 #: How a mapping's grade is written: SKOS's words, and ``unspecified`` for
-#: LinkML's ungraded ``mappings``.
+#: an ungraded one.
 MATCH = {
     "exact": "exact",
     "close": "close",
@@ -270,7 +271,7 @@ def _wanted(
 ) -> list[dict[str, str]]:
     """List what the data team asks the ontology for.
 
-    Every table and column marked ``varda:unbound: PENDING``: meant to mean
+    Every table and column that says ``means: {wanted: …}``: meant to mean
     a term the ontology does not have yet. Its description is the request.
     """
     out: list[dict[str, str]] = []

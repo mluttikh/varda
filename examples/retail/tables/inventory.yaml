@@ -1,0 +1,20 @@
+fact: Inventory
+description: Stock position, measured at the close of each day.
+fact_type: periodic_snapshot
+grain: one row per product per store per day
+grain_columns: [date, product, store]
+dimensions:
+  date: Date
+  product: Product
+  store: Store
+measures:
+  quantity_on_hand:
+    type: integer
+    unit: count
+    additivity: semi_additive
+    not_additive_over: date
+    aggregate: last
+    description: >-
+      Units in stock at close of business. Semi-additive: summing across stores
+      gives total stock, summing across days gives nonsense. Across days it is
+      the stock on the last one, so a month's figure is the month-end position.

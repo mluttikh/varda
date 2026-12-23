@@ -1,8 +1,8 @@
-"""Varda — dimensional modeling for LinkML.
+"""Varda — star schemas as short YAML files.
 
-A profile of LinkML that adds the vocabulary of dimensional modeling — facts,
-dimensions, grain, additivity, slowly-changing dimensions — plus the rules
-that check a model against it and the generators that build from it.
+A file per table, in the words of dimensional modeling: facts, dimensions,
+grain, additivity, slowly changing dimensions. Rules check what the files say,
+and generators make the DDL, the documentation and the rest from them.
 
 Two public surfaces, for two audiences:
 
@@ -18,7 +18,7 @@ Everything reachable from either is public and versioned.
 
 from __future__ import annotations
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 from . import api
 from .api import check, generate, load, write

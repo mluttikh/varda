@@ -43,11 +43,11 @@ ONE_IDENTITY = 1
 
 
 def physical_name(logical: str) -> str:
-    """Derive a physical name from a class or slot name.
+    """Derive a physical name from a table's or a column's name.
 
-    ``DimCustomer`` becomes ``dim_customer``; a name already in snake case is
-    returned unchanged. Deliberately mechanical: a model that wants a name
-    this does not produce says so with ``varda:physical_name`` rather than
+    ``CustomerSegment`` becomes ``customer_segment``; a name already in snake
+    case is returned unchanged. Deliberately mechanical: a model that wants a
+    name this does not produce says so with ``physical_name:`` rather than
     being accommodated by a cleverer rule here, because every extra rule is
     one more thing a reader has to know to predict the output.
     """
@@ -93,10 +93,10 @@ def reference(column: Column) -> Reference | None:
     """Resolve a foreign key to the table and key it lands on.
 
     The target's surrogate key, or its durable key where the column says
-    ``varda:lands_on: DURABLE_KEY``. ``None`` when there is nothing to land
+    ``joins_on: durable_key``. ``None`` when there is nothing to land
     on — no target named, a target that is not a table, or one without the
-    key asked for. Each is a rule's finding (V402, V403, V301, V409), and a
-    generator emits no reference for it rather than inventing one.
+    key asked for. Each is a finding (P001, V404, V409), and a generator
+    emits no reference for it rather than inventing one.
     """
     ref = column.references
     target = ref.target if ref is not None else None
@@ -122,7 +122,7 @@ def type_params(column: Column) -> tuple[int, ...]:
 
     A scale that cannot be emitted is dropped rather than guessed at — one
     with no precision beside it, since there is no `NUMERIC(, 2)`, and one
-    larger than its precision, which no database accepts. V803 reports both;
+    larger than its precision, which no database accepts. P001 reports both;
     this is what ``--force`` writes in the meantime.
 
     An enum column is the one width that is not invented: its codes are
@@ -175,9 +175,8 @@ def storage(column: Column) -> str | None:
     """Name what a column's values are stored as, or ``None`` if unknown.
 
     Resolved through the type chain nearest first, as the generators resolve
-    it, so a schema's own ``key: {typeof: integer}`` stores an integer and
-    ``uuid`` stores a UUID rather than the string it is declared in terms of.
-    ``None`` for a range naming nothing, which is V804's to report, and for
+    it, so ``uuid`` stores a UUID rather than the string LinkML declares it in
+    terms of. ``None`` for a type nobody knows, which P001 reports, and for
     a real type no generator stores, which is that generator's.
     """
     return next(
@@ -233,10 +232,10 @@ def unique_claims(table: Table) -> tuple[tuple[Column, ...], ...]:
     the model states on top of that, and every one is optional in the DDL.
 
     The grain leads, because it is the table's own statement of what a row
-    is. Then LinkML's own ``unique_keys``, one claim each: a table identified
+    is. Then the keys it declares, one claim each: a table identified
     two ways by two sources needs two claims, and merging them produces one
     weaker than either. Then, for a dimension that declares no keys, the
-    uniqueness its natural key implies — V302 requires that key and calls it
+    uniqueness its natural key implies — that key is
     what a loader matches on, and leaving it unstated makes it a claim
     nobody checks — and the uniqueness its durable key implies, which is a
     second identity of the same entity and not part of the first.
@@ -248,7 +247,7 @@ def unique_claims(table: Table) -> tuple[tuple[Column, ...], ...]:
     claims: list[tuple[Column, ...]] = []
     if table.grain_columns:
         claims.append(table.grain_columns)
-    # A key naming nothing is V303's to report, and claims nothing here.
+    # A key naming nothing is P001's to report, and claims nothing here.
     claims.extend(u.columns for u in table.unique_keys if u.columns)
     if table.is_dimension and not table.unique_keys:
         derived = _derived_key(table)
@@ -279,7 +278,7 @@ def _versioned(table: Table, key: tuple[Column, ...]) -> tuple[Column, ...]:
     which either alone forbids. The start wins, being the more specific
     claim, and `is_current` is no discriminator at all — it is true of one
     row. Empty where nothing marks versions (V506), and where no type is
-    declared (V502): guessing costs rows.
+    declared (P001): guessing costs rows.
     """
     if table.scd in {SlowlyChangingType.TYPE_0, SlowlyChangingType.TYPE_1}:
         return key
@@ -315,7 +314,7 @@ def _derived_key(table: Table) -> tuple[Column, ...]:
     deriving nothing. V306 asks the model to say which.
     """
     if not table.natural_keys:
-        return ()  # V302 reports it
+        return ()  # P001 reports it
     if len(table.natural_keys) > ONE_IDENTITY:
         return ()  # V306 reports it
     return _versioned(table, table.natural_keys)
@@ -511,13 +510,12 @@ def extension_annotations(
 
     What the module's ``info`` carries under ``extensions`` and what the
     docs page shows, chosen here once so the two cannot disagree. Only what
-    an active profile declares: an annotation under a prefix no installed
-    extension owns is V003's warning, and publishing it would present as
-    checked what nothing here has checked. Varda's own are left out, since
+    is declared somewhere: publishing anything else would present as checked
+    what nothing here has checked. Varda's own are left out, since
     each generator says them in its own words, and so is an empty value.
     Prefixes and names are sorted, so the output changes when the model
-    says something different and not when it is reordered. The values are
-    as LinkML read them; each generator writes them its own way.
+    says something different and not when it is reordered. Each
+    generator writes the values its own way.
     """
     declared = vocabulary.declared(target)
     out: dict[str, dict[str, object]] = {}

@@ -1,8 +1,7 @@
 # Varda — implementation specification
 
-**Version 0.4.0 · status: reference implementation complete, ready to hand
-over. The vocabulary it implements is experimental and will change; 1.0 is
-where that stops.**
+**Version 0.5.0 · status: experimental. The format is new and may still
+change; 1.0 is where that stops.**
 
 This document is the brief for whoever takes Varda forward. It says what
 exists, what was deliberately left out, which decisions must not be quietly
@@ -12,89 +11,90 @@ reversed, and what to build next in what order.
 
 ## 1. What Varda is
 
-A *profile* of LinkML that adds the vocabulary of dimensional modeling, the
-rules that check a model against it, and generators that build from it.
+A way to write a dimensional model as a folder of short YAML files, one per
+fact, dimension or bridge, in the words of dimensional modeling. Around it: a
+form in the browser, the rules that check a model, a documentation site, and
+generators that build from it.
 
-The critical property, and the reason the design is shaped this way: **a model
-annotated with Varda is still an ordinary LinkML schema.** Every other LinkML
-tool reads it and ignores what it does not understand. Varda adds no new
-syntax, forks no metamodel, and requires no changes to LinkML. Anything
-proposed later that breaks this property is not a Varda feature.
+The critical property, and the reason the design is shaped this way: **somebody
+who knows the business and knows what a fact and a dimension are can write a
+model, and understands every word in it.** Anything proposed later that asks
+them to learn something about Varda's own insides first is the wrong shape.
 
-It is also the property that was argued for three releases and never run, and
-was false: `imports: - varda` reached a profile declaring four annotation
-classes, a LinkML import is a union, and every stock generator emitted them.
-The suite now runs `gen-erdiagram`, `gen-json-schema`, `gen-pydantic` and
-`gen-owl` over both examples and asserts that nothing of Varda's own appears
-in the output. A property this load-bearing is worth what it is tested at.
+The second critical property: **the core is small, and organizations add to it
+themselves.** Cost centers, retention policy, data classification, ownership —
+these differ per organization and none of them belong in Varda. A project
+declares its own in `fields/`, without code; an extension does it for several
+projects, with rules and generators.
 
-The second critical property: **the core is small, and organizations extend
-it themselves.** Cost centers, retention policy, data classification,
-ownership — these differ per organization and none of them belong in Varda.
-The extension mechanism is not a nice-to-have bolted on the side; it is the
-reason the core can stay small enough to be correct.
+The third: **what a model means is said in the organization's own vocabulary,**
+with `means:` and a term from a pinned release of it. Varda checks the term and
+never copies its definition into a model.
+
+Until 0.4 a model was a LinkML schema with annotations, and the critical
+property was that every LinkML tool could read it. That was given up knowingly,
+for the first property above. `docs/design.md`, *Why a model is a folder of
+table files*, has the reasoning.
 
 ## 2. What exists today
 
 | Module | Lines | Responsibility |
 | --- | --- | --- |
-| `snapshot.py` | ~890 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what a model says an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
+| `snapshot.py` | ~860 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
 | `analysis.py` | ~530 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
-| `_linkml.py` | ~730 | Reads a LinkML schema into a snapshot. Internal, and the only module that knows LinkML exists. |
-| `ext.py` | ~550 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
-| `vocabulary.py` | ~260 | What the active profiles declare, read once: each annotation's range, `required` and `multivalued`, as V006 and V007 enforce them. |
-| `registry.py` | ~1165 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `[output]` that cannot work are refused. |
-| `api.py` | ~470 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~3120 | The 82 core rules. |
+| `ext.py` | ~540 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
+| `vocabulary.py` | ~63 | The metadata around a table and a column: what each extension and a project's `fields/` declare. |
+| `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `output:` that cannot work are refused. |
+| `api.py` | ~480 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
+| `rules.py` | ~1690 | The 46 `V` rules. The five `P` rules are in `project/checks.py`, which makes the 51 rules there are. |
 | `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
-| `gen_docs.py` | ~330 | Markdown reference. |
-| `gen_sqlalchemy.py` | ~955 | SQLAlchemy Core tables, database-neutral, carrying the annotations to runtime — an extension's included — under the `info` contract in `docs/sqlalchemy-info.md`. |
+| `gen_docs.py` | ~340 | Markdown reference. |
+| `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying what the model says to runtime under the `info` contract in `docs/sqlalchemy-info.md`. |
 | `gen_assertions.py` | ~260 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
-| `claims.py` | ~555 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
-| `gen_bindings.py` | ~290 | The binding manifest, `bindings.json`: what each table and column means, for the ontology's side to read. |
-| `gen_comments.py` | ~360 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned ontology. |
-| `gen_binding_assertions.py` | ~365 | `sql/binding_assertions.sql`: rows holding a code the ontology retired, and comments the database holds differently from `comments.sql`. |
-| `gen_expectations.py` | ~395 | Renders every active extension's claims, Varda's included, as queries over the data. |
-| `generators.py` | ~95 | Varda's generators, registered through the public interface. |
-| `bind.py` | ~1190 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them (from a term, or a group of terms). |
-| `pin.py` | ~375 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
-| `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
-| `suggest.py` | ~930 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
-| `project/` | ~8720 | **A prototype.** Table files, the other way to write a model: reading and checking them (`source`, `fields`, `reader`, `checks`), writing them from a LinkML model (`convert`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). See `docs/table-files.md`. |
-| `cli.py` | ~1095 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
+| `claims.py` | ~560 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
+| `gen_expectations.py` | ~400 | Renders every active extension's claims, Varda's included, as queries over the data. |
+| `gen_bindings.py` | ~290 | The binding manifest, `bindings.json`: what each table and column means, for the vocabulary's side to read. |
+| `gen_comments.py` | ~360 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned vocabulary. |
+| `gen_binding_assertions.py` | ~360 | `sql/binding_assertions.sql`: rows holding a code the vocabulary retired, and comments the database holds differently from `comments.sql`. |
+| `generators.py` | ~93 | Varda's generators, registered through the public interface. |
+| `bind.py` | ~880 | The pinned vocabulary: `vocabulary:` in `varda.yaml`, the `ontology-digest/1` files read as one (`Pinned`), what a term is, and the codes below it. |
+| `pin.py` | ~270 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it, and saying what changed between two. |
+| `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
+| `suggest.py` | ~770 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
+| `cli.py` | ~740 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
+| `project/` | ~8190 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
+| `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**25,039 lines of source**: 16,925 of code, 3,631 of docstrings, 1,222 of
-comment, 3,261 blank. The prose share is deliberate and is house style —
+**22,262 lines of source**: 15,147 of code, 3,116 of docstrings, 1,065 of
+comment, 2,934 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
-Plus two schemas. `profile/varda.yaml` is the vocabulary — 21 annotations,
-9 enums — which the registry reads off disk and no model imports.
-`profile/types.yaml` holds the one type a model may need to name, and is all
-that `imports: - varda` resolves to; a LinkML import is a union, so what is
-importable is kept to what is meant to be imported. And 812 tests in 14,455 lines.
+Plus `project/core.yaml`, which declares every field a table file can have, in
+the language a project's own `fields/` uses. The form, the JSON Schema, the
+checks and the reference page are all made from it. And 826 tests in
+13,379 lines.
 
 ### The five seams
 
 An extension plugs in at exactly five places. Everything else is internal.
 
-1. **Vocabulary** — a LinkML schema declaring annotations under the
-   extension's prefix. Read into `Vocabulary`, enforced by rules `V001` and
-   `V002`.
+1. **Fields** — a YAML file declaring metadata for a table and a column, in the
+   language of a project's `fields/`. Its values are under the extension's
+   prefix in a table file, and checked by `P001` like Varda's own.
 2. **Rules** — a `RuleSet` whose codes all begin with the extension's tag.
    Merged into `Registry.rules`.
 3. **Generators** — `Generator(name, artifacts, run, settings)`. Paths
    declared up front so collisions are caught at load; a path ending in `/`
    claims a directory, for output named by the model. `settings` declares
-   what the generator reads from its `[generator.<name>]` table in
-   `varda.toml`.
+   what the generator reads under its name in `generators:` in `varda.yaml`.
 4. **Claims** — a function from the model to what it claims about its
    data, built from the closed shapes in `varda.claims` and rendered beside
    Varda's own in `sql/expectations.sql`. A claim is about one table of the
    model being generated from, and one that is not stops the run with a
    `ClaimError` naming the extension.
-5. **Distribution** — a `varda.extensions` entry point, or a `varda.toml`
-   entry, or `[[extension]]` inline in TOML for the no-Python case.
+5. **Distribution** — a `varda.extensions` entry point, or a module named under
+   `extensions:` in `varda.yaml`.
 
 ## 3. Invariants
 
@@ -102,17 +102,15 @@ These are load-bearing. Each one is enforced in code and covered by a test.
 Changing any of them is a design decision, not a refactor.
 
 **I1 — One party, one namespace.** An extension owns exactly one prefix.
-Reserved prefixes (`varda`, `linkml`, `skos`, …) are refused, duplicates are
-refused. *`registry._check_prefixes`*
+Reserved prefixes (`varda`, `skos`, …) are refused, duplicates are refused, and
+a file in a project's `fields/` may not take an extension's name.
+*`registry._check_prefixes`, `reader._own_groups`*
 
-**I2 — Extensions add, they never redefine.** An extension may not redeclare
-an enum or class that another extension owns. Widening `Additivity` from
+**I2 — Extensions add, they never redefine.** Widening `Additivity` from
 outside would turn every generator's exhaustive dispatch into a silent
-fallback path. *`registry._check_vocabulary_collisions`*
-
-Varda may widen its **own** enums in a minor release — that is backward
-compatible, since no existing model breaks when a new value becomes legal. A
-missing enum value is a request to file, not a reason to fork.
+fallback path. Varda may widen its **own** enums in a minor release — that is
+backward compatible, since no existing model breaks when a new value becomes
+legal. A missing value is a request to file, not a reason to fork.
 
 **I3 — The core goes through the public interface.** `varda` is itself an
 `Extension`. If the core ever needs a privilege the mechanism does not offer,
@@ -163,7 +161,7 @@ environment, no dict-ordering dependence. Output that changes when the model
 did not makes "is this current?" unanswerable. Tables are sorted by name for
 the same reason.
 
-**I6 — Unknown values raise; they never default.** An unmapped SQL range
+**I6 — Unknown values raise; they never default.** A type nobody knows
 raises `GenerationError` naming the column. A column silently typed `TEXT` is
 a bug that surfaces years later as a comparison that does not do what it
 looks like.
@@ -173,63 +171,79 @@ says what a rule is about: `V6xx` is hierarchies, `V7xx` is measures. Within
 a released major version a code is permanent — it goes in commit messages and
 exemption lists, so renumbering is a breaking change to humans. Before 1.0
 that permanence is not yet in force, and the bands were introduced by
-renumbering every code that existed. What holds unconditionally is the second half:
-retire a code by deleting it, and never reuse it for something else.
+renumbering every code that existed. What holds unconditionally is the second
+half: retire a code by deleting it, and never reuse it for something else.
 
 **I8 — Severity conflicts are refused, not resolved.** Two extensions naming
 different severities for one code is an error naming both parties. Resolving
 by load order makes behavior depend on discovery order, which is a
 difference between machines nothing in either repository explains.
-`varda.toml` overrides everything, because the repository can see itself and
+`varda.yaml` overrides everything, because the repository can see itself and
 an upstream cannot.
 
-**I10 — The profile namespace never changes.** The schema `id` is
-`https://w3id.org/varda` and the `varda:` prefix expands to
-`https://w3id.org/varda/`. Both are copied into the `prefixes:` block of
-every model anyone writes and into every RDF graph generated from one, so
-changing either silently invalidates every model in the wild.
+**I9 — The typed boundary holds.** `project/reader.py` turns files into a
+snapshot of frozen, concrete types, and a rule or a generator sees nothing
+else. `mypy --strict` passes, and `warn_return_any` is the rule doing the work.
+Do not switch it off to make a stubborn line pass. LinkML is known to
+`varda.linkml` alone, which only `varda convert` uses, and Varda runs without
+it installed.
 
-A w3id.org IRI is used rather than a hostname this project owns precisely so
-that the *target* can move while the *identifier* does not — a domain can
-lapse or be sold, and a lapsed domain baked into published schemas is
-unrecoverable. Redirects live in `w3id/.htaccess`; changing where the IRI
-points needs no change to the package. *`test_profile_namespace_is_pinned`*
+**I13 — One declaration of a field.** The form, the JSON Schema, the checks and
+the reference page are made from the same declaration, whether it is in
+`core.yaml`, in an extension or in a project's `fields/`. A field that needed a
+line of code in the form would be one an extension cannot have.
 
-**I9 — The typed boundary holds.** `_linkml.py` is the wall along the
-untyped LinkML runtime and the only module that reads it; what it builds is
-a snapshot of frozen, concrete types holding nothing LinkML made — not a
-`SlotDefinition`, and not the `extended_str` an annotation value arrives as.
-`mypy --strict` passes, and `warn_return_any` is the rule doing the work. Do
-not switch it off to make a stubborn line pass.
-*`test_a_snapshot_holds_nothing_linkml_made`*
+**I14 — Saving changes only what was changed.** The form, `varda bind` and a
+rename write into a file as text, so comments, order and layout stay.
+*`project/merge.py`*
 
-## 4. Deliberately not in 0.1
+I10, the permanence of the `https://w3id.org/varda` namespace, went with the
+LinkML profile in 0.5. Nothing Varda writes uses that IRI any more. Models of
+0.4 and earlier do.
 
-Each of these exists in a larger internal prototype and was cut. The
-rationale matters as much as the list — several would be actively harmful to
+## 4. Deliberately left out
+
+The rationale matters as much as the list — several would be actively harmful to
 add early.
 
-| Deferred | Why | Rough size |
-| --- | --- | --- |
-| **Analytical functions** — `FunctionAnnotations`, parameters, implementation bindings | 17 further annotations for a feature most models never touch. Adding it early doubles the vocabulary a newcomer must read. | ~400 lines |
-| **Drift gate** (`varda verify`) | Genuinely valuable and genuinely cheap; cut only because it is worth nothing until generated output is being committed. Added in 0.4. | ~150 lines |
-| **Model diffing / evolution** | Needs a stable vocabulary to diff against. Building it before 1.0 means rebuilding it. | ~360 lines |
-| **Lineage and catalog export** | Every organization's catalog is different; this is extension territory until a second real consumer exists. | ~280 lines |
-| **Extension conformance kit** | A test harness proving a third-party extension is deterministic and stays inside the public API. Worth nothing until third-party extensions exist. | ~230 lines |
-| **`requires_profile` version pinning** | PEP 440 pin of an extension against the profile version. Pulls in `packaging`. Add when a second Varda version exists to be incompatible with. | ~40 lines |
-| **M1 data-quality expectations** | Claims about *rows*, not about the model. A different layer with a different audience; do not blur it into the rules. | ~250 lines |
-| **More generators** (SQLAlchemy, ERD, dbt, Pydantic) | Each is straightforward against the model layer. Add on demand, one per real consumer. | ~150 each |
+| Deferred | Why |
+| --- | --- |
+| **Analytical functions** — parameters, implementation bindings | Many fields for a feature most models never touch. It would double what a newcomer meets. |
+| **Model diffing / evolution** | Needs a stable format to compare against. Building it before 1.0 means rebuilding it. |
+| **A second format** | Two formats mean every message, page and feature twice. `varda convert` reads the old one, once. |
+| **Lineage** | Every organization's is different; this is extension territory until a second real consumer exists. |
+| **Extension conformance kit** | A test harness proving a third-party extension is deterministic and stays inside the public API. Worth nothing until third-party extensions exist. |
+| **Data quality** | Claims about whether *rows* are right, beyond what the model itself says. A different layer with a different audience; do not blur it into the rules. |
 
 ## 5. What has shipped, and what is next
 
 Two lists, and the split is deliberate. This section used to number the work
-that had not happened yet — "0.2 will add `varda verify`" — and every release
-that went out for some other reason left it describing a version that had
-come and gone without doing what it promised. It was renumbered twice in two
-releases for exactly that reason. A version number is earned by a release,
-not assigned to a plan, so the plan does not carry one.
+that had not happened yet, and every release that went out for some other
+reason left it describing a version that had come and gone without doing what
+it promised. A version number is earned by a release, not assigned to a plan,
+so the plan does not carry one.
 
 ### Shipped
+
+**0.5 — table files.** The largest break so far. A model is a folder with one
+short YAML file per table, in Kimball's words, and no longer a LinkML schema.
+With it came the form in the browser, the JSON Schema for editors, the documentation site, metadata of a project's own in
+`fields/`, required fields a project decides on, folders, drafts, owners in
+`CODEOWNERS`, conformed dimensions shared between projects, and `varda bind`
+over all of it.
+
+What went: the profile and its types schema, `varda importmap`, `varda.toml`,
+extension vocabularies as LinkML profiles, and the 36 rules whose job was to
+catch an annotation that was missing, misspelt or on the wrong thing. Reading
+the files does that now, with the line it is on (`P001`, `P002`). LinkML's own
+tools can no longer read a model. `varda convert`, behind the `linkml` extra,
+turns an old model into table files and names everything it changed or left
+behind. `docs/migrating.md` is the user's side of it.
+
+**The entries below are from before the format changed,** and speak of a model
+as it was then: a LinkML schema with annotations, and settings in `varda.toml`.
+They are kept for their reasoning. Where they name a setting or an annotation,
+`docs/migrating.md` says what it is now.
 
 **0.1 — the profile and its rules.** The annotation vocabulary, the
 conformance rules, the SQL and Markdown generators, the extension mechanism.
@@ -311,7 +325,7 @@ declares and no longer produces; `--diff` shows how. It is
 `api.compare` and the printing around it. Line endings are not compared, so
 a CRLF checkout passes, and a file no generator declares is never judged.
 
-**Unreleased — a generator can write what the model names.** Two changes to
+**0.5 — a generator can write what the model names.** Two changes to
 the generator seam, both additive, because an OKF bundle — one Markdown file
 per table, for agents to read — could not be written against it. A
 declaration ending in `/` claims a directory: nothing may overlap it, case
@@ -323,7 +337,7 @@ in `varda.toml`, checked at load for unknown tables, unknown keys and wrong
 types, and handed over read-only on `Context.settings`. A file rather than
 a flag, so `generate` and `verify` cannot disagree about it.
 
-**Unreleased — the snapshot carries what a model says it means.** A model
+**0.5 — the snapshot carries what a model says it means.** A model
 could give every table a `class_uri` and every measure a QUDT unit, pass
 `check`, and reach every rule and generator with none of it: the snapshot
 held Varda's annotations and a unit reduced to one label. It now holds
@@ -338,7 +352,7 @@ is `None` rather than the one LinkML would mint, which is the same for a
 `date_key` in every table; what such a column is called in RDF is the
 generator's to decide. *`test_what_a_model_says_an_element_means_reaches_the_snapshot`*
 
-**Unreleased — a profile's declarations are enforced.** A profile declares
+**0.5 — a profile's declarations are enforced.** A profile declares
 each annotation as a LinkML attribute, and LinkML enforces none of it on an
 annotation, so `required`, the range and `multivalued` were documentation:
 an extension wanting `cost_center` on every table wrote the declaration and
@@ -357,7 +371,7 @@ field. Two findings Varda did not make before: a hierarchy written as a
 bare name was silently dropped, and `grain_statement: [a, b]` reached the
 docs as a Python list. *`test_v006_an_extensions_required_annotation_is_enforced`*
 
-**Unreleased — the claims no constraint can state.** `sql/expectations.sql`,
+**0.5 — the claims no constraint can state.** `sql/expectations.sql`,
 from a fifth built-in generator, holds what a model says about its data
 that DDL cannot: a type-2 dimension's versions are each in force for some
 time and do not overlap, at most one is current, and the current one is the
@@ -373,7 +387,7 @@ member only under its parent; that needs a declaration, which is the next
 step's. See `docs/design.md`, *Why expectations are a file of their own*.
 *`test_the_expectations_find_a_broken_history`*
 
-**Unreleased — claims are a seam.** What `expectations.sql` checks is now
+**0.5 — claims are a seam.** What `expectations.sql` checks is now
 data: `varda.claims` holds five closed shapes — `Determines`,
 `PeriodNonEmpty`, `PeriodsDisjoint`, `AtMostOneFlagged`, `FlaggedIsLatest`
 — each with the element it is about and the sentence that labels it.
@@ -391,7 +405,7 @@ column alias: a dependency counts `"dependents"`, not `"parents"` or
 Acme holds a dimension marked `acme:strict_hierarchies` to strict roll-up.
 *`test_an_extensions_claim_is_rendered_and_says_who_made_it`*
 
-**Unreleased — what a semi-additive measure takes instead.** Two gaps the
+**0.5 — what a semi-additive measure takes instead.** Two gaps the
 semantic layers had closed and Varda had not. `varda:semi_additive_over` is
 multivalued, so a headcount snapshot per month and per scenario sums across
 neither; one name written alone is one of them, as every model before this
@@ -409,7 +423,7 @@ list of names, always, and `semi_additive_aggregate` beside it. The retail
 example's stock on hand takes `LAST`.
 *`test_a_measure_may_be_semi_additive_over_several_keys`*
 
-**Unreleased — reporting as it is now.** A fact could reach a type-2
+**0.5 — reporting as it is now.** A fact could reach a type-2
 dimension only as it was when the fact happened. A `DURABLE_KEY` column
 names one entity across all its versions, and a foreign key saying
 `varda:lands_on: DURABLE_KEY` reaches it, so a fact carrying both kinds of
@@ -425,7 +439,7 @@ V409 refuses `lands_on` off a foreign key or onto a durable key the target
 lacks, and V103, V304, V305 and V605 cover the new role. The retail example
 carries one. *`test_a_durable_reference_has_no_foreign_key_and_says_why`*
 
-**Unreleased — one step of history, in a column.** Kimball's type 3:
+**0.5 — one step of history, in a column.** Kimball's type 3:
 `varda:previous_of: category` on `prior_category` says the column holds
 what `category` was before its last change, so a report can group by the
 new value or the one it replaced. V507 refuses one that names no attribute
@@ -440,7 +454,7 @@ table: this names a column's meaning, not a second slowly-changing type.
 The retail example's products keep their prior category.
 *`test_v507_a_chain_of_previous_values_that_comes_back`*
 
-**Unreleased — a hierarchy says what it guarantees.** A hierarchy declares
+**0.5 — a hierarchy says what it guarantees.** A hierarchy declares
 `strict` and `complete`, after Lenz and Shoshani's summarizability
 conditions, and `sql/expectations.sql` checks both. `complete`, true by
 default, claims every row holding a level holds the one above it — a brand
@@ -459,7 +473,7 @@ committed output will show as drift. Retail's date paths are strict and its
 store geography may skip a region; its expectations gain ten queries.
 *`test_a_strict_hierarchy_holds_each_member_to_one_parent`*
 
-**Unreleased — trees of any depth.** A hierarchy declares its `kind`:
+**0.5 — trees of any depth.** A hierarchy declares its `kind`:
 `LEVELS`, the default and everything before this; `PARENT_CHILD`, a tree
 each row places itself in through `parent`, a foreign key into its own
 table; or `BRIDGED`, the same tree flattened into a bridge naming its
@@ -484,7 +498,7 @@ the SQLAlchemy `info` mapping carries `kind` and the fields that kind uses.
 The snowflake example's salespeople report up a line held both ways.
 *`test_a_tree_and_its_closure_are_checked_against_the_data`*
 
-**Unreleased — an enum is a column type.** V804 refused a range naming an
+**0.5 — an enum is a column type.** V804 refused a range naming an
 enum, so a code list — a transport mode, a shipment direction — was either
 free text or a workaround outside the model, and nothing could check the
 codes. A column ranged on an enum now holds one of its values' texts: it
@@ -499,7 +513,7 @@ still refused. `Column` gains `enum`, and `Enumeration` gains `codes`.
 This is the base for code lists taken from an ontology's notations.
 *`test_an_enum_range_is_a_column_of_its_codes`*
 
-**Unreleased — code lists from the ontology.** A code list decided in an
+**0.5 — code lists from the ontology.** A code list decided in an
 ontology was copied into the model by hand, and went stale the day a steward
 retired a term. The ontology now holds each term's code as a
 `skos:notation`, and termloom publishes an `ontology-digest/1` file with
@@ -519,7 +533,7 @@ fails while the file is not what the pinned digests give. A new module,
 `bind.py`, that nothing else imports; no rule reads the digest yet.
 *`test_a_code_list_is_the_codes_below_a_term`*
 
-**Unreleased — what is not bound says why.** A model bound halfway could
+**0.5 — what is not bound says why.** A model bound halfway could
 not tell the column left on purpose from the one forgotten. `varda:unbound`,
 on a table or a column, gives the reason — `TECHNICAL`, `PENDING`,
 `EXTERNAL` or `OUT_OF_SCOPE`, the profile's ninth enum, so V002 checks it —
@@ -537,7 +551,7 @@ every command rather than silently asking nothing. `Table.unbound` and
 `bind.column_bound` say what counts. The profile goes to 0.3.0.
 *`test_columns_are_asked_when_bind_says_so`*
 
-**Unreleased — the bindings are held to the ontology.** A model could bind a
+**0.5 — the bindings are held to the ontology.** A model could bind a
 column to a property the stewards had renamed, a table to a term where a
 class belongs, or a foreign key to a property of some other class, and every
 check passed. With a digest pinned, nine rules read every binding — a
@@ -559,7 +573,7 @@ digests are read when the registry is built, as `Registry.pinned`, so a
 missing one stops every command. Silent with no digest pinned.
 *`test_a_code_list_agrees_with_the_ontology`*
 
-**Unreleased — moving to the next release of the ontology.** Upgrading a
+**0.5 — moving to the next release of the ontology.** Upgrading a
 pinned digest was four edits that belong together — the new file in, the
 old one out, `[bind] ontologies` changed, the code lists written again —
 and a forgotten one showed up a day later in `verify`. `varda bind pull
@@ -579,7 +593,7 @@ code list whose own term retired leaves `codes.yaml` as it was and exits
 `bind.bindings`, so the rules and the pull read one list. A new module,
 `pin.py`. *`test_a_pull_by_version_moves_the_package_on`*
 
-**Unreleased — the manifest of what the model means.** A sixth generator,
+**0.5 — the manifest of what the model means.** A sixth generator,
 `bindings`, writes `bindings.json` in the `binding-manifest/1` format, whose
 JSON Schema termloom publishes (a copy is in `tests/fixtures`, and the suite
 validates every example against it). For each table and column, under its
@@ -596,7 +610,7 @@ not fail `verify`. The source is named after the LinkML schema's `name`,
 `title` and `version`, now on `Model`, unless `[generator.bindings]` says
 otherwise. *`test_the_manifest_says_what_each_column_means`*
 
-**Unreleased — the database's own comments.** A seventh generator,
+**0.5 — the database's own comments.** A seventh generator,
 `comments`, writes `sql/comments.sql`: a comment on every table and column
 with something to say, made of the model's description, the term it is with
 its name and definition from the pinned digest, the terms it is about by
@@ -610,7 +624,7 @@ a definition changes the file, so `verify` fails until it is regenerated.
 The suite applies every example's comments to its DuckDB tables and reads
 them back. *`test_the_comments_say_what_each_column_means`*
 
-**Unreleased — where the data has not caught up.** An eighth generator,
+**0.5 — where the data has not caught up.** An eighth generator,
 `binding_assertions`, writes `sql/binding_assertions.sql`, in the shape of
 `assertions.sql`: nothing back when all is well. For every coded column,
 the rows holding a code the pinned digest has retired — the codes of
@@ -628,7 +642,7 @@ and finds a comment changed and one cleared.
 *`test_rows_holding_a_retired_code_are_counted`*,
 *`test_comments_the_database_holds_differently_are_found`*
 
-**Unreleased — following the ontology's renames.** `varda bind fix MODEL`
+**0.5 — following the ontology's renames.** `varda bind fix MODEL`
 writes, in the model file and in `[bind.enums]`, the IRI the pinned digest
 gives for each retired one the model binds: a rename (`renamed`, one
 `replacedBy`) always, a chain of them to its end, and a deprecated term's
@@ -638,7 +652,7 @@ listed and left. The files are edited as text, so comments and layout stay;
 a renamed code list term rewrites `codes.yaml` too. `--dry-run` exits `1`
 when there is something to write. *`test_fix_follows_a_rename_and_lists_the_rest`*
 
-**Unreleased — proposing bindings.** `varda bind suggest MODEL` proposes,
+**0.5 — proposing bindings.** `varda bind suggest MODEL` proposes,
 for each table and column that binds nothing and gives no `varda:unbound`
 reason, what it means in the pinned digests, with a reason: the
 relationship a foreign key's join follows (domain and range, then name
@@ -654,7 +668,7 @@ with its bindings removed, 28 of its 29 proposals are the bindings it had.
 *`test_suggest_proposes_by_join_by_name_and_with_a_reason`*,
 *`test_suggest_writes_only_what_is_accepted`*
 
-**Unreleased — the `info` contract.** `docs/sqlalchemy-info.md` names every
+**0.5 — the `info` contract.** `docs/sqlalchemy-info.md` names every
 key the SQLAlchemy module writes, and a test holds it to `TABLE_INFO` and
 `COLUMN_INFO`, so reading `info` is a contract rather than a guess. Three
 changes made it one worth writing down. Every active extension's declared
@@ -675,7 +689,7 @@ as a call to `datetime` the module does not import.
 *`test_an_extensions_annotations_reach_info`*,
 *`test_info_names_what_the_database_holds`*
 
-**Unreleased — a key the database assigns.** `--surrogate-keys sequence`,
+**0.5 — a key the database assigns.** `--surrogate-keys sequence`,
 read by `sql` and `sqlalchemy` from `Options.surrogate_keys` so the two
 cannot disagree, gives each surrogate key a sequence named
 `<table>_<column>_seq` and makes it the key's default: `CREATE SEQUENCE …
@@ -697,7 +711,7 @@ sequences, such as SQLite, cannot create its tables in this mode.
 *`test_a_sequence_assigns_a_key_the_load_leaves_out`*,
 *`test_the_module_and_the_ddl_build_the_same_database`*
 
-**Unreleased — how a code list is stored.** `--enums check|native`, read
+**0.5 — how a code list is stored.** `--enums check|native`, read
 by `sql`, `sqlalchemy` and `binding_assertions` from `Options.enums`.
 `check` stays the default and changes nothing in the DDL. `native` makes
 each code list a type on PostgreSQL and DuckDB, `CREATE TYPE "mart"."<enum
@@ -728,7 +742,7 @@ it was not: no example model held one, and now a test formats one.
 *`test_the_module_has_each_code_list_as_an_enum_class`*,
 *`test_a_retired_code_is_counted_in_an_enum_type`*
 
-**Unreleased — no schema.** `--schema ""` rendered `CREATE SCHEMA ""` and
+**0.5 — no schema.** `--schema ""` rendered `CREATE SCHEMA ""` and
 `""."dim_customer"`, which no engine accepts, and `sa.MetaData(schema="")`,
 whose tables are keyed `.dim_customer`. It now means no schema, in every
 generator. `mart.sql` creates none and says so in its place. Every file
@@ -749,7 +763,7 @@ other.
 *`test_the_module_without_a_schema_keys_its_tables_by_name`*,
 *`test_sql_server_comments_without_a_schema_name_the_default_one`*
 
-**Unreleased — where each file goes.** An `[output]` table in
+**0.5 — where each file goes.** An `[output]` table in
 `varda.toml` moves a generator's output from under `--out` to where its
 reader looks, for example `sqlalchemy = "src/warehouse/tables.py"`. The key
 is the generator's name, as `--only` takes it. A generator that declares
@@ -784,7 +798,7 @@ answered the same question for one generator.
 *`test_output_refuses_a_move_that_cannot_work`*,
 *`test_output_refuses_a_move_onto_a_file_left_under_out`*
 
-**Unreleased — annotations on an enum and its values.** LinkML read
+**0.5 — annotations on an enum and its values.** LinkML read
 annotations on an enum or a permissible value, and the snapshot dropped
 them, so nothing checked them and no generator could read them:
 `varda:max_length: oops` on a value passed with no finding. A profile may
@@ -807,7 +821,7 @@ spelling. An extension can now declare that and generate it.
 *`test_annotations_on_an_enum_are_checked_as_a_tables_are`*,
 *`test_an_imported_enums_findings_name_its_file`*
 
-**Unreleased — shared models: `[importmap]` and `--imported-in`.** Marts
+**0.5 — shared models: `[importmap]` and `--imported-in`.** Marts
 that share conformed dimensions declared once in a Python package had no
 way to import them: a relative path into site-packages differs on every
 machine, and the import map held only extension `types`. `[importmap]` in
@@ -837,7 +851,7 @@ is, for an extension's generator too.
 *`test_a_model_imports_a_schema_an_installed_package_ships`*,
 *`test_an_importmap_entry_that_finds_nothing_is_refused`*
 
-**Unreleased — fix: only a whole-number surrogate key draws from a
+**0.5 — fix: only a whole-number surrogate key draws from a
 sequence.** `--surrogate-keys sequence` gave every surrogate key
 `DEFAULT nextval(...)`, a `uuid` key too. PostgreSQL refused that table at
 `CREATE TABLE`. DuckDB accepted it and failed the first insert that left
@@ -851,7 +865,7 @@ gives it no `sa.Sequence`, and its header says which keys draw.
 *`test_only_a_whole_number_key_draws_from_a_sequence`*,
 *`test_the_module_draws_only_a_whole_number_key`*
 
-**Unreleased — fix: a description is the module's `comment=` as
+**0.5 — fix: a description is the module's `comment=` as
 written.** The SQLAlchemy module wrapped a table's or a column's
 description with `textwrap.wrap` and its defaults. That dropped newlines,
 collapsed doubled spaces, and broke a hyphenated word at the hyphen and
@@ -862,7 +876,7 @@ rejoined it with a space: `operator-facing` came back as
 `_string`, so it reads back character for character.
 *`test_a_description_is_the_comment_as_written`*
 
-**Unreleased — `[options]`: the run's options in `varda.toml`.** The six
+**0.5 — `[options]`: the run's options in `varda.toml`.** The six
 options every generator shares were flags only. A project needing
 `--schema "" --constraints asserted --surrogate-keys sequence --enums
 native` passed them to every `generate` and `verify`, in pre-commit and in
@@ -881,7 +895,7 @@ flags' are not. `--out`, `--only`, `--strict`, `--skip-imported` and
 *`test_the_library_reads_the_options_the_cli_does`*,
 *`test_options_that_set_nothing_are_refused`*
 
-**Unreleased — a column's `rank` sets its place.** LinkML induces a
+**0.5 — a column's `rank` sets its place.** LinkML induces a
 class's own `slots:` before its own `attributes:`, so a foreign key
 declared once as a shared slot came before every attribute beside it, and
 the model had no way to say otherwise. Varda now orders a table's columns
@@ -896,7 +910,7 @@ generators, gets its DDL and module in that order. Tables are not ranked.
 *`test_a_rank_on_the_slot_holds_in_every_table_using_it`*,
 *`test_a_rank_of_zero_is_a_rank_and_a_tie_keeps_the_induced_order`*
 
-**Unreleased — less repetition: a target makes a foreign key, and a table
+**0.5 — less repetition: a target makes a foreign key, and a table
 may default its measures to non-additive.** A model with hundreds of
 measures and keys repeated the same lines on each, and LinkML has no way to
 share them: annotations do not pass down a slot's `is_a`. A column with
@@ -919,7 +933,7 @@ marks it "(the table's default)". 80 rules and 21 annotations.
 *`test_a_default_that_would_let_a_measure_be_summed_is_refused`*,
 *`test_a_default_additivity_belongs_on_a_fact_or_bridge`*
 
-**Unreleased — bounds on number columns.** LinkML's `minimum_value` and
+**0.5 — bounds on number columns.** LinkML's `minimum_value` and
 `maximum_value` were dropped by every generator without a word, so a
 model saying a share lies between 0 and 1 produced tables that took 7.
 Varda now reads them on a number column, or else on the nearest type of
@@ -943,7 +957,7 @@ retail example bounds `allocation_factor` from 0 to 1. 82 rules.
 *`test_a_bound_that_cannot_be_checked_is_refused`*,
 *`test_a_bound_on_anything_but_a_number_is_said_to_be_unchecked`*
 
-**Unreleased — `--checks`, a `CHECK` apart from the level.** Bounds and
+**0.5 — `--checks`, a `CHECK` apart from the level.** Bounds and
 code lists were a `CHECK` only under `enforced`, so a mart at `asserted`,
 there to spare its bulk loads the indexes `UNIQUE` and `FOREIGN KEY` build,
 lost the `CHECK (value >= 0)` its tables had. A `CHECK` needs no index and
@@ -962,7 +976,7 @@ none either way, and the comment says so.
 *`test_the_module_and_the_ddl_agree_on_checks`*,
 *`test_checks_are_an_option_and_a_flag`*
 
-**Unreleased — extension annotations on the docs page.** `docs/model.md`
+**0.5 — extension annotations on the docs page.** `docs/model.md`
 showed none of an extension's annotations, though `varda check` checked
 them and the module's `info` carried them, and a catalogue's owner, cost
 center and sensitivity are what a reader of that page looks for. A table's
@@ -995,8 +1009,16 @@ removed still needs a manifest of what the last run wrote, which `write`
 could keep and prune against. Neither is worth building before the case
 that needs it.
 
-**Make extensions safe to depend on.** `requires_profile` pinning, plus the
-conformance kit: `varda ext --check NAME` runs a third-party extension against
+**Send wanted terms to the vocabulary.** `means: {wanted: …}` says what a
+vocabulary lacks. The site lists those, and `bindings.json` names the columns,
+but with the column's description rather than the text of the request. Carry
+that text, in a form termloom can turn into a proposal.
+
+**Exports to where models are used.** dbt (sources, models and tests) and the
+Open Data Contract Standard, each from the snapshot, each with the project's own
+metadata.
+
+**Make extensions safe to depend on.** The conformance kit: `varda ext --check NAME` runs a third-party extension against
 a fixture model twice, asserts identical findings and identical artifacts, and
 AST-scans for imports of anything outside `varda.ext`. The scan exists in
 narrow form as `test_the_worked_example_imports_only_the_interface_module`,
@@ -1019,22 +1041,19 @@ run Alembic autogenerate against a live database before any documentation
 says it works.
 
 **More generators on demand.** An ERD is the next most asked for, and is
-mechanical against `snapshot.py` — and it is where the relationships go that
-writing foreign keys as LinkML references would have put in front of
-`gen-erdiagram` with the wrong cardinality; see `docs/design.md`, *Why a
-foreign key is an annotation and not a LinkML reference*.
+mechanical against `snapshot.py`.
 
-**1.0 — freeze the vocabulary.**
-The commitment at 1.0 is that annotations and rule codes do not change
-meaning within the major version. Do not reach it before at least two real
+**1.0 — freeze the format.**
+The commitment at 1.0 is that the words of a table file and the rule codes do
+not change meaning within the major version. Do not reach it before at least two real
 organizations have written an extension, because the extension mechanism is
 the part most likely to need a breaking change and 1.0 is where that stops
 being possible.
 
-Explicitly *not* on the roadmap: a web UI, a metadata server, a query
-engine, runtime data validation. Varda describes models and generates from
-them. Anything that runs in production alongside the data is a different
-product.
+Explicitly *not* on the roadmap: a hosted service, a metadata server, a query
+engine, runtime data validation. The form edits files on one person's computer
+and stays that. Varda describes models and generates from them. Anything that
+runs in production alongside the data is a different product.
 
 ## 6. Working on it
 
@@ -1044,10 +1063,11 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 ```
 
 `run_all.sh` is the gate. It runs, in order: `ruff check`, `ruff format
---check`, `actionlint`, `mypy --strict`, `pytest`, then `varda check
---strict` and `varda generate` against `examples/retail.yaml`, then
-regenerates and diffs the two trees to prove output is deterministic. All
-must pass. There is no "warnings are fine" mode.
+--check`, `actionlint`, `mypy --strict`, `pytest`, the documentation checks,
+then `varda check --strict` on every example, every dialect at every
+enforcement level, `varda convert` on two LinkML models, and then regenerates
+and diffs two trees to prove output is deterministic. All must pass. There is
+no "warnings are fine" mode.
 
 ### Continuous integration
 
@@ -1060,7 +1080,7 @@ request, in five parallel jobs:
 | `types` | `mypy --strict`. One interpreter only — `python_version` is pinned to 3.11, so a matrix would repeat one answer |
 | `test` | `pytest` on 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, plus 3.12 on macOS and Windows |
 | `gate` | `./run_all.sh` — the same script run locally |
-| `package` | builds, `twine check --strict`, asserts the profile and `py.typed` are in the wheel, then installs the wheel in a clean venv and runs the CLI from it |
+| `package` | builds, `twine check --strict`, asserts the YAML the package reads and `py.typed` are in the wheel, then installs the wheel in a clean venv and runs the CLI from it |
 
 The `gate` job invoking `run_all.sh` rather than restating its steps is
 deliberate: CI and the local gate cannot drift apart, and anything added to
@@ -1068,15 +1088,14 @@ one is added to both. `varda verify` went into `run_all.sh` that way, and
 CI picked it up with no change to the workflow.
 
 The two extra `test` cells are for path handling, not for language
-differences. This package walks parent directories looking for `varda.toml`
+differences. This package reads a tree of files, writes others beside them
 and joins POSIX-style artifact paths, so a separator bug is plausible on
 Windows in a way a 3.13-only language bug is not.
 
-The `package` job's wheel check earns its place: the profile is data, and
-setuptools will happily build a wheel without it if `package-data` is
-misconfigured. That failure appears only for someone who `pip install`ed —
-every rule fires "unknown annotation" because the vocabulary is not
-there — and never for anyone working from a source checkout.
+The `package` job's wheel check earns its place: `core.yaml` and the form's
+pages are data, and setuptools will happily build a wheel without them if
+`package-data` is misconfigured. That failure appears only for someone who
+`pip install`ed, and never for anyone working from a source checkout.
 
 ### Documentation
 
@@ -1085,7 +1104,7 @@ pip install -e ".[docs]"
 mkdocs serve          # http://127.0.0.1:8000/varda/
 ```
 
-`docs/reference/` — vocabulary, rules, command line — is generated from the
+`docs/reference/` — fields, rules, command line — is generated from the
 package by `scripts/gen_reference.py` and git-ignored. `mkdocs serve` watches
 `src/` and regenerates on every rebuild, in a subprocess: an in-process call
 would read the already-imported module and silently regenerate stale pages.
@@ -1108,16 +1127,16 @@ plugins, and Material for MkDocs reaches end of life on 5 November 2026.
   four. Adding a fifth needs the same treatment; blanket `noqa` does not.
 - **Every rule needs a test that provokes it,** named for the failure it
   catches rather than for the rule number.
-- **The example must stay clean.** `examples/retail.yaml` passes with zero
-  findings, and there is a test asserting it. An example that does not
-  conform is worse than none: it is the first thing anybody copies.
+- **The examples must stay clean.** Each passes with no errors and no
+  warnings, and there is a test asserting it. An example that does not conform
+  is worse than none: it is the first thing anybody copies.
 
 ### Definition of done for a new rule
 
 1. Registered with a code in the right family and a title that reads as a
    statement of the property, not of the violation.
-2. A message that says what to do, not only what is wrong — `V001` names the
-   profile file to declare the annotation in.
+2. A message that says what to do, not only what is wrong, in the words of a
+   table file.
 3. A test provoking it, and if the rule is a judgment call, a docstring
    explaining the reasoning that `varda rules -v` will print.
 4. Severity chosen deliberately: `error` only if it is unambiguously illegal.
@@ -1157,16 +1176,3 @@ fails at the upload step, which is the intended behavior rather than a
 surprise. Attaching required reviewers to the `pypi` environment in
 repository settings puts a human between a merged tag and a permanent
 upload.
-
-### Before the first real release
-
-1. **Reserve the PyPI name** with a `0.0.0` placeholder. It is the only part
-   of this that somebody else can take while the work is in progress.
-2. **Register the w3id namespace** — open a pull request against
-   <https://github.com/perma-id/w3id.org> adding `varda/.htaccess`, using the
-   file prepared in `w3id/`. Until it merges `https://w3id.org/varda`
-   returns 404. Nothing in the package depends on it resolving — the profile
-   is read from the installed package, never over the network — so this is
-   not a release blocker, but it is what lets somebody follow the IRI to find
-   out what `varda:additivity` means.
-3. **Set up Trusted Publishing** on PyPI, as above.

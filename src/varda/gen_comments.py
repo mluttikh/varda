@@ -12,7 +12,7 @@ Each comment says, in this order: the data team's description; what the
 row or column is in the ontology, with the term's name and definition;
 what it is about; its codes and the term each code means; its unit; what
 it must not be summed over; and what it joins. The definition is read in
-``[bind] language``, or the ontology's main language.
+``vocabulary: language:``, or the ontology's main language.
 
 Written for every model. Without a pinned ontology there is no definition
 to quote, and the rest still says what a reader needs. A table or column
@@ -56,7 +56,7 @@ MAX_CODES = 30
 #: and says so.
 SQLSERVER_LIMIT = 3750
 
-#: How each mapping grade reads in a sentence. LinkML's narrow and broad
+#: How each mapping grade reads in a sentence. Narrow and broad
 #: mappings name the term that is narrower or broader than the column.
 GRADES = {
     "exact": "Same as",
@@ -81,7 +81,7 @@ def run(ctx: Context) -> dict[str, str]:
 
 
 def language_of(model: Model) -> str | None:
-    """Read ``[bind] language``: the language definitions are quoted in."""
+    """Read the language definitions are quoted in, if one is chosen."""
     settings = model.registry.bind
     return settings.language if settings is not None else None
 

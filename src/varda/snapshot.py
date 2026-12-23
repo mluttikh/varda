@@ -1,10 +1,9 @@
 """The model, as data — the read API every rule and generator walks.
 
 A snapshot records what a model says, read once and frozen. Nothing here
-holds a LinkML object, so nothing reachable from here is untyped, and
-nothing changes under a reader because something else walked the schema.
-The LinkML reading lives in :mod:`varda._linkml`, which builds these and is
-the only module that knows LinkML exists.
+changes under a reader because something else walked the files.
+:mod:`varda.project.reader` builds these, and :mod:`varda.linkml` does for a
+model that is to be converted.
 
 What Varda *concludes* from a model — the uniqueness it implies, the order
 its tables are created in, the key a foreign key lands on — is not here. It
@@ -43,15 +42,15 @@ T = TypeVar("T")
 # ---------------------------------------------------------------------------
 # The closed vocabularies
 #
-# Each mirrors an enum in `profile/varda.yaml`, and a test holds the two
-# equal. A `StrEnum` member compares equal to its string, so `role ==
-# "FACT"` still holds; what the type adds is that a `match` ending in
+# A table file writes these in lowercase words; `varda.project.reader` holds
+# which word is which. A `StrEnum` member compares equal to its string, so
+# `role == "FACT"` still holds; what the type adds is that a `match` ending in
 # `assert_never` is a type error when a value is added and not handled.
 # ---------------------------------------------------------------------------
 
 
 class TableRole(StrEnum):
-    """What part a class plays in the dimensional model."""
+    """What part a table plays in the dimensional model."""
 
     FACT = "FACT"
     DIMENSION = "DIMENSION"
@@ -59,7 +58,7 @@ class TableRole(StrEnum):
 
 
 class ColumnRole(StrEnum):
-    """What part a slot plays inside its table."""
+    """What part a column plays inside its table."""
 
     SURROGATE_KEY = "SURROGATE_KEY"
     NATURAL_KEY = "NATURAL_KEY"
@@ -155,23 +154,10 @@ VERSIONING_ROLES = frozenset(
 #: The physical type facets a column may declare, and the ranges each one
 #: means anything on. A facet parameterizes the emitted SQL type — the 80 in
 #: `VARCHAR(80)` — so it is legal exactly where the type it parameterizes is.
-#:
-#: Keyed by facet rather than by range so that V803 can name the ranges a
-#: misplaced facet would have been legal on, which is the half of the message
-#: that says what to do about it.
 FACETS: dict[str, frozenset[str]] = {
     "max_length": frozenset({"string", "uri", "uriorcurie", "ncname"}),
     "precision": frozenset({"decimal"}),
     "scale": frozenset({"decimal"}),
-}
-
-#: The smallest value each facet may take. Scale alone may be zero, because
-#: `NUMERIC(18, 0)` is a whole number stored as a decimal — a declaration
-#: somebody means, and the default a database picks when no scale is given.
-FACET_MINIMUM: dict[str, int] = {
-    "max_length": 1,
-    "precision": 1,
-    "scale": 0,
 }
 
 
@@ -255,11 +241,8 @@ class Ref(Generic[T]):
 # ---------------------------------------------------------------------------
 # What the model says an element means
 #
-# LinkML already has the words for this — `class_uri`, `slot_uri`, the five
-# SKOS-shaped mapping slots, `unit`, an enum value's `meaning` — and Varda
-# adds none of its own. What it adds is that they arrive: a rule can require
-# them and a generator can emit them, where before a model could say all of
-# it and nothing downstream could tell.
+# The one thing an element is, as an IRI, and what it corresponds to by how
+# closely, in SKOS's five grades. A table file writes both after `means:`.
 #
 # Every IRI is kept as it was written, a CURIE or a full IRI, because the
 # spelling is what the model says and what a finding should quote.
@@ -298,9 +281,9 @@ MAPPING_KINDS: tuple[str, ...] = (
 class Mappings:
     """What an element is said to correspond to elsewhere, by how closely.
 
-    LinkML's mapping slots, one field each and named for the SKOS property
-    each one is. ``unqualified`` is the plain ``mappings:`` slot, which says
-    a correspondence exists and not which kind.
+    One field per grade, named for the SKOS property
+    each one is. ``unqualified`` says a correspondence exists and not which
+    kind; only a LinkML model has it.
     """
 
     exact: tuple[str, ...] = ()
@@ -323,7 +306,7 @@ class Mappings:
 
 @dataclass(frozen=True)
 class Unit:
-    """LinkML's ``unit``, every part of it the model gave.
+    """A unit of measure, every part of it the model gave.
 
     One unit may be written as a symbol, a UCUM code, an abbreviation or a
     name, and a model may give any subset. :attr:`label` is the one a reader
@@ -361,12 +344,10 @@ class PermissibleValue:
     text: str
     description: str
     title: str | None
-    #: LinkML's ``meaning``, as written.
+    #: The term the code stands for, as written.
     meaning: str | None
     mappings: Mappings
-    instantiates: tuple[str, ...] = ()
-    #: Every annotation on the value, an extension's included, which a
-    #: profile declares with `applies_to: permissible_value`.
+    #: Only a LinkML model has these; converting it says so.
     annotations: Annotations = field(default_factory=lambda: Annotations({}))
     enum: Enumeration = field(init=False, repr=False)
 
@@ -377,7 +358,7 @@ class PermissibleValue:
 
 @dataclass(frozen=True, eq=False)
 class Enumeration:
-    """An enum the schema declares or imports.
+    """A code list of the project, or one it is given.
 
     A column type as well as a value set. A column ranged on one holds one
     of its values' texts — the codes — and every generator says so: a
@@ -389,15 +370,12 @@ class Enumeration:
 
     name: str
     description: str
-    #: LinkML's ``enum_uri``, as written, or ``None`` when none was.
+    #: The term whose codes these are, as written, or ``None``.
     uri: str | None
     values: tuple[PermissibleValue, ...]
-    #: The file this enum was declared in, when it arrived through
-    #: ``imports:``, as a table's is; ``None`` when this model declared it.
+    #: The project that shares it, or ``None`` when it is this one's own.
     origin: str | None = None
-    instantiates: tuple[str, ...] = ()
-    #: Every annotation on the enum, an extension's included, which a
-    #: profile declares with `applies_to: enum`.
+    #: Only a LinkML model has these; converting it says so.
     annotations: Annotations = field(default_factory=lambda: Annotations({}))
 
     def __post_init__(self) -> None:
@@ -433,21 +411,20 @@ class Enumeration:
 
 @dataclass(frozen=True, eq=False)
 class Column:
-    """One slot of a table class, read through the active profiles."""
+    """One column of a table, those Varda adds by itself included."""
 
     name: str
     physical: str
-    #: Whether ``physical`` was declared with ``varda:physical_name`` rather
-    #: than derived from the slot name. V802 says which, because the
+    #: Whether ``physical`` was declared with ``physical_name:`` rather than
+    #: derived from the name. V802 says which, because the
     #: realistic collision is a declared name meeting a derived one.
     physical_declared: bool
     role: ColumnRole | None
-    #: The range as written, ``string`` when none was.
+    #: The kind of value it holds: ``string``, ``decimal``, ``datetime``, or
+    #: the name of a code list.
     range: str
-    #: The range, then every type it is declared in terms of, nearest first:
-    #: `uuid` gives ``("uuid", "string")``. A range naming nothing gives
-    #: itself alone, which is V804's to report. An enum gives itself and
-    #: then ``string``: its codes are stored as text.
+    #: The range, then what it is stored as where that differs: `uuid` gives
+    #: ``("uuid", "string")``, and so does a code list, whose codes are text.
     type_chain: tuple[str, ...]
     #: The enum :attr:`range` names, or ``None`` when it names a type. Its
     #: values' texts are the only values the column may hold.
@@ -462,38 +439,32 @@ class Column:
     #: one holds — Kimball's type 3 — or ``None``.
     previous_of: Ref[Column] | None
     additivity: Additivity | None
-    #: The foreign keys ``varda:semi_additive_over`` names, in the order
-    #: written; one name written alone is one of them.
+    #: The foreign keys of the dimensions a semi-additive measure is not
+    #: summed over, in the order written.
     semi_additive_keys: tuple[Ref[Column], ...]
     semi_additive_aggregate: SemiAdditiveAggregate | None
-    #: LinkML's own ``unit``, every part the model gave. :attr:`unit` is
+    #: Its unit, every part the model gave. :attr:`unit` is
     #: the same thing as one label.
     unit_of_measure: Unit | None
-    #: The facets, each ``None`` unless declared, legal on this column's
-    #: type and a whole number at or above its floor. V803 reports the rest.
+    #: The facets, each ``None`` unless declared.
     max_length: int | None
     precision: int | None
     scale: int | None
     description: str
-    #: LinkML's ``title`` and ``aliases``: what a person calls the column.
+    #: What a person calls the column.
     title: str | None
     aliases: tuple[str, ...]
-    #: LinkML's ``slot_uri`` as written — a CURIE or a full IRI — or
-    #: ``None`` when the model declared none. Not defaulted: the IRI LinkML
-    #: would mint from the slot name is the same for a `date_key` in every
-    #: table, and which IRI an undeclared column gets is a generator's
-    #: decision rather than something the model said.
+    #: What the column is, as written — a CURIE or a full IRI — or ``None``
+    #: when the model says nothing of it. Never defaulted.
     uri: str | None
     mappings: Mappings
-    #: ``varda:unbound``: why the column means nothing in the ontology, or
+    #: Why the column means nothing in the vocabulary, or
     #: ``None`` when it gives no reason.
     unbound: UnboundReason | None
-    instantiates: tuple[str, ...]
     annotations: Annotations
-    #: LinkML's ``minimum_value`` and ``maximum_value``, as declared on the
-    #: column or else on the nearest type of its chain that declares one,
-    #: and as LinkML read them: a number, or text. ``None`` where neither
-    #: does. Read the checked numbers from :func:`varda.analysis.bounds`.
+    #: The bounds, as declared on the column or on its named type, and as
+    #: written: a number, or text. ``None`` where neither does. Read the
+    #: checked numbers from :func:`varda.analysis.bounds`.
     minimum_value: object = None
     maximum_value: object = None
     table: Table = field(init=False, repr=False)
@@ -509,7 +480,7 @@ class Column:
 
     @property
     def unit(self) -> str | None:
-        """LinkML's own ``unit``, as the label a reader would recognize."""
+        """The unit, as the label a reader would recognize."""
         found = self.unit_of_measure
         return None if found is None else found.label
 
@@ -529,7 +500,7 @@ class Column:
     def additivity_from_table(self) -> bool:
         """Flag an additivity this measure has from its table's default.
 
-        Rather than its own ``varda:additivity``, so a reader can tell a
+        Rather than its own ``additivity:``, so a reader can tell a
         measure somebody classified from one the table classified for it.
         """
         return (
@@ -552,10 +523,10 @@ class Level:
 
     A level names either a column of the hierarchy's own table, or a column
     of a dimension reached through one of that table's foreign keys —
-    ``country_key.country_name``. ``via`` is that foreign key, or ``None``
+    ``country.country_name`` in a file. ``via`` is that foreign key, or ``None``
     for a plain level; ``column`` is the column that names the level,
     wherever it lives. Either is ``None`` when it names nothing, which is
-    V601's to report.
+    P001's to report.
 
     ``key`` is the key the model declared for this level, looked up in
     whichever table supplied ``column``, or ``None`` when it declared none.
@@ -588,14 +559,11 @@ class Hierarchy:
     ``parent``, a foreign key into its own table. A ``BRIDGED`` one is the
     same tree flattened into ``bridge``, a row per ancestor and descendant
     with the ``depth`` between them, so that a query needs no recursion.
-    Every part a kind does not use is empty, and V608 reports one that is
-    not.
+    Every part a kind does not use is empty.
     """
 
     name: str
     description: str
-    #: ``None`` for a kind that is not one of :class:`HierarchyKind`, which
-    #: V007 reports; ``LEVELS`` where none was written.
     kind: HierarchyKind | None
     levels: tuple[Level, ...]
     parent: Ref[Column] | None
@@ -604,9 +572,6 @@ class Hierarchy:
     ancestor: Ref[Column] | None
     descendant: Ref[Column] | None
     depth: Ref[Column] | None
-    #: The fields the model wrote, so a rule can tell one declared for the
-    #: wrong kind from one left to its default.
-    written: frozenset[str]
     #: Whether each level's own key tells its members apart, so every member
     #: has one parent. ``False`` unless declared: a plain level's column
     #: identifies a member only under its parent by default.
@@ -633,7 +598,7 @@ class Hierarchy:
 
 @dataclass(frozen=True, eq=False)
 class UniqueKey:
-    """One of LinkML's own ``unique_keys``, read rather than restated."""
+    """One combination of columns that tells two members apart."""
 
     name: str
     declared: tuple[Ref[Column], ...]
@@ -652,7 +617,7 @@ class UniqueKey:
 
 @dataclass(frozen=True, eq=False)
 class Table:
-    """One class of the model that carries Varda annotations."""
+    """One table of the model: a dimension, a fact or a bridge."""
 
     name: str
     physical: str
@@ -663,32 +628,26 @@ class Table:
     grain: tuple[Ref[Column], ...]
     grain_statement: str | None
     hierarchies: tuple[Hierarchy, ...]
-    #: Walked up the inheritance chain, which LinkML does not do for keys
-    #: although it does for columns; sorted by name.
+    #: The alternate keys, and a natural key of several columns; by name.
     unique_keys: tuple[UniqueKey, ...]
-    #: Every column, inherited ones included, in declaration order.
+    #: Every column, those Varda adds included, in the order generated.
     columns: tuple[Column, ...]
     description: str
-    #: LinkML's ``title`` and ``aliases``: what a person calls the table.
+    #: What a person calls the table.
     title: str | None
     aliases: tuple[str, ...]
-    #: LinkML's ``class_uri`` as written, or ``None`` when the model
-    #: declared none. See :attr:`Column.uri` for why it is not defaulted.
+    #: What a row is, as written, or ``None`` when the model says nothing.
     uri: str | None
     mappings: Mappings
-    #: ``varda:unbound``: why the table means nothing in the ontology, or
+    #: Why the table means nothing in the vocabulary, or
     #: ``None`` when it gives no reason.
     unbound: UnboundReason | None
-    #: The file this class was declared in, when it arrived through
-    #: ``imports:``; ``None`` when this model declared it. Named by file
-    #: rather than by the schema's IRI, because the file is what somebody
-    #: opens.
+    #: The project that shares this table, by its folder as seen from this
+    #: one; ``None`` when it is this project's own.
     origin: str | None
-    instantiates: tuple[str, ...]
     annotations: Annotations
-    #: ``varda:default_additivity``: what a measure of this table that
-    #: declares none is. Only `NON_ADDITIVE` is applied, and V711 refuses any
-    #: other, so a measure nobody classified can never be summed.
+    #: What a measure of this table that does not say is. Only
+    #: `NON_ADDITIVE`, so one nobody classified can never be summed.
     default_additivity: Additivity | None = None
     model: Model = field(init=False, repr=False)
     _by_name: dict[str, Column] = field(init=False, repr=False)
@@ -784,59 +743,44 @@ class Table:
 
 @dataclass(frozen=True, eq=False)
 class Model:
-    """A LinkML schema, read as a dimensional model.
+    """A project's tables and code lists, read as one dimensional model.
 
-    Only classes carrying Varda annotations are tables. A schema may hold
-    anything else it likes alongside them — that is the point of being a
-    profile rather than a format.
-
-    ``registry`` is the extension set the model was read under. A model's
-    annotations mean something only relative to the profiles that declare
-    them, so the two travel together: the rules that check annotations read
-    :attr:`vocabulary`, and :func:`varda.api.check` runs the registry's rules
-    unless it is handed another.
+    ``registry`` is the extension set the model was read under. The metadata
+    on a table means something only relative to the extensions that declare
+    it, so the two travel together, and :func:`varda.api.check` runs the
+    registry's rules.
     """
 
     source: pathlib.Path
     schema_id: str
-    #: The schema's own ``name``, ``title`` and ``version``, as written;
+    #: The project's ``name``, ``title`` and ``version``, as written;
     #: what the model calls itself when something it generates says
     #: where it came from.
     name: str
     title: str | None
     version: str | None
-    #: Every annotated class, imported ones included, sorted by name.
+    #: Every table, shared ones included, by its name in the database.
     tables: tuple[Table, ...]
-    #: The prefixes the schema itself declares — V003 does not warn about
-    #: an annotation whose prefix the model has said it knows.
-    declared_prefixes: frozenset[str]
     #: Every prefix a CURIE in this model can be written with, and the
-    #: namespace each expands to: the schema's own and those of everything
-    #: it imports, because an imported table's ``class_uri`` is written
-    #: against the prefixes of the file that declared it. Where two files
-    #: disagree about a prefix, this schema's reading wins.
+    #: namespace each expands to: the project's own, those of the projects
+    #: it uses, and those of the pinned vocabularies.
     prefixes: Mapping[str, str]
-    #: Every enum the schema declares or imports, sorted by name.
+    #: Every code list, sorted by name.
     enums: tuple[Enumeration, ...]
-    #: Every type, class and enum the schema can resolve a range to, its
-    #: imports included. V804 tells the three apart.
-    declared_types: frozenset[str]
-    declared_classes: frozenset[str]
-    declared_enums: frozenset[str]
     registry: Registry
-    #: The table files the model was read from, or ``None`` for a LinkML
-    #: schema. What a finding needs to name a line, and the site to show
-    #: example rows.
+    #: The files the model was read from; ``None`` only for a LinkML model
+    #: on its way to being converted. What a finding needs to name a line,
+    #: and the site to show example rows.
     project: Project | None = None
     _by_name: dict[str, Table] = field(init=False, repr=False)
 
     @property
     def vocabulary(self) -> Vocabulary:
-        """What the active profiles declare, which annotations are read by."""
+        """What fields there are, besides Varda's own."""
         return self.registry.vocabulary
 
     def table(self, name: str) -> Table | None:
-        """Look up one table by class name."""
+        """Look up one table by name."""
         return self._by_name.get(name)
 
     def enum(self, name: str) -> Enumeration | None:

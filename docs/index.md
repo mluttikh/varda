@@ -1,162 +1,135 @@
 # Varda
 
-**Dimensional modeling for [LinkML](https://linkml.io).**
+**Star schemas as short YAML files: checked, documented, linked to your
+vocabulary, and turned into SQL.**
 
 !!! warning "Experimental"
     Varda is published so it can be tried, not because the design has
-    settled. The vocabulary will change, sometimes in ways that break a
-    model written against an earlier version. Pin `varda~=0.4.0` — see
-    [Status](#status).
+    settled. The format may still change in ways that break a model written
+    against an earlier version. Pin `varda~=0.5.0` — see [Status](#status).
 
-Varda is a *profile* of LinkML: a small vocabulary that lets you say a class
-is a fact table, that a column is a semi-additive measure, that a dimension
-keeps history. It then checks those claims and generates from them.
+    A model from 0.4 or earlier is a LinkML schema. One command
+    [converts it](migrating.md).
+
+A model is a folder with one file per fact, dimension or bridge, in the words
+of dimensional modeling:
 
 ```yaml
-FctSale:
-  annotations:
-    varda:role: FACT
-    varda:fact_type: TRANSACTION
-    varda:grain: [order_number, product_key]
-    varda:grain_statement: one row per product per line of a receipt
-  attributes:
-    order_number:
-      annotations:
-        varda:role: DEGENERATE_DIMENSION
-    product_key:
-      range: integer
-      annotations:
-        varda:role: FOREIGN_KEY
-        varda:references: DimProduct
-    customer_key:
-      range: integer
-      annotations:
-        varda:role: FOREIGN_KEY
-        varda:references: DimCustomer
-    net_amount:
-      range: decimal
-      unit:
-        symbol: EUR
-      annotations:
-        varda:role: MEASURE
-        varda:additivity: ADDITIVE
+fact: Sale
+description: A line on a sales receipt.
+fact_type: transaction
+grain: one row per product per line of a sales receipt
+grain_columns: [order_number, product]
+dimensions:
+  date: Date
+  customer: Customer
+  product: Product
+degenerate_dimensions:
+  order_number: text(20)
+measures:
+  quantity: {type: integer, unit: count, additivity: additive}
+  unit_price:
+    type: decimal(18,4)
+    unit: EUR
+    additivity: non_additive
+    description: Price of one unit.
 ```
 
 ```console
-$ varda check model.yaml
-8 tables checked against 82 rules (varda 0.4.0): 0 errors, 0 warnings
+$ varda check examples/retail
+8 tables checked against 51 rules (varda 0.5.0): 0 errors, 0 warnings
 ```
 
 [Get started](getting-started.md){ .md-button .md-button--primary }
-[Browse the rules](reference/rules.md){ .md-button }
+[See every field](reference/fields.md){ .md-button }
 
-## It is still LinkML
+## Two ways to write it
 
-A model annotated with Varda is an ordinary LinkML schema. `gen-pydantic`,
-`gen-owl`, `gen-json-schema` and every other LinkML generator will read it and
-ignore what they do not understand — and the test suite runs those four over
-the shipped examples to check it, rather than asserting it in prose.
+`varda edit` opens the project as a form in the browser. `varda schema` makes
+an editor such as Visual Studio Code complete and explain the files. Both give
+the same file, and saving in the form changes only the lines you changed, so
+your comments and layout stay. See [Table files](table-files.md).
 
-A model naming `uuid` imports Varda's type schema, which resolves through
-`varda importmap --json` and a generator's own `--importmap`. Nothing of the
-vocabulary comes with it — see [the design notes](design.md) for why the
-profile is split and which half a model imports.
+## What you get from it
 
-Varda adds no syntax, forks no metamodel, and requires no change to LinkML.
-That is the whole reason for choosing annotations over a new format.
-
-## The core is small on purpose
-
-**Twenty-one annotations.** Nine on tables, twelve on columns. That is the entire
-core vocabulary, and it is deliberately the entire core vocabulary — see the
-[vocabulary reference](reference/vocabulary.md).
-
-**Eighty-two rules**, in ten bands. A code names its concern:
-
-| | |
-| --- | --- |
-| `V001`–`V007` | The annotations themselves — typos, bad enum values, unknown prefixes, unknown fields, missing or mistyped values |
-| `V101`–`V104` | Roles — what a table is, what a column is, and where each role is legal |
-| `V201`–`V207` | Grain — a fact with no grain, a grain naming a column that does not exist, or one that may be absent |
-| `V301`–`V309` | Identity — a dimension with no natural key, a business key that repeats, two identities with nothing to tell them apart, two durable keys |
-| `V401`–`V410` | References — a foreign key pointing at a fact, one naming no target, a target on a column that is not a foreign key, one typed unlike the key it names, one landing on a durable key its target lacks |
-| `V501`–`V509` | Time — a version period on a dimension that keeps no versions, a previous value of nothing |
-| `V601`–`V610` | Hierarchies — a level that is not a column, a path of one level, a tree whose parent is not a key into its own table |
-| `V701`–`V711` | Measures — an unclassified measure, a table default under which one would be summed, a semi-additive one that never says what it cannot cross or what it takes instead, a decimal one that never says what it keeps |
-| `V801`–`V807` | Physical naming and types — two classes emitting one table, a width on a column that has none, a range naming nothing, an enum column narrower than its codes, a bound that is not a number or not on one |
-| `V901`–`V910` | Binding, when `varda.toml` pins an ontology's digest — an IRI the ontology lacks, a term where a class belongs, a property of another table's class, a retired term, a code list that disagrees with the ontology, a table or column bound to nothing that doesn't say why |
+**A documentation site.** `varda site` writes a page per table, the bus matrix,
+the vocabulary and your own metadata.
 
 **Eight generators** — `sql`, `docs`, `assertions`, `expectations`,
-`sqlalchemy`, `bindings`, `comments` and `binding_assertions`. All deterministic: no timestamps, no environment, same model in and same bytes
-out, so output can be committed and diffed.
+`sqlalchemy`, `bindings`, `comments` and `binding_assertions`. All
+deterministic: the same model gives the same bytes, so the output can be
+committed and compared.
 
-**The annotations reach runtime.** `sqlalchemy` emits SQLAlchemy Core tables
-— a `MetaData` and one `sa.Table`, no ORM — carrying every annotation on the
-`info` mapping, an extension's included. A consumer can read `SEMI_ADDITIVE
-over date_key` off a column and refuse the sum while the query is still being
-built, with no Varda installed, and [what `info` holds](sqlalchemy-info.md) is
-a written contract rather than a guess. It names no database — generic types, one module for every engine
-— while the DDL goes on naming one at a time, and the two are checked against
-each other by building both in a real database and comparing catalogs.
+**The model at runtime.** `sqlalchemy` writes SQLAlchemy Core tables that carry
+what the model says in their `info`. Code can read `SEMI_ADDITIVE` over
+`date_key` off a column and refuse the sum while the query is still being
+built, with no Varda installed. [What `info` holds](sqlalchemy-info.md) is a
+written contract.
 
 **Three levels of enforcement** — `--constraints enforced` (the default),
-`asserted`, `none`. A constraint claims something about the data *and* asks
-the database to check it on every write; the checking is most of the cost of
-a bulk load, and a lakehouse cannot do it at all. The weaker levels stop the
-checking without losing the claim, which moves into `sql/assertions.sql`.
-`--checks enforced` keeps each `CHECK` for a bound or code list, which needs
-no index, at a weaker level.
-What no constraint can state — a type-2 history that is sound, a hierarchy
-whose members each have a parent — is in `sql/expectations.sql`, as queries
-of the same kind.
+`asserted`, `none`. A constraint claims something about the data *and* asks the
+database to check it on every write. The checking is most of the cost of a bulk
+load, and a lakehouse can't do it at all. The weaker levels stop the checking
+without losing the claim, which moves into `sql/assertions.sql`. What no
+constraint can state, such as a type-2 history without overlaps, is in
+`sql/expectations.sql`, as queries of the same kind.
 
 **Four dialects** for the DDL — `postgres` (the default), `duckdb`,
 `snowflake`, `sqlserver`. Named rather than assumed, because there is no
-neutral SQL: `TIMESTAMP` is a row-version counter in T-SQL, and a type-2
-dimension generated without knowing that has a version period holding no
-dates.
+neutral SQL: `TIMESTAMP` is a row-version counter in T-SQL.
 
-**Code lists from an ontology.** When the codes a column holds are decided
-in an ontology, `varda bind enums` writes them into the model as an enum, from
-the ontology's pinned digest: one value per code, its meaning the term, with
-retired terms left out. `varda verify` fails when a newer digest is pinned
-and the list wasn't updated. See [Binding to an ontology](binding.md). A
-code list is stored as text with a `CHECK` by default, or as an enum type
-of its own with `--enums native` on PostgreSQL and DuckDB — see
-[Design notes](design.md#why-a-code-list-is-text-by-default-and-a-type-on-request).
-The SQLAlchemy module has a Python enum for each list either way.
+**A link to your vocabulary.** `means:` says what a table or a column stands
+for, in an RDF vocabulary whose release you pin. Varda checks each term, takes
+code lists from it, and says what a new release changes. See
+[Linking to a vocabulary](binding.md).
 
-Anything specific to how *your* organization works — cost centers, retention,
-data classification, ownership — belongs in an
-[extension](extending.md) under your own prefix, and the smallest useful one
-needs no Python at all.
+## Fifty-one rules
 
-## Why additivity gets its own rule band
+A code says where to look:
+
+| | |
+| --- | --- |
+| `P001`–`P003` | The files — a word that doesn't exist, a grain naming no column, a measure without its additivity, and what is still missing |
+| `P101`–`P102` | The example rows — two with the same grain, a value that doesn't fit its column |
+| `V204`–`V207` | Grain — a column that locates no row, or that may be empty |
+| `V304`–`V309` | Identity — a business key that repeats, two identities with nothing to tell them apart |
+| `V401`–`V409` | References — a fact without dimensions, a foreign key pointing at a fact, one typed unlike the key it names |
+| `V503`–`V509` | History — a version column on a dimension that keeps no versions, a previous value of nothing |
+| `V602`–`V610` | Hierarchies — a path of one level, a level nobody can read, a tree whose parent is no key into its own table |
+| `V704`–`V709` | Measures — a decimal without its precision, a last value over two dimensions at once |
+| `V801`–`V807` | Names and types — two tables with one name in the database, a column narrower than its codes, bounds in the wrong order |
+| `V901`–`V910` | The vocabulary — a term it doesn't have, a retired one, a property of another kind of thing, a code list that disagrees with it |
+
+[Browse the rules](reference/rules.md), each with its reasoning.
+
+## The core is small on purpose
+
+Varda knows facts, dimensions, bridges, grain, additivity, history and
+hierarchies. It knows nothing of owners, source systems, cost centers or
+retention, because those differ per organization. A project declares its own in
+[a file of its `fields/` folder](table-files.md#your-own-metadata), without
+code. What several projects share, or what needs rules or generators of its
+own, goes in an [extension](extending.md).
+
+## Why every measure states its additivity
 
 A structural mistake usually breaks a query, and someone notices.
 
 An additivity mistake returns a number that looks entirely reasonable and is
 wrong, to someone who will act on it. Summing an account balance across time,
 or averaging a ratio, produces output that passes every sanity check a person
-applies by eye. That is why `varda:additivity` is required on every measure
-and why a semi-additive measure must name the dimension it cannot cross.
+applies by eye. That is why `additivity` is required on every measure, and why
+a semi-additive measure must name the dimension it can't cross.
 
 ## Status
 
-**0.4.0 — experimental.** The code is tested and the generators are
-deterministic; what is unsettled is the vocabulary itself. Expect it to change,
-sometimes in ways that break a model written against an earlier version. No
-warehouse of real size has been modeled in Varda yet, and no third party has
-written an extension.
+**0.5.0 — experimental.** The code is tested and the generators are
+deterministic; what may still change is the format. No warehouse of real size
+has been modeled in Varda yet, and no third party has written an extension.
 
-The cost of a break is bounded. A Varda model is annotated YAML, so it is a
-find-and-replace over your schema rather than a migration of anything you have
-loaded, and the model stays an ordinary LinkML schema either way.
+0.5 is the largest break so far: a model is no longer a LinkML schema, so
+LinkML's own tools can't read it. [From 0.4 to 0.5](migrating.md) says what to
+do, and the design notes say
+[why](design.md#why-a-model-is-a-folder-of-table-files).
 
-One thing is settled: Varda will not grow syntax or fork the metamodel. The
-annotation-only design is the premise, not a stage.
-
-Rule codes are not settled yet. Every code was renumbered during 0.1 so that
-a code names its concern, and more renumbering before 1.0 is possible if a
-band stops describing what is in it. A code is never reused for a different
-rule, and at 1.0 the numbers freeze.
+A rule code is never reused for a different rule. The numbers freeze at 1.0.

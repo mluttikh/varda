@@ -1,0 +1,7 @@
+dimension: Segment
+description: A marketing segment a customer may belong to.
+scd_type: 1
+natural_key: segment_code
+attributes:
+  segment_code: text(10)
+  segment_name: text(60)

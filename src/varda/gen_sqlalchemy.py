@@ -10,11 +10,11 @@ already knows — a name, columns, types and constraints — so this and
 Worth more than a second rendering, for two reasons that only exist here.
 
 ``sa.Column`` and ``sa.Table`` both take an ``info`` mapping that SQLAlchemy
-stores and never interprets, so the annotations reach runtime. A consumer
+stores and never interprets, so what the model says reaches runtime. A consumer
 holding the emitted module reads `SEMI_ADDITIVE over date_key` off a column
 and refuses the sum while the query is still being built, with no Varda
-installed. Until now `varda:additivity` and `varda:semi_additive_over` reached
-no machine-readable output at all: `rules.py` calls an unclassified measure
+installed. Until now a measure's additivity reached no machine-readable
+output at all: `rules.py` calls an unclassified measure
 the most expensive error a dimensional model produces, checks it, and then
 the DDL gives the semi-additive balance and the additive quantity the same
 `NUMERIC` and records the difference nowhere. What ``info`` holds is a
@@ -66,7 +66,7 @@ if TYPE_CHECKING:
     from .snapshot import Column, Enumeration, Hierarchy, Level, Model, Table
     from .vocabulary import Target, Vocabulary
 
-#: LinkML range to the SQLAlchemy type that renders it. The keys are
+#: Kind of value to the SQLAlchemy type that renders it. The keys are
 #: :data:`varda.gen_sql.TYPES`'s keys and a test says so, because two lists of
 #: the ranges Varda knows are two answers to one question.
 #:
@@ -163,7 +163,7 @@ def _column_info(column: Column, run: _Run) -> list[tuple[str, object]]:
     names as elsewhere; then there is no ``ForeignKey`` at any level.
 
     ``codes`` names the module's enum class holding the column's codes, by
-    the variable it is bound to, which is the enum's name in the schema
+    the variable it is bound to, which is the code list's name
     wherever Python takes that: the way to it under `--enums check`, where
     the column is typed as text.
     """
@@ -467,7 +467,7 @@ def _hierarchies(table: Table) -> list[dict[str, object]]:
 def _hierarchy(hierarchy: Hierarchy) -> dict[str, object]:
     """Render one drill path as the fields its kind uses, by name.
 
-    Each kind its own fields and no other's, as the profile declares them,
+    Each kind its own fields and no other's, as the format declares them,
     so a consumer dispatches on `kind` and reads what it finds. Every table
     and column is named physically; a level reached through a foreign key
     keeps its two-part shape, `country_key.country_name`, in physical
@@ -596,7 +596,7 @@ def _bind(names: list[str], bound: set[str]) -> list[str]:
 
     The physical name wherever Python accepts it, which is every name Varda
     derives. A physical name is a SQL identifier, though, and SQL quotes
-    what Python cannot: `varda:physical_name: class` passed `check` and
+    what Python cannot: `physical_name: class` passed `check` and
     emitted a module that did not parse. Those are rewritten — anything
     outside an identifier becomes `_`, a leading digit gains one, and a
     keyword or a name the module already binds gains a trailing one, the

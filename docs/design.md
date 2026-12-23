@@ -12,13 +12,20 @@ decision, not a refactor.
 **One party, one namespace.** An extension owns exactly one prefix. Reserved
 prefixes are refused; duplicates are refused.
 
-**Extensions add, they never redefine.** An extension may not redeclare an
-enum or class another extension owns. Widening `Additivity` from outside
+**Extensions add, they never redefine.** Widening `Additivity` from outside
 would turn every generator's exhaustive dispatch into a silent fallback.
 
 **The core goes through the public interface.** `varda` is itself an
 `Extension`. If the core needed a privilege the mechanism does not offer,
 that is a defect in the mechanism.
+
+**One declaration of a field.** The form, the JSON Schema an editor completes
+from, the checks and the reference page are all made from the same few lines
+that declare a field, whether they are Varda's, an extension's or a project's
+own.
+
+**Saving changes only what was changed.** The form, `bind` and a rename write a
+change into a file as text. Comments, order and layout stay.
 
 **Generation fails closed.** A model that does not conform is refused
 before any generator runs, and once they run, every result is collected,
@@ -34,39 +41,100 @@ saying a model conforms when part of the question was never asked.
 the `Finding` and `RuleSet` its rules are written with.
 
 **Generated output is deterministic.** No timestamps, no hostnames, no
-environment, no dict-ordering dependence. Tables are sorted by name so that
-moving a class in the source does not reorder the output.
+environment, no dict-ordering dependence. Tables are sorted by name, so that
+moving a file to another folder does not reorder the output.
 
-**Unknown values raise; they never default.** An unmapped SQL range raises
+**Unknown values raise; they never default.** A type nobody knows raises
 `GenerationError` naming the column. A column silently typed `TEXT` is a bug
 that surfaces years later as a comparison that does not do what it looks
 like.
 
-**Rule codes are permanent.** `V703` goes in commit messages and exemption
-lists. Retire a code by deleting it; never reuse it.
+**A rule code never means two things.** `V707` goes in commit messages and
+lists of skipped rules. Retire a code by deleting it; never reuse it.
 
 **Severity conflicts are refused, not resolved.** See
 [Extending](extending.md#severity).
 
-**The typed boundary holds.** One internal module reads LinkML, and what it
-hands on is a snapshot of frozen, concrete types holding nothing LinkML made.
+**The typed boundary holds.** What is read from a file becomes a snapshot of
+frozen, concrete types before a rule or a generator sees it.
 `mypy --strict` passes. See *Why an extension reads a snapshot*.
 
-**The profile namespace never changes.** See below.
+## Why a model is a folder of table files
+
+Until 0.4 a model was a LinkML schema with annotations: `varda:role: FACT` on a
+class, `varda:additivity: ADDITIVE` on a slot. That gave Varda a parser, a type
+system and a metamodel for free, and it kept one promise worth having: every
+other LinkML tool could read a Varda model.
+
+It asked a price of everybody who writes one. A domain expert who knows what a
+fact and a dimension are had to learn what a class, a slot, a range and an
+annotation are first, none of which is a word of dimensional modeling. A
+two-table mart took some seventy lines, most of them structure. The surrogate
+key, the foreign key's type and the version columns were written out although
+they follow from the rest. A misspelt annotation was legal YAML and legal
+LinkML, so almost half of Varda's rules existed to catch what the format let
+through. And an editor could complete none of it.
+
+Table files turn that around:
+
+- **The words are Kimball's.** `fact`, `grain`, `degenerate_dimensions`,
+  `additivity`. Where a column is in the file says what it is, so there is no
+  role to write.
+- **What follows is not written.** Varda adds the keys and the version columns.
+- **One declaration makes the form, the completion, the check and the
+  reference.** So a mistake is named with its line and a guess at what was
+  meant, and a project's own metadata is treated exactly as Varda's.
+- **One file per table** keeps a change small, a review readable, and an owner
+  assignable.
+
+Domain experts tried it before it became the only format, and it changed after
+what they said. The words of dimensional modeling, for one, replaced simpler
+ones that Varda had made up.
+
+**What was lost** is that other LinkML tools can read a model. In practice that
+bought little. `gen-erdiagram` drew no relationships, because a foreign key was
+an annotation it could not see. Writing it as a LinkML reference instead made
+`gen-owl` emit one property of two incompatible types. And a hierarchy came out
+of `gen-owl` as one opaque text. What a model means now leaves Varda through
+`means:` and the [binding manifest](binding.md#publish-what-the-model-means),
+which names each term by its IRI and keeps the definitions where they are
+maintained, in the vocabulary.
+
+**Why not both formats?** Two formats mean every rule message, every page of
+documentation and every feature twice, and a reader who has to choose before
+they know the difference. A break costs less while few people depend on the old
+one. `varda convert` reads it, behind an optional install, so nobody has to
+write a model again.
+
+**Why YAML and not a language of its own?** A language would read a little
+better, and need a parser, a highlighter and an editor plugin that somebody has
+to maintain. YAML has all of those, and a JSON Schema gives it completion and
+explanation in the editors people already have.
+
+## Why the core is this small
+
+Every field in the core is one a newcomer meets before they can write a model,
+and one that every organization inherits whether it wants it or not. Anything
+that differs between organizations, as cost centers, retention and
+classification all do, costs less as a file in `fields/` than as a core concept
+everybody must ignore.
+
+The first example had a source system and a refresh time. One of the first
+people to try it fills tables from XML documents, at no fixed time, and neither
+field made sense there. Both are in the example's own `fields/`, so another
+project declares what it needs instead.
 
 ## Why an extension reads a snapshot
 
-A rule walks a `Model`, and a `Model` is data: read once from the LinkML
-schema, frozen, and holding nothing LinkML made. The alternative — a typed
-view reading a live `SchemaView` on every access — handed out the LinkML
-objects underneath it, and an extension used them. That made LinkML's
-untyped classes part of what an extension depended on, whatever the
-documentation said, and left nothing that could be versioned.
+A rule walks a `Model`, and a `Model` is data: read once from the files, and
+frozen. An extension depends on it and on nothing about how it was read.
+That was tested in earnest: when the format changed from LinkML to table
+files, the generators went on reading the same snapshot.
 
 What Varda *concludes* from a model is kept apart from it, in `analysis`:
 the uniqueness a dimension's roles imply, the key a foreign key lands on,
 the order tables are created in. The model changes only when the
-vocabulary does; a conclusion tightens whenever Varda finds a case it reads
+format does; a conclusion tightens whenever Varda finds a case it reads
 wrongly. Two promises, kept in two places, so neither has to be the weaker
 one.
 
@@ -84,17 +152,15 @@ Four tests decide whether something belongs in the snapshot:
 - **Data, not interpretation.** A field records what the model says. If
   Varda would have to decide something to fill it in — a derived key, an
   order, what a foreign key lands on — it is a function in `analysis`.
-- **Raw annotations stay.** Some rules need an annotation as it was
-  written, not as it was parsed: whether a facet was declared at all,
-  whether a physical name was declared or derived, the value that would not
-  parse. So every element carries `annotations`, across every prefix, and
-  that is also how an extension reads its own vocabulary.
-- **Lenient construction.** A value outside its enum leaves the typed field
-  `None` and stays in `annotations`, where V002 reports it. The rules that
-  ask whether an annotation is missing read the raw annotation, so a
-  misspelled role is reported once, not also as absent.
+- **What was written stays.** Some rules need a value as it was written:
+  whether a precision was declared at all, whether a physical name was
+  declared or derived. So every element carries `annotations`, across every
+  prefix, and that is also how an extension reads its own fields.
+- **Lenient construction.** A value that is no choice leaves the typed field
+  `None`. `P001` reports it, once and with its line, and the rules say
+  nothing about it.
 - **Built, then frozen.** Back-references make the graph cyclic, so the
-  adapter builds it in two passes and sets them before anything else sees
+  reader builds it in two passes and sets them before anything else sees
   the objects. Every reader gets a value that cannot change under it.
 
 An extension imports `analysis` as a module, `from varda.ext import
@@ -124,8 +190,8 @@ directory is not shared with anybody, including a person: a hand-written
 file goes beside it.
 
 Settings answer what the model does not say — where a table physically
-lives, the address a published bundle will have. They are a table in
-`varda.toml` rather than a flag or a field of `Options`. Not a flag,
+lives, the address a published bundle will have. They are under
+`generators:` in `varda.yaml` rather than a flag or a field of `Options`. Not a flag,
 because a generator whose output depends on how it was invoked breaks
 generate-and-compare: `verify` would have to be given the same flags as
 the `generate` that wrote the files, and nothing could check that it was.
@@ -137,16 +203,16 @@ keys it reads and their types, and the file is refused for anything else —
 a misspelled setting would otherwise do nothing while reading exactly like
 one that works.
 
-## Why the run's options are in varda.toml as well as flags
+## Why the run's options are in varda.yaml as well as flags
 
 `--schema`, `--dialect`, `--constraints`, `--surrogate-keys`, `--enums` and
-`--imported-in` were flags only (`--checks` came later). Each changes what is written, so a
-project that needs four of them had to pass all four to every `generate`
+`--imported-in` were flags only (`--checks` came later). Each changes what is
+written, so a project that needs four of them had to pass all four to every `generate`
 and every `verify`, in pre-commit and in CI, and one forgotten showed only
 as "mart.py differs". That is the argument for settings over flags above,
 and it applies to these too.
 
-`[options]` holds them, keyed as the flags are spelled, so moving a
+`options:` holds them, keyed as the flags are spelled, so moving a
 command line into the file is a copy. They stay one table for the whole
 run, not a setting per generator, because the DDL and the module are
 checked against each other and must be built with the same answers. A
@@ -154,14 +220,13 @@ flag overrides the file, for a one-off run. `api.generate` without
 options reads the file too, so a script and the command line build the
 same run.
 
-Only these six. `--out`, `--only`, `--strict`, `--skip-imported` and
+Only these. `--out`, `--only`, `--strict`, `--skip-imported` and
 `--force` decide where a run writes, what it runs and whether it may, not
 what it writes, so forgetting one never makes `verify` disagree with
-`generate`. One `[options]` serves every model under its `varda.toml`,
-as `[output]` does. Two models that need different options are two
-directories.
+`generate`. Two databases that need different options are two runs,
+with the flags for one of them.
 
-## Why a file is moved by varda.toml and not by its generator
+## Why a file is moved by varda.yaml and not by its generator
 
 Every file a run writes has a reader, and the readers look in different
 places:
@@ -174,13 +239,13 @@ One `--out` tree suits none of them. Running `generate` once per reader,
 with `--only` and a different `--out`, works until CI has to repeat each
 invocation exactly.
 
-`[output]` names a generator, by the name `--only` takes, and says where
-its output goes: `sqlalchemy = "src/warehouse/tables.py"`. The first draft
+`output:` names a generator, by the name `--only` takes, and says where
+its output goes: `sqlalchemy: src/warehouse/tables.py`. The first draft
 keyed it by the path the generator declares, and the result read as one
 path assigned to another. The generator's name is what a user already
-types. A generator that writes several separate files has a table of its
-own, `[output.<name>]`, mapping each declared path to its target, because
-a single target would not say which file it was for. It does not add a
+types. A generator that writes several separate files has names of its own
+under it, mapping each declared path to its target, because a single target
+would not say which file it was for. It does not add a
 setting to the generator. Moving a file is a question about the
 project, not about the generator, so the core answers it once, and an
 extension's generator is moved exactly as the core's are. Generators still
@@ -188,7 +253,7 @@ produce the paths they declare. The move happens only when a run is
 written and compared, so no generator knows where its output lands, and
 none has to.
 
-A target is relative to `varda.toml`, not to `--out` or to where the
+A target is relative to `varda.yaml`, not to `--out` or to where the
 command runs. That is the argument for settings over flags, one level up:
 `verify` must find the file `generate` wrote, and the file in the
 repository is the one answer both commands read. A target may not leave
@@ -211,137 +276,38 @@ so none does. The DDL says *the assertions* check a code list, and the
 module points to *the DDL generated with* `--dialect sqlserver`. Neither
 names `sql/assertions.sql` or `sql/mart.sql`.
 
-## Why a foreign key is an annotation and not a LinkML reference
+## Why a shared dimension is checked, and reported as somebody else's
 
-A foreign key could be written the LinkML way: `range: DimCustomer`, with the
-dimension's surrogate key marked `identifier: true`. That would show the
-relationship to the stock generators, which `varda:references` does not.
-Run against linkml 1.11, the same two-table model written both ways gives:
+A conformed dimension is declared once, in a project of its own, and used by
+every mart. That is what `shared:` is for.
 
-| | `range: integer` + `varda:references` | `range: DimCustomer` + `identifier: true` |
-| --- | --- | --- |
-| `gen-erdiagram` | no relationship | drawn, as `\|\|--\|\|` — one-to-one, where a fact to a dimension is many-to-one |
-| `gen-json-schema` | `integer` | `integer` |
-| `gen-pydantic` | `int` | `int` |
-| `gen-owl` | `customer_key` is a `DatatypeProperty` | `customer_key` is a `DatatypeProperty` **and** an `ObjectProperty` |
+A shared dimension a mart uses is a table of that mart's model, and stays one.
+The alternative is worse than it looks: the dimension is part of the generated
+SQL and referenced by the facts, so a check that skipped it would pass a model
+whose SQL creates a fact with a foreign key to a table the file never creates.
+The rules need to see it too. A physical name that collides with a shared one is
+a fault of *this* project that only a rule seeing both can find.
 
-OWL settles it. Attributes of the same name share one property IRI, so a
-fact's foreign key and the dimension's surrogate key become one property,
-typed two incompatible ways. OWL 2 DL requires object and data properties to
-be disjoint, so the ontology is no longer valid. This is not an edge case.
-Kimball naming gives a foreign key its target's key name, and all 16 foreign
-keys in `retail.yaml` and `snowflake.yaml` follow it. Avoiding the clash
-would mean renaming every foreign key or giving each its own `slot_uri`.
+What a finding says is whose fault it is. Another team's unfinished dimension
+fails every mart that uses it, so the finding names the project and the file it
+is in. `--skip-imported` drops those reports — the findings, never the tables.
+Every rule still sees every table, so nothing this project did wrong stops being
+caught. It is on `generate` as well as `check`, because the two commands promise
+not to disagree about whether a model is fit to generate from.
 
-The change would get one diagram tool a relationship drawn with the wrong
-cardinality and leave JSON Schema and Pydantic unchanged. It would also break
-OWL for every model, reverse V804, and make a column's type depend on its
-target. The relationships belong in Varda's own ERD generator, which can draw
-many-to-one correctly.
+**Only what is used comes along.** A mart that shares from a project of forty
+dimensions and uses three has three in its model and its SQL. And facts are not
+shared at all: a fact that two marts need is a sign that one of them should read
+the other.
 
-## Why the namespace is a w3id.org IRI
+**Nothing of it can be changed in the mart**, not a description and not an
+owner. A dimension that each mart may adjust is conformed in name only.
 
-The schema `id` is `https://w3id.org/varda` and the `varda:` prefix expands
-to `https://w3id.org/varda/`.
+**A folder, not a registry.** `shared:` is a path, so sharing works offline and
+needs no server. Git submodules and monorepos already solve which version of it
+a mart sees.
 
-Both are copied into the `prefixes:` block of every model anyone writes and
-into every RDF graph generated from one. They can therefore never change.
-
-A domain can lapse, be sold, or outlive the organization that registered it,
-and a lapsed domain baked into published schemas is unrecoverable.
-[w3id.org](https://w3id.org), run by the W3C Permanent Identifier Community
-Group, separates the identifier — permanent — from the redirect target, which
-is a one-line change. LinkML itself works this way.
-
-## Why the profile is split, and which half a model imports
-
-Varda ships two schemas. `varda.yaml` is the vocabulary — the annotation
-classes, the enumerations, the shapes of the structured annotations.
-`types.yaml` holds one type, `uuid`, and is what `imports: - varda` resolves
-to. A model imports the second and never the first.
-
-The split exists because a LinkML import is a **union**. Everything the
-imported schema declares becomes part of the importing schema, and every
-generator that walks the class list emits it. While the vocabulary was
-importable, a model following the documentation got four classes it never
-declared, and every stock tool duly rendered them:
-
-```
-gen-erdiagram   12 entities, 4 of them ColumnAnnotations, Hierarchy,
-                Level, TableAnnotations — none of which is a table
-gen-json-schema 4 phantom $defs, plus 5 enums nothing is ranged on
-gen-pydantic    4 phantom models
-gen-owl         4 phantom owl:Class, for objects never instantiated
-```
-
-That falsified the claim this package is built on — that a Varda-annotated
-model is an ordinary LinkML schema every other tool reads correctly. The
-claim was true for a model that did not import the profile and false for one
-that did, which was the configuration the docs told people to write.
-
-The two files are read by different parties for different reasons, and that
-is what makes the split natural rather than a workaround. The vocabulary is
-*read*: `varda check` opens it off disk, which is why a model never needed to
-import it to be validated. The type is *imported*: a range has to resolve for
-the file to be a legal LinkML schema at all, and LinkML has no `uuid` among
-its built-in types. Reading needs no import. Only naming does.
-
-So `Extension` carries both, and `varda importmap` is built from `types`
-alone. An extension that declares only annotations — which is most of them —
-appears in the map not at all, and a model cannot import it even by mistake.
-An extension that does declare a type puts it in its own types schema, and a
-load-time check refuses one carrying a class or an enum, where the message
-can name the file.
-
-`imports: - varda` still means what it always did, so no existing model needs
-an edit. What changed is what arrives.
-
-One thing the split does not fix. `imports: - varda` is symbolic, so a stock
-tool run straight at a model cannot resolve it — the generators take
-`--importmap FILE` and read JSON, which is what `varda importmap --json` is
-for:
-
-```console
-$ varda importmap --json > im.json
-$ gen-erdiagram --importmap im.json mart.yaml
-```
-
-A model that never names `uuid` needs no import and no map, which is the
-common case and is why `examples/snowflake.yaml` carries neither.
-
-## Why an imported class is checked, and reported as somebody else's
-
-A model is not always one file. A conformed dimension is declared once and
-imported by every mart that uses it — that is what `imports:` is for, and a
-dimensional tool should expect to meet it.
-
-Everything reachable through `imports:` is a table of this model, and stays
-one. The alternative is worse than it looks: an imported dimension is emitted
-into this model's DDL and referenced by its facts, so a check that skipped it
-would pass a model whose generated file creates a fact with a foreign key to
-a table the file never creates. The rules need to see it too — a physical
-name colliding with an imported one, a foreign key naming a class that does
-not exist, a level reaching through a key into another schema are all faults
-of *this* model that only a rule seeing both files can find.
-
-What was missing was whose fault a finding is. Another team's unfinished
-dimension failed every mart importing it, in a message naming a class that
-appears in none of the files the reader has open:
-
-```
-ERROR V302  DimStore  (imported from conformed.yaml)
-        no NATURAL_KEY column; nothing here says what makes two source
-        rows the same business entity
-```
-
-`--skip-imported` drops those reports — the findings, never the tables. Every
-rule still sees every class, so nothing a local model did wrong stops being
-caught; what goes away is the report of a fault somebody in another
-repository has to fix. It is on `generate` as well as `check`, because the
-two commands promise not to disagree about whether a model is fit to generate
-from, and the imported tables are emitted either way.
-
-Whether a run *creates* an imported table is a separate question, and
+Whether a run *creates* a shared table is a separate question, and
 `--imported-in` is how a run answers it. By default it does, beside the
 model's own tables. Conformed dimensions that one mart's database holds
 and the others attach are already there, and creating them again in every
@@ -358,99 +324,29 @@ another database no engine can enforce one. Even within one database, the
 table belongs to another deployment, which may drop and recreate it. The
 reference stays in the model and in `info`, and the assertions check it.
 
-One rule moved to make that safe. `V801` names the class a colliding physical
-name is reported against, and it named the first in sorted order — which for
-an imported class files the fault under the schema that was there first, and
-would let `--skip-imported` hide a name this model chose. It now names a class
-this model declares wherever one of them is, and the message still names both.
+## Why two identities are two keys
 
-## Why annotations rather than a new format
+Varda derives a dimension's uniqueness from its natural key: the key alone for
+types 0 and 1, and the key plus a version marker for type 2.
 
-A model annotated with Varda is a legal LinkML schema. Every other LinkML
-generator consumes it and ignores what it does not understand.
+That assumes a dimension has one identity, which stops being true the moment it
+is loaded from several sources that each identify the thing their own way — a
+product with a barcode from one and a supplier part number from another.
+Concatenating all of those columns into one constraint produces something weaker
+than any single key, and inert as well, since a null on one side leaves the row
+unchecked. Varda did exactly that for a long time, on the reasoning that a
+merged key is better than no key. It is not.
 
-The alternative — forking the metamodel, or inventing a format — buys
-stricter validation at the cost of leaving the ecosystem. Nothing that reads
-LinkML would read the fork, and every tool would have to be rewritten. The
-validation Varda gives up is recovered by `varda check`, which is a smaller
-thing to maintain than a parser.
+So `natural_key` with several columns is one compound identity, a store known by
+its chain code and its store number, and `alternate_keys` are several
+identities, each a constraint of its own. The two want opposite constraints, and
+only the model can say which it is.
 
-## Why annotations are not a bolt-on
-
-The obvious objection to the section above is that annotations are an escape
-hatch — an untyped bag the metamodel tolerates rather than a way of saying
-anything. That is not what LinkML means by them, and the difference has a
-name in the language.
-
-LinkML is self-describing: its metamodel is a LinkML schema, and every schema
-is an instance of it. `instantiates` is the metaslot for extending that
-metamodel. An element names a **metaclass**, and the metaclass's attributes
-are the annotation keys legal on that element — typed, with ranges, and
-required or not.
-
-Which is the mechanism this profile already is. `TableAnnotations` and
-`ColumnAnnotations` declare attributes with ranges and requiredness;
-`varda:applies_to` says which kind of object each governs — a table, a
-column, an enum or one of its values; the registry reads
-them; `V001` refuses a tag they do not declare and `V004` refuses a shape
-they do not describe. Varda built the pattern the language sanctions, and for
-three releases did not write the line that says so:
-
-```yaml
-DimCustomer:
-  instantiates: [varda:TableAnnotations]
-  annotations:
-    varda:role: DIMENSION
-```
-
-It is optional, and the shipped examples do not use it — deliberately. Every
-annotated column is governed by the same class, so the declaration restates
-what the next line already implies, and a model carrying it on every column
-would be forty-two copies of one constant. Worse, an optional declaration
-demonstrated everywhere teaches that it is required: the examples are read to
-be copied.
-
-What it adds, where somebody wants it, is a standard name for a relationship
-that is otherwise knowledge held inside `registry.py` — legible to a reader,
-and to any LinkML tool that grows `instantiates` enforcement, which the
-language's own documentation describes as under development. `V005` checks it
-when written, because the failure that matters is not a misspelling but
-`varda:ColumnAnnotations` on a class: a real name, in an active profile, and
-wrong.
-
-One measurement is worth recording, because the obvious reading of it is
-wrong. Because the metamodel is a LinkML schema, a model can be validated as
-an *instance* of it. Doing that accepts every scalar annotation and rejects
-`varda:grain` and `varda:hierarchies`, on both shipped examples.
-
-That is not this profile failing to conform. An annotation value is ranged on
-`linkml:Any`, and the JSON Schema derived from the metamodel renders it as
-`["null", "boolean", "object", "number", "string"]` — a nested object of any
-depth passes and a list does not, which is not a restriction anything named
-`AnyValue` is meant to carry. The same file renders the same union with
-`"array"` included a few hundred lines further down. Adding the word takes
-both examples to zero.
-
-So the structured annotations are conformant and the tool disagrees, which is
-an upstream bug rather than an argument for restructuring anything here. The
-profile reaches for LinkML's vocabulary before its own — `unique_keys` for
-uniqueness, `unit` for units — on the reasoning in *Why uniqueness is
-LinkML's and roles are Varda's*, not on this.
-
-## Why the vocabulary is this small
-
-Twenty-one annotations is not a first cut on the way to forty. It is the
-deliberate size.
-
-Every annotation in the core is one a newcomer has to read before they can
-write a model, and one that every organization inherits whether it wants it
-or not. Anything that differs between organizations — and cost centers,
-retention and classification all do — costs less as an extension than as a
-core concept everybody must ignore.
-
-The parts deliberately left out of 0.1, with the reasoning for each, are
-listed in `SPEC.md` §4. Analytical functions, model diffing, lineage export
-and the drift gate all exist in a larger internal prototype and were cut.
+The emitted `UNIQUE` has SQL's reading of nulls: two nulls are distinct, so both
+rows are admitted. That is usually what a warehouse wants, and the only portable
+choice: `UNIQUE NULLS NOT DISTINCT` is PostgreSQL 15 and later, and DuckDB will
+not parse it. Where it has one answer, a dimension whose only identity may be
+empty, [`V307`](reference/rules.md#v307) asks.
 
 ## Why a level's identity is derived and not declared
 
@@ -468,17 +364,19 @@ levels above it. That path is the ordered list. So a level's identity is its
 own key preceded by the key of every coarser level, and Varda derives it:
 
 ```yaml
-levels: [country_name, state_name, city_name]
+geography: country_name > state_name > city_name
 ```
 
 `city_name` is identified by country, state and city together. Nothing is
-declared, and the same list in a snowflake — `country_key.country_name` and
-the rest — derives `[country_key, state_key, city_name]` instead, because a
-reference level is keyed by the foreign key it reaches through.
+declared, and the same path in a snowflake — `country.country_name` and
+the rest — derives `country_key, state_key, city_name` instead, because a
+level reached through a reference is keyed by the foreign key it reaches
+through.
 
 What remains is the case those defaults cannot reach: a level whose name is
 not what tells its members apart, shown as `product_name` and identified by
-`sku`. That is a single column, so `key` is a single column.
+`sku`. That is a single column, so `by` names a single column:
+`brand > product_name by sku`.
 
 The alternative is to have a level declare the columns that identify it.
 Such a declaration is the ancestor path written out by hand — a field
@@ -488,68 +386,75 @@ denormalized dimension a star schema exists to produce.
 
 Nothing checks that members are distinct — that is a claim about data, the
 same bargain [the grain sentence](#why-the-grain-sentence-is-not-checked-against-the-columns)
-makes. [`V607`](reference/rules.md#v607) checks a declared key exists and is
-the kind of column that can identify something.
+makes. [`V605`](reference/rules.md#v605) checks that a level and its key are
+the kind of column that can be one.
 
 A surrogate key and a foreign key make good keys and bad names: nobody drills
-into `4718`. So they are legal in `key` and refused in `column`, which is the
+into `4718`. So they are legal after `by` and refused before it, which is the
 same distinction from the other side.
 
-## Why column order is LinkML's, and `rank` changes it
+## Why keys come first, and the rest as written
 
 Column order rarely matters: a loader inserting by name does not see it. It
-matters to a positional load, `COPY t FROM 'file.csv'` without a column
-list. It also matters when a refactor that changes no meaning, such as
-moving a foreign key into a shared slot, reorders the DDL, fails `verify`,
-and leaves a rebuilt database ordered differently from the deployed one.
+matters to a positional load, `COPY t FROM 'file.csv'` without a column list,
+and to whoever reads the table in a SQL tool.
 
-LinkML induces a class's own `slots:` before its own `attributes:`, so a
-model had no way to put a shared slot after an attribute without making
-every column a slot. `rank` is LinkML's own way to say where an element
-goes, and it reaches a column per table through `slot_usage`. So Varda
-honours it, as SchemaView's own ordering does: ranked columns first,
-unranked ones after, each keeping LinkML's order. Rank 0 is a rank, though
-SchemaView's helper sorts by `rank or inf` and loses it.
+A file has its columns in groups, by what they are, so the table has too: keys,
+what it references, its own columns, measures, and the version columns last.
+Within a group the file decides. Nobody writes the surrogate key or the version
+columns, so their place could not come from the file, and a fixed place for them
+makes every dimension read the same.
 
-No Varda annotation for this, and no order by role (keys, then dimensions,
-then measures). The first would be vocabulary for something LinkML already
-says. The second would reorder every model that exists and impose a style.
-Tables are not ranked: they are sorted by name and by what references what,
-so moving a class in the file does not reorder the output.
+Tables have no order to choose: they are sorted by name and by what references
+what, so moving a file to another folder does not reorder the output.
 
-## Why a target makes a foreign key, and only one default additivity exists
+## Why only one default additivity exists
 
-Both answer a model with hundreds of columns that repeat the same two
-lines. LinkML has no way to share them: annotations do not pass down a
-slot's `is_a`, so an abstract `position` slot carrying a role and an
-additivity gives its children neither.
+A fact with hundreds of measures of one kind may say so once. But a default also
+classifies the measure nobody has thought about yet, which is the one that
+matters. Which default is safe depends on what a wrong one does.
+`non_additive` refuses a sum that was allowed, which somebody notices.
+`additive` sums a balance across time and `semi_additive` sums a ratio across
+everything else, and both produce a plausible wrong number. So `non_additive`
+is the only default, and the others are refused rather than applied. A measure's
+own additivity still wins. Each measure reads as having its additivity, so no
+generator and no extension needs to know about the default; the generated
+documentation says which ones took it.
 
-A foreign key wrote its role and its target, and the target already said
-which role. `varda:references` on any other role used to pass: the
-module's `info` said the column joined the table, while the DDL declared no
-key and the assertions checked none. [`V410`](reference/rules.md#v410)
-refuses it now. With that, a target means a foreign key, so the role may be
-left off, as a level's identity is derived rather than declared.
+## Why a unit is only a label
 
-A default additivity is a different kind of saving, because a default also
-classifies the measure nobody has thought about yet, the one
-[`V701`](reference/rules.md#v701) exists for. Which default is safe depends
-on what a wrong one does. `NON_ADDITIVE` refuses a sum that was allowed,
-which somebody notices. `ADDITIVE` sums a balance across time and
-`SEMI_ADDITIVE` sums a ratio across everything else, and both produce a
-plausible wrong number. So `NON_ADDITIVE` is the only default, and
-[`V711`](reference/rules.md#v711) refuses the others rather than applying
-them. A measure's own additivity still wins. Each measure reads as having
-its additivity, so no generator and no extension needs to know about the
-default; the docs page says which ones took it.
+A unit is not a dimensional modeling concept. Nothing about a star schema
+changes when a measure is euros rather than kilograms: the grain, the join
+paths and the additivity are the same either way.
 
-## Why a bound is LinkML's, and checked on numbers only
+So `unit: EUR` is enough, and Varda does not check that it exists. A project
+that wants more can be as precise as it needs, with a UCUM code or a QUDT term,
+as in `unit: {symbol: kg, ucum_code: kg}`. The generators use the label, and the
+manifest carries the rest.
 
-LinkML already has `minimum_value` and `maximum_value`, so Varda reads
-those rather than adding vocabulary, as it reads `unit`. Until it did,
-the model stated a bound and every generated file dropped it without a
-word. A bound declared on a type reaches every column of that type, which
-SchemaView does not do by itself.
+Varda does recommend one on every measure: two measures in different currencies
+add up cleanly and wrongly.
+
+## Why a size is part of the type
+
+`text(20)` and `decimal(18,2)` are types with their size, and Varda asks for the
+size of a decimal measure. Leaving it out is not neutral. A bare `VARCHAR` is
+unbounded in PostgreSQL and means `VARCHAR(1)` in SQL Server, so every text
+column would be cut to one character there. A bare `NUMERIC` is exact and
+unconstrained in PostgreSQL and `DECIMAL(18, 3)` in DuckDB, where a unit price
+of 0.123456 is stored as 0.123 and nothing is raised.
+
+It is Varda's `text(20)` rather than a database's `VARCHAR(20)`, because the
+first is a claim about the column and the second a choice of one engine for every
+reader. Each dialect spells it its own way.
+
+Nothing gets a default. A width nobody chose would be wrong in the direction
+that looks like working output. [`V707`](reference/rules.md#v707) asks the
+question where it costs most, of a decimal measure, and asks nothing of text,
+because a warning that fires a dozen times on a small star gets switched off,
+and takes the measures with it.
+
+## Why a bound is checked on numbers only
 
 A bound is a claim about data, so it follows a code list exactly: a `CHECK`
 under `enforced` where the engine has one, a query in the assertions at
@@ -557,177 +462,12 @@ every level, a comment in the DDL wherever no `CHECK` is declared, and
 `info` in the module. The DDL writes `BETWEEN` and the module
 `between()`, so the two state one condition.
 
-Only numbers. LinkML allows a bound on any range, but on text the order
-is the database's collation, so one `CHECK` accepts different values on
-PostgreSQL and SQL Server. A date's literal is spelled differently on
-every engine. A bound on either is a warning saying no file carries it,
-rather than a `CHECK` that means different things in different places.
-A bound that is not a number, or a minimum above the maximum, is an error:
-no row could satisfy the `CHECK`.
-
-## Why uniqueness is LinkML's and roles are Varda's
-
-A role says what part a column plays: the business identity a loader matches
-on, the meaningless key facts join to, the instant a version began. LinkML's
-`unique_keys` says which combinations of columns are unique. Neither follows
-from the other — a surrogate key is unique and is not a business key,
-`valid_from` belongs in a type-2 dimension's unique key without being an
-identity — so both are read, and neither restates the other. Where a native
-does say the same thing as an annotation, the annotation goes; this is not
-that case.
-
-Where the constraint comes from is the part worth stating. Varda derives one
-from the roles: a type-2 dimension is unique on its natural key plus a version
-marker. That derivation assumes a dimension has one natural key, which stops
-being true the moment it is loaded from several sources that each identify the
-thing their own way — a product with a barcode from one and a supplier part
-number from another. Concatenating every natural key column into one
-constraint produces something weaker than any single key, and inert as well,
-since a null on one side leaves the row unchecked.
-
-So a declared `unique_keys` replaces the derived constraint rather than joining
-it. A table says it one way or the other, and one fact keeps one place to be
-written.
-
-And where several natural keys are present and nothing is declared, nothing is
-derived. The concatenated constraint above was emitted in exactly that case
-for a long time, on the reasoning that a merged key is better than no key; it
-is not. Two natural keys mean either one compound identity — a store known by
-its chain code and its store number — or two alternative ones, and the two
-want opposite constraints: `UNIQUE (a, b)` for the first, `UNIQUE (a)` and
-`UNIQUE (b)` for the second. A role says which columns are business
-identifiers and cannot say how many identities they make, so `V306` asks the
-model, as an error. Both silent answers are wrong: the merged form enforces
-something nobody meant, and deriving nothing leaves an identity the database
-does not hold.
-
-One thing Varda does not read, and it is worth knowing which way it falls.
-LinkML's `unique_keys` carries `consider_nulls_inequal`, and the defaults are
-opposite on the two sides: LinkML counts two nulls as **equal** — the rows are
-duplicates — while SQL counts them as distinct and admits both. The emitted
-`UNIQUE` is always SQL's reading, so a key over a nullable column is enforced
-more loosely than the schema states. That is usually the reading a warehouse
-wants, and it is the only portable one: `UNIQUE NULLS NOT DISTINCT` is
-PostgreSQL 15 and later, and DuckDB will not parse it. `V307` asks the
-question where it has one answer — a dimension whose only identity is
-nullable is a dimension whose uniqueness does not hold for the rows a repeated
-load produces.
-
-One asymmetry is worth knowing. Columns inherit — `class_induced_slots` pulls
-a parent's slots down — and `unique_keys` do not: LinkML drops them from the
-induced class. Varda walks `class_ancestors` by hand, because a table that
-inherits its columns and loses the constraint over them is a disagreement
-nobody can debug.
-
-## What LinkML's OWL output carries
-
-LinkML's OWL generator turns Varda's scalar annotations into ordinary triples
-— `varda:role "DIMENSION"`, `varda:scd "TYPE_1"`. `varda:hierarchies` is
-structured rather than scalar, and comes out as a single opaque literal
-holding a printed Python structure. Nothing can query it.
-
-So a model's roles and SCD types reach an RDF consumer and its drill paths do
-not. That is worth knowing before reading the OWL output as a complete
-mapping of a model.
-
-## Why units are LinkML's and not Varda's
-
-A unit is not a dimensional modeling concept. Nothing about a star schema
-changes when a measure is euros rather than kilograms: the grain, the join
-paths and the additivity rules are all the same either way. A unit is a
-property of a quantity, and quantities are older and better standardized
-than dimensional modeling is.
-
-LinkML already carries one. Its `unit` slot has `slot_uri: qudt:unit` and a
-`UnitOfMeasure` range holding `symbol`, `ucum_code`, `abbreviation`,
-`descriptive_name` and `exact_mappings` — so a model can name a unit as
-loosely or as precisely as it needs, and bind it to QUDT or UCUM, without
-Varda inventing a vocabulary for it.
-
-```yaml
-net_amount:
-  range: decimal
-  unit:
-    symbol: EUR
-```
-
-A `varda:unit` alongside that would be a second place to write one fact,
-and two places to write one fact is how models come to disagree with
-themselves. `V705` still asks every measure to declare a unit — two measures
-in different currencies add up cleanly and wrongly — it just asks the
-question of LinkML's slot.
-
-## Why type facets are Varda's and not LinkML's
-
-A unit is LinkML's because LinkML has one. A width is Varda's because LinkML
-has none: there is no `maximum_length` on a slot or on a type, and no
-`precision` or `scale` anywhere in the metamodel. The only native way to
-bound a string is `pattern: '^.{0,80}$'`, which is a validation constraint no
-generator reads back out as a width. So the choice is not between reading a
-native and restating it. It is between carrying the fact and dropping it.
-
-Dropping it is not neutral, which is the part worth stating. A column with no
-declared width emits a bare `VARCHAR`, and a bare `VARCHAR` is unbounded in
-PostgreSQL and means `VARCHAR(1)` in SQL Server — every string column in a
-generated star truncating to one character on one major engine. A bare
-`NUMERIC` is exact and unconstrained in PostgreSQL and `DECIMAL(18, 3)` in
-DuckDB, where a unit price of 0.123456 is stored as 0.123 and nothing is
-raised. A dialect settles the spelling of a type and not its width, so a
-fact the model never stated is still a number the database picks.
-
-```yaml
-customer_id:
-  range: string
-  annotations:
-    varda:role: NATURAL_KEY
-    varda:max_length: 20
-
-net_amount:
-  range: decimal
-  unit:
-    symbol: EUR
-  annotations:
-    varda:role: MEASURE
-    varda:additivity: ADDITIVE
-    varda:precision: 18
-    varda:scale: 2
-```
-
-They are facets rather than one `physical_type: VARCHAR(80)` because a facet
-is a claim about the column and an opaque type string is a claim about one
-database. `V803` can check that a width sits on a range that has one, that a
-scale has a precision beside it, and that the scale fits — none of which is
-reachable inside a string the generator has to pass through untouched. The
-same three numbers are re-spelled per dialect — see below — where a stored
-`VARCHAR(80)` would already have chosen one engine for every reader.
-
-Nothing gets a default. A width nobody chose is the same silent fallback the
-range table refuses when it raises rather than mapping an unknown range to
-`TEXT`: it would be wrong in the direction that looks like working output.
-`V707` asks the question where it costs most — of a decimal measure, which
-is a number somebody acts on — and asks nothing of strings, because a warning
-that fires a dozen times on a small star is a warning that gets switched off,
-and it would take the measures with it.
-
-## Why a range is resolved through its `typeof`
-
-A range names a type, and in LinkML a type may be declared in terms of
-another one. A schema writing `money: {typeof: decimal}` and ranging a
-measure on `money` is ordinary LinkML, and every LinkML generator resolves it
-the same way: follow `typeof` until something concrete is reached.
-
-Varda reads the chain rather than the name the slot happens to mention, and
-reads it nearest first. Both halves matter. Reading only the name meant a
-declared type validated cleanly and then stopped the generator — the pair of
-answers that costs most, because the clean one is the one people trust.
-Reading nearest first is what keeps `uuid` a `UUID`: it is declared
-`typeof: string`, so a chain resolved from the far end would find `VARCHAR`
-and hand back a 36-character column that sorts and compares as text.
-
-The same chain answers whether a facet applies, which is why `money` may
-carry a `precision`. Asking only the range dropped the facet and silenced
-`V707` at the same time, so a measure on a declared decimal type went
-unwidened and unwarned at once — the failure wearing both of its faces.
+Only numbers. On text the order is the database's collation, so one `CHECK`
+accepts different values on PostgreSQL and SQL Server. A date's literal is
+spelled differently on every engine. A bound on either is a warning saying no
+file carries it, rather than a `CHECK` that means different things in different
+places. A minimum above the maximum is an error: no row could satisfy the
+`CHECK`.
 
 ## Why there is a dialect, and why its default is named
 
@@ -735,21 +475,21 @@ There is no neutral SQL to emit, and saying there was is how the wrong thing
 got emitted for years. The type table was PostgreSQL's the whole time. Run
 against SQL Server it produced `BOOLEAN`, which does not exist there, and
 `TIMESTAMP`, which does exist and names a row-version counter with no date in
-it — so `valid_from` and `valid_to`, the two columns every `V5xx` rule is
-about, would have held an incrementing number on a dimension those rules had
-just certified. Nothing would have reported it.
+it — so `valid_from` and `valid_to`, the columns that hold a dimension's
+history, would have held an incrementing number on a dimension that had just
+passed every check. Nothing would have reported it.
 
 So the default dialect is `postgres`, not `neutral`. The output has not
 changed; the claim about it has. A dialect that is named can be checked, and
 one that is assumed cannot.
 
 ```
-varda generate mart.yaml --dialect sqlserver
+varda generate my-mart --dialect sqlserver
 ```
 
 | | `postgres` · `duckdb` · `snowflake` | `sqlserver` |
 | --- | --- | --- |
-| `datetime` | `TIMESTAMP` | `DATETIME2` |
+| `timestamp` | `TIMESTAMP` | `DATETIME2` |
 | `boolean` | `BOOLEAN` | `BIT` |
 | `double` | `DOUBLE PRECISION` | `FLOAT` |
 | `uuid` | `UUID` | `UNIQUEIDENTIFIER` |
@@ -774,7 +514,7 @@ mapping as its entire purpose, for every type in every dialect. Where the two
 disagree, one of them has moved and a person has to look.
 
 One dialect refuses rather than emits. Under `sqlserver` a string column with
-no `varda:max_length` stops generation, because a `VARCHAR` with no length is
+no width stops generation, because a `VARCHAR` with no length is
 a `VARCHAR(1)` there and silently truncates every value to one character.
 Widening it to `VARCHAR(MAX)` instead would have been the accommodating
 choice and the wrong one: `MAX` columns cannot be key columns, so a natural
@@ -932,7 +672,7 @@ engine without sequences, such as SQLite.
 
 ## Why a code list is text by default, and a type on request
 
-A column ranged on an enum holds one of its codes. There are two honest
+A column whose type is a code list holds one of its codes. There are two honest
 ways to store that, and `--enums` chooses between them.
 
 `check`, the default, stores the code as text as wide as the longest one.
@@ -965,13 +705,13 @@ nor added once the table exists. A list that an ontology owns is easiest
 to follow under `check` with `--checks asserted`, where the list is a query
 and not part of the table, whatever the level does with the keys.
 
-**A name derived, not configured.** The type is the enum's name made
+**A name derived, not configured.** The type is the list's name made
 physical, the way a table's name is: `TransportMode` is
 `transport_mode`. A database already holding types named that way meets
 them, and `create_all` leaves them as it found them. A type whose name a
 table already has stops generation, because PostgreSQL gives every table a
-type of its own name. Two enums whose names make one type name stop it too.
-A database whose type is named otherwise is best met by naming the enum
+type of its own name. Two lists whose names make one type name stop it too.
+A database whose type is named otherwise is best met by naming the list
 after it.
 
 It is a flag rather than a generator's setting, for the reason
@@ -1011,11 +751,11 @@ Two things a `MetaData` carries that a `.sql` file cannot, and they are the
 reason this exists at all.
 
 `sa.Table` and `sa.Column` both take an `info` mapping that SQLAlchemy stores
-and never interprets, so the annotations reach runtime. A consumer holding
+and never interprets, so what the model says reaches runtime. A consumer holding
 the module reads `SEMI_ADDITIVE over date_key` off a column and refuses the
 sum while the query is still being built, with no Varda installed. Until this
-generator, `varda:additivity` and `varda:semi_additive_over` reached no
-machine-readable output at all: the rules call an unclassified measure the
+generator, a measure's additivity reached no machine-readable output at
+all: the rules call an unclassified measure the
 most expensive error a dimensional model produces, check it, and then the DDL
 gives the semi-additive balance and the additive quantity the same `NUMERIC`
 and records the difference nowhere.
@@ -1206,18 +946,18 @@ nothing in the model could tell.
 
 ## Why generated docs
 
-The [vocabulary](reference/vocabulary.md), [rules](reference/rules.md) and
+The [fields](reference/fields.md), [rules](reference/rules.md) and
 [command line](reference/cli.md) pages are built from the package at
 docs-build time and never committed.
 
-A hand-written table of eighty-two rules disagrees with the code within two
+A hand-written table of the rules disagrees with the code within two
 releases, and the disagreement is invisible because both halves look
 authoritative. Reading the same registry `varda check` reads means the docs
 and the tool cannot give different answers.
 
 The same script documents *every* active extension, so an organization
-building these docs with its own extension installed gets its own vocabulary
-documented for free.
+building these docs with its own extension installed gets its own fields and
+rules documented for free.
 
 ## Why the docs generator is a script, not a plugin
 

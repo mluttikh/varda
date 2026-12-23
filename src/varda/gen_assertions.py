@@ -204,7 +204,7 @@ def _for_table(table: Table, place: analysis.Placement) -> list[str]:
     for fk in table.foreign_keys:
         found = analysis.reference(fk)
         if found is None:
-            continue  # V402, V403 or V301 reports why
+            continue  # P001 reports why
         out.append(_orphans(fk, place, found.table, found.key))
     out += [
         _outside(table, schema, c)

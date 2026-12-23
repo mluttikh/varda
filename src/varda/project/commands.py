@@ -9,10 +9,10 @@ import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from varda import api, pin, suggest
+from varda import api, linkml, pin, suggest
 from varda.bind import BindError
 
-from . import binding, codeowners, convert, reader, schema, server, site
+from . import binding, codeowners, reader, schema, server, site
 
 if TYPE_CHECKING:
     import argparse
@@ -96,11 +96,11 @@ def cmd_convert(args: argparse.Namespace) -> int:
     if out.exists() and any(out.iterdir()):
         print(f"{out} is not empty; nothing was written", file=sys.stderr)
         return EXIT_USAGE
-    files, left = convert.convert(api.load(args.model))
+    files, left = linkml.convert(args.model)
     _write(out, files)
     print(f"wrote {len(files)} files to {out}")
     for what in left:
-        print(f"left behind  {what}")
+        print(what)
     return EXIT_OK
 
 
@@ -235,22 +235,20 @@ def bind_pull(root: pathlib.Path, args: argparse.Namespace) -> int:
         print(f"  {pin.summary(pulled.old, pulled.new)}")
     now = reader.load(root)
     lines = list(binding.moved(now, pulled))
-    if lines:
-        print("\nwhat changed for these files:")
-        for line in lines:
-            print(f"  {line}")
-    if done.said:
-        print("\ncode lists:")
-        for line in done.said:
-            print(f"  {line}")
-    if done.left:
-        print("\nleft as they are:")
-        for line in done.left:
-            print(f"  {line}")
-    print(
-        f"\nrun `varda bind fix {root}` to follow the renames, and "
-        f"`varda check {root}` to see what is left"
-    )
+    for title, said in (
+        ("what changed for these files", lines),
+        ("code lists", done.said),
+        ("left as they are", done.left),
+    ):
+        if said:
+            print("\n  ".join([f"\n{title}:", *said]))
+    if pulled.old is not None and not (lines or done.said or done.left):
+        print("\nnone of the terms these files name has changed")
+        return EXIT_OK
+    follow = ""
+    if binding.renamed(now, pulled.new):
+        follow = f"`varda bind fix {root}` to follow the renames, and "
+    print(f"\nrun {follow}`varda check {root}` to see what is left")
     return EXIT_OK
 
 
@@ -275,7 +273,7 @@ def bind_fix(root: pathlib.Path, args: argparse.Namespace) -> int:
 def bind_suggest(root: pathlib.Path, args: argparse.Namespace) -> int:
     """Propose what tables and columns mean; write it only when asked."""
     project = _readable(root)
-    found = suggest.plan(project.model, project.registry.bind)
+    found = suggest.plan(project.model)
     wanted = set(args.accept or ())
     unknown = sorted(wanted - {s.where for s in found.found})
     if unknown:
@@ -286,7 +284,7 @@ def bind_suggest(root: pathlib.Path, args: argparse.Namespace) -> int:
         )
         return EXIT_USAGE
     for one in found.found:
-        print(f"{one.where}: {binding.means(one)}  {one.label}")
+        print(f"{one.where}: {one.means}  {one.label}")
         print(f"    {one.why}")
     own = {str(doc.data.get("codes")) for doc in project.codes.values()}
     lists = [c for c in found.code_lists if c.enum in own]
