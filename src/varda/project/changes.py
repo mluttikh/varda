@@ -109,7 +109,7 @@ def rename(project: Project, file: str, name: str, title: str) -> Change:
     if doc is None or not old:
         msg = f"there is no table in {file}"
         raise ChangeError(msg)
-    _free(project, file, kind, name)
+    free(project, file, kind, name)
     text = source.put(doc.text, (kind,), name) if name != old else doc.text
     shown = title if title and title != words.spoken(name) else ""
     if shown != str(doc.data.get("title") or ""):
@@ -138,7 +138,7 @@ def rename(project: Project, file: str, name: str, title: str) -> Change:
     return change
 
 
-def _free(project: Project, file: str, kind: str, name: str) -> None:
+def free(project: Project, file: str, kind: str, name: str) -> None:
     """Refuse a name that is no name, or that something else has."""
     if _NAME.fullmatch(name) is None:
         msg = "give it a name of letters and digits, starting with a letter"

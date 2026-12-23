@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 from . import api, bind, fix, gen_sql, pin, project, suggest
 from .ext import ExtensionError, Options, RuleError
 from .project import commands
-from .registry import Config, Registry, find_config
+from .registry import CONFIG_NAME, Config, Registry, find_config
 from .vocabulary import TARGETS
 
 #: How `varda extensions` labels a target too long for its column.
@@ -350,39 +350,25 @@ def _stale_codes(config: Config) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-#: What does the work of a command that writes LinkML, on table files.
-_IN_FORM = "`varda edit` proposes the same terms, to take over one by one"
-_INSTEAD = {
-    "enums": "`varda edit` fills in a code list from a term",
-    "pull": "put the new digest where vocabulary: pinned: in varda.yaml "
-    "points, and run `varda check`",
-    "fix": "`varda check` names each retired term and what replaces it",
-    "suggest": _IN_FORM,
-}
+def _project_of(args: argparse.Namespace) -> pathlib.Path | None:
+    """Find the table files a ``bind`` command is about, if it is.
 
-
-def _refuses(args: argparse.Namespace) -> bool:
-    """Say that a command writes LinkML only, if it is run on table files.
-
-    It would find nothing to edit in them, or the wrong thing. ``suggest``
-    may propose, as long as it is not asked to write.
+    ``pull`` and ``enums`` need no model: they look upward for the nearest
+    ``varda.yaml`` or ``varda.toml``, whichever comes first.
     """
-    action = getattr(args, "action", None)
-    if args.command != "bind" or action not in _INSTEAD:
-        return False
-    if action == "suggest" and not (args.apply or args.accept):
-        return False
-    if action in {"fix", "suggest"}:
-        here = args.model
-    else:
-        here = "." if args.config is None else args.config.parent
-    if not project.is_project(here):
-        return False
-    print(
-        f"this does not work on table files yet; {_INSTEAD[action]}",
-        file=sys.stderr,
-    )
-    return True
+    if args.model:
+        path = pathlib.Path(args.model)
+        found = path.parent if path.name == project.reader.PROJECT else path
+        return found if project.is_project(path) else None
+    if args.config is not None:
+        return None
+    here = pathlib.Path.cwd()
+    for folder in (here, *here.parents):
+        if (folder / CONFIG_NAME).is_file():
+            return None
+        if project.is_project(folder):
+            return pathlib.Path() if folder == here else folder
+    return None
 
 
 def cmd_bind_enums(args: argparse.Namespace) -> int:
@@ -392,6 +378,9 @@ def cmd_bind_enums(args: argparse.Namespace) -> int:
     directory: there is no model to start from, and the file is the
     package's, not the model's.
     """
+    folder = _project_of(args)
+    if folder is not None:
+        return commands.bind_enums(folder, args)
     config = Config.load(args.config or find_config())
     settings = bind.Settings.read(config)
     if settings is None:
@@ -468,6 +457,9 @@ def cmd_bind_pull(args: argparse.Namespace) -> int:
     which of that model's bindings the release touches, and the binding
     rules say what to do about them on the next ``varda check``.
     """
+    folder = _project_of(args)
+    if folder is not None:
+        return commands.bind_pull(folder, args)
     config = Config.load(args.config or find_config())
     if config.path is None:
         print(
@@ -542,6 +534,9 @@ def cmd_bind_fix(args: argparse.Namespace) -> int:
     so their comments and layout stay. ``--dry-run`` writes nothing, and
     exits ``1`` when there is something to write, for a CI step.
     """
+    folder = _project_of(args)
+    if folder is not None:
+        return commands.bind_fix(folder, args)
     path = pathlib.Path(args.model)
     registry = _registry(args, path.parent)
     model = api.load(path, registry)
@@ -569,14 +564,23 @@ def cmd_bind_fix(args: argparse.Namespace) -> int:
         path.write_text(fix.apply(source, found.model), encoding="utf-8")
         n = len(found.model)
         print(f"\nwrote {_shown(path)} ({n} IRI{'s' if n != 1 else ''})")
-    config = registry.bind.path if registry.bind is not None else None
-    if found.enums and config is not None:
-        before = _code_lists_before(registry.bind)
-        if fix.apply_enums(config, found.enums):
-            print(f"wrote {_shown(config)} ([bind.enums])")
-            status = _rewrite_codes(config, before)
+    if found.enums:
+        status = _fix_enums(registry.bind, found.enums)
     print(f"\nrun `varda check {args.model}` to see what is left")
     return status
+
+
+def _fix_enums(
+    settings: bind.Settings | None, changed: tuple[fix.Change, ...]
+) -> int:
+    """Write the terms ``[bind.enums]`` names, and the code lists after them."""
+    if settings is None:
+        return EXIT_OK
+    before = _code_lists_before(settings)
+    if not fix.apply_enums(settings.path, changed):
+        return EXIT_OK
+    print(f"wrote {_shown(settings.path)} ([bind.enums])")
+    return _rewrite_codes(settings.path, before)
 
 
 #: How many of what nothing was found for ``bind suggest`` names.
@@ -610,6 +614,9 @@ def cmd_bind_suggest(args: argparse.Namespace) -> int:
     writes them all, ``--accept`` the ones it names. The model file is
     edited as text, a line per binding, so its comments and layout stay.
     """
+    folder = _project_of(args)
+    if folder is not None:
+        return commands.bind_suggest(folder, args)
     path = pathlib.Path(args.model)
     registry = _registry(args, path.parent)
     model = api.load(path, registry)
@@ -639,7 +646,7 @@ def cmd_bind_suggest(args: argparse.Namespace) -> int:
     if not chosen:
         how = "write them with --apply, or the ones you choose with "
         how += "--accept TABLE[.COLUMN]"
-        print(f"\n{_IN_FORM if project.is_project(path) else how}")
+        print(f"\n{how}")
         return EXIT_OK
     source = path.read_text(encoding="utf-8")
     text, written, left = suggest.apply(source, chosen)
@@ -950,6 +957,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--system",
         help="take codes from this code system, when there is more than one",
     )
+    p_enums.add_argument(
+        "--model",
+        metavar="PROJECT",
+        help="the folder of the table files, when it isn't this one",
+    )
     p_enums.set_defaults(fn=cmd_bind_enums)
     p_pull = bind_sub.add_parser(
         "pull",
@@ -1057,7 +1069,7 @@ def main(
         print(f"no such file: {args.config}", file=sys.stderr)
         return EXIT_USAGE
     try:
-        result: int = EXIT_USAGE if _refuses(args) else args.fn(args)
+        result: int = args.fn(args)
     except ExtensionError as exc:
         print(f"extension error: {exc}", file=sys.stderr)
         return EXIT_FAIL

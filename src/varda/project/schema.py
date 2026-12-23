@@ -304,6 +304,12 @@ class _Builder:
                             "type": "object",
                             "description": "Each vocabulary's digest file.",
                         },
+                        "releases": {
+                            "type": "object",
+                            "description": "Where the releases of each are, "
+                            "for varda bind pull: github:OWNER/REPO, or an "
+                            "address with {version} in it.",
+                        },
                         "standard": {
                             "type": "array",
                             "description": "Well-known vocabularies to use "

@@ -57,14 +57,14 @@ reason the core can stay small enough to be correct.
 | `gen_expectations.py` | ~395 | Renders every active extension's claims, Varda's included, as queries over the data. |
 | `generators.py` | ~95 | Varda's generators, registered through the public interface. |
 | `bind.py` | ~1190 | Binding to an ontology: `[bind]` in `varda.toml`, what counts as bound, the pinned `ontology-digest/1` files read as one ontology (`Pinned`), and the code lists `varda bind enums` writes from them (from a term, or a group of terms). |
-| `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
+| `pin.py` | ~375 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
 | `suggest.py` | ~930 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
-| `project/` | ~7780 | **A prototype.** Table files, the other way to write a model: reading and checking them (`source`, `fields`, `reader`, `checks`), writing them from a LinkML model (`convert`), new names and taking away (`changes`, `columns`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). See `docs/table-files.md`. |
-| `cli.py` | ~1080 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
+| `project/` | ~8720 | **A prototype.** Table files, the other way to write a model: reading and checking them (`source`, `fields`, `reader`, `checks`), writing them from a LinkML model (`convert`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). See `docs/table-files.md`. |
+| `cli.py` | ~1095 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
 
-**24,070 lines of source**: 16,191 of code, 3,548 of docstrings, 1,195 of
-comment, 3,136 blank. The prose share is deliberate and is house style —
+**25,039 lines of source**: 16,925 of code, 3,631 of docstrings, 1,222 of
+comment, 3,261 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 

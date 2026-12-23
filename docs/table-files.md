@@ -94,6 +94,38 @@ the vocabulary. If the term is not quite it, say how it relates:
 is missing, and it goes on a list for whoever keeps the vocabulary:
 `means: {wanted: The country a party is established in}`.
 
+### When the vocabulary changes
+
+`varda bind` keeps the files in step with the vocabulary. Every command changes
+only the lines it has to, and what it can't decide it lists for you.
+
+| Command | What it does |
+|---|---|
+| `varda bind pull acme 1.5.0` | Takes another release, and says which of your tables and columns it touches. Code lists that were up to date stay so |
+| `varda bind fix ~/my-mart` | Writes the new name of each term that was renamed. With `--replaced` also the one term that replaces a deprecated one, which may mean something a little different |
+| `varda bind enums` | Brings the code lists up to date |
+| `varda bind enums acme:transport-mode` | Makes the code list of a term |
+| `varda bind suggest ~/my-mart` | Proposes a term for what has none yet, with the reason. `--apply` writes them all, `--accept Carrier` only that one |
+
+Run `pull` and `enums` in the project's folder, or name it with `--model`. For
+`pull`, give the digest's file or its address, or say once in `varda.yaml` where
+the releases are, so a version number is enough:
+
+```yaml
+vocabulary:
+  pinned: {acme: meaning/acme-1.4.0.digest.json}
+  releases: {acme: github:acme/vocabulary}
+```
+
+A code list that `means:` a term has the codes the vocabulary keeps below that
+term. `varda bind enums` adds the ones that are missing, and takes away those
+whose term is retired. It leaves the names you gave them, and a code the
+vocabulary doesn't know. If the vocabulary has no codes for the term, the list
+is all yours.
+
+A vocabulary that comes from a [shared project](#sharing-conformed-dimensions)
+is pulled in that project, for everybody at once.
+
 ## Folders
 
 Put tables in a folder when they have something in common: a business process, a
@@ -379,6 +411,4 @@ way is better than the other by a few points.
   metadata of your own, so nobody is asked about those.
 - **In the editor**, completion also offers words that belong to another kind of
   table. `varda check` tells you when you take one.
-- **The vocabulary.** `varda bind suggest` proposes terms, but doesn't write
-  them. `varda bind pull`, `fix` and `enums` don't work on table files.
 - **The site** can't be styled or extended yet.

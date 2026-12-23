@@ -139,7 +139,7 @@ PROJECT_KEYS = (
     "extensions",
 )
 FOLDER_KEYS = ("title", "description", "defaults", "requirements")
-VOCABULARY_KEYS = ("pinned", "standard", "language")
+VOCABULARY_KEYS = ("pinned", "releases", "standard", "language")
 
 
 @dataclass(frozen=True)
@@ -618,6 +618,7 @@ def _registry(
             "ontologies": pinned or None,
             "standard": list(dict.fromkeys(standard)) or None,
             "language": vocabulary.get("language"),
+            "releases": vocabulary.get("releases"),
             # `requirements:` says who has to give a meaning, as it does for
             # every other field.
             "require": "off",

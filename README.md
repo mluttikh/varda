@@ -208,6 +208,7 @@ load rather than warning.
 | `varda bind pull NAME VERSION` | pin a release of an ontology's digest, write the code lists again, and say what changed; `--model` says what changed for a model |
 | `varda bind suggest MODEL` | propose bindings for the tables and columns the model leaves unbound, each with its reason, from names, joins and codes; `--apply` writes them, `--accept` the ones you name |
 | `varda bind fix MODEL` | write the IRIs that replace renamed ones the model still binds, in the model and `[bind.enums]`; `--replaced` follows a deprecated term to its one replacement too |
+| `varda bind … PROJECT` | the same four, for [table files](docs/table-files.md#when-the-vocabulary-changes): `pull` and `enums` take the folder with `--model`, or work in the one you are in |
 | `varda rules` | list every rule, `-v` for reasoning |
 | `varda ext` | describe active extensions and their vocabulary |
 | `varda importmap` | print the LinkML import map |

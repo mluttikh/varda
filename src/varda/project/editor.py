@@ -758,6 +758,11 @@ def _close(
     return {k: plain[k] for k in (*first, *own, *last)}, problems
 
 
+def rewritten(before: str, data: Mapping[str, Any]) -> str:
+    """Write a file's data over its text, as saving it in the form does."""
+    return _written(before, _close(_open(data))[0])
+
+
 def _written(before: str, plain: dict[str, Any]) -> str:
     """Write what the form holds over what the file had."""
     had = source.parse(pathlib.Path(), before).data

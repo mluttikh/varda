@@ -1,4 +1,7 @@
-"""The commands for table files: convert, schema, site, codeowners, edit."""
+"""The commands for table files: convert, schema, site, codeowners, edit.
+
+And what ``varda bind`` does when it is given table files.
+"""
 
 from __future__ import annotations
 
@@ -6,15 +9,19 @@ import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from varda import api
+from varda import api, pin, suggest
+from varda.bind import BindError
 
-from . import codeowners, convert, reader, schema, server, site
+from . import binding, codeowners, convert, reader, schema, server, site
 
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Mapping
 
     from varda.snapshot import Model
+
+    from .binding import Done
+    from .reader import Project
 
 EXIT_OK = 0
 EXIT_FAIL = 1
@@ -159,4 +166,146 @@ def cmd_edit(args: argparse.Namespace) -> int:
     root = pathlib.Path(args.project)
     root = root.parent if root.name == reader.PROJECT else root
     server.serve(root, port=args.port, browser=not args.no_open)
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------------------
+# varda bind
+# ---------------------------------------------------------------------------
+
+#: How many of what nothing was found for is worth naming.
+SHOWN = 8
+
+
+def _readable(root: pathlib.Path) -> Project:
+    """Read a project to change it, unless a file of it can't be read."""
+    project = reader.load(root)
+    docs = (project.settings, *project.tables.values(), *project.codes.values())
+    for doc in docs:
+        if doc.problems:
+            rel = doc.path.relative_to(root)
+            msg = f"{rel} can't be read; run varda check {root}"
+            raise BindError(msg)
+    return project
+
+
+def _finish(project: Project, done: Done) -> None:
+    """Say what a command left alone, and write the rest."""
+    if done.left:
+        print("\nleft as they are:")
+        for line in done.left:
+            print(f"  {line}")
+    if done.texts:
+        done.write(project.root)
+        print(f"\nwrote {', '.join(done.texts)}")
+
+
+def bind_enums(root: pathlib.Path, args: argparse.Namespace) -> int:
+    """Bring the code lists up to date, or make one from a term."""
+    if args.term is None and (args.name or args.system):
+        print("--name and --system go with a term", file=sys.stderr)
+        return EXIT_USAGE
+    project = _readable(root)
+    done = binding.codes(project, args.term, name=args.name, system=args.system)
+    for line in done.said:
+        print(line)
+    _finish(project, done)
+    if not done.texts and not done.left:
+        print("nothing to write: the code lists have what the vocabulary has")
+    for rel in done.texts if args.term else ():
+        if rel not in project.codes:
+            name = reader.load(root).codes[rel].data["codes"]
+            print(f"use it as the type of a column: `type: {name}`")
+    return EXIT_OK
+
+
+def bind_pull(root: pathlib.Path, args: argparse.Namespace) -> int:
+    """Pin another release of a vocabulary, and say what it changes."""
+    _readable(root)
+    pulled, done = binding.pull(root, args.name, args.source)
+    version = pulled.new.version or "unreleased"
+    if pulled.unchanged:
+        print(f"{pulled.name} {version} is pinned already, unchanged")
+        return EXIT_OK
+    was = ""
+    if pulled.old is not None:
+        was = f" (was {pulled.old.version or 'unreleased'})"
+    print(f"pinned {pulled.name} {version}{was}")
+    if pulled.old is not None:
+        print(f"  {pin.summary(pulled.old, pulled.new)}")
+    now = reader.load(root)
+    lines = list(binding.moved(now, pulled))
+    if lines:
+        print("\nwhat changed for these files:")
+        for line in lines:
+            print(f"  {line}")
+    if done.said:
+        print("\ncode lists:")
+        for line in done.said:
+            print(f"  {line}")
+    if done.left:
+        print("\nleft as they are:")
+        for line in done.left:
+            print(f"  {line}")
+    print(
+        f"\nrun `varda bind fix {root}` to follow the renames, and "
+        f"`varda check {root}` to see what is left"
+    )
+    return EXIT_OK
+
+
+def bind_fix(root: pathlib.Path, args: argparse.Namespace) -> int:
+    """Write what replaces the retired terms the files still name."""
+    project = _readable(root)
+    done = binding.follow(project, replaced=args.replaced)
+    for line in done.said:
+        print(line)
+    if args.dry_run:
+        wanted, done.texts = bool(done.texts), {}
+        _finish(project, done)
+        return EXIT_FAIL if wanted else EXIT_OK
+    _finish(project, done)
+    if not done.said:
+        print(f"nothing in {root} names a retired term it can follow")
+    else:
+        print(f"run `varda check {root}` to see what is left")
+    return EXIT_OK
+
+
+def bind_suggest(root: pathlib.Path, args: argparse.Namespace) -> int:
+    """Propose what tables and columns mean; write it only when asked."""
+    project = _readable(root)
+    found = suggest.plan(project.model, project.registry.bind)
+    wanted = set(args.accept or ())
+    unknown = sorted(wanted - {s.where for s in found.found})
+    if unknown:
+        print(
+            f"nothing is proposed for {', '.join(unknown)}; --accept takes a "
+            "table or Table.column that `varda bind suggest` lists",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    for one in found.found:
+        print(f"{one.where}: {binding.means(one)}  {one.label}")
+        print(f"    {one.why}")
+    own = {str(doc.data.get("codes")) for doc in project.codes.values()}
+    lists = [c for c in found.code_lists if c.enum in own]
+    if lists:
+        print("\ncode lists that are a term's:")
+        for code_list in lists:
+            print(f"  {code_list.enum}: {code_list.why}")
+            print(f"    {code_list.command} --model {root}")
+    if found.left:
+        more = ", …" if len(found.left) > SHOWN else ""
+        print(f"\nnothing found for {', '.join(found.left[:SHOWN])}{more}")
+    if not found.found:
+        return EXIT_OK
+    chosen = [s for s in found.found if args.apply or s.where in wanted]
+    if not chosen:
+        print(
+            "\nwrite them with --apply, or the ones you choose with "
+            "--accept TABLE[.COLUMN], or take them over in `varda edit`"
+        )
+        return EXIT_OK
+    _finish(project, binding.propose(project, chosen))
     return EXIT_OK
