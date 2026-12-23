@@ -48,13 +48,13 @@ dependencies = ["pyyaml>=6"]
 # before and writes table files.
 linkml = ["linkml-runtime>=1.9"]
 dev = [
-    "pytest>=8",
-    "mypy>=1.11",
-    "ruff>=0.6",
+    "pytest>=9.2.0",
+    "mypy>=2.5.0",
+    "ruff>=0.17.8",
     "pyyaml>=6",
-    "types-PyYAML>=6",
-    "build>=1",
-    "twine>=5",
+    "types-PyYAML>=6.0.12.20261220",
+    "build>=1.6.1",
+    "twine>=7.0.0",
     # Vendors the actionlint binary. The workflows are code that only
     # ever runs on a push, so a mistake in them is otherwise found by
     # pushing a broken one and reading the failure.
