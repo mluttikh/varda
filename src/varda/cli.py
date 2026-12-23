@@ -528,8 +528,8 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
         help="generate even though the model does not conform",
     )
     # Here as well as on `check`, so the two commands cannot disagree about
-    # whether a model is fit to generate from. It stops another schema's
-    # findings from blocking this run; it does not stop the imported tables
+    # whether a model is fit to generate from. It stops another project's
+    # findings from blocking this run; it does not stop the shared tables
     # being emitted, which they must be — a fact referencing a dimension the
     # file never creates is DDL that does not run.
     parser.add_argument(

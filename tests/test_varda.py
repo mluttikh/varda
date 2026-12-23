@@ -3804,7 +3804,7 @@ def test_sqlserver_refuses_a_string_with_no_width(
     generate_sql(model)  # fine on postgres
     with pytest.raises(gen_sql.GenerationError) as caught:
         generate_sql(model, dialect_name="sqlserver")
-    assert "varda:max_length" in str(caught.value)
+    assert "text(80)" in str(caught.value)
 
 
 def test_a_width_satisfies_sqlserver(tmp_path: pathlib.Path) -> None:
@@ -6493,7 +6493,7 @@ def test_an_unsized_string_is_refused_by_the_ddl_and_not_by_the_module(
     the DDL stops, before anything is written.
     """
     model = build(tmp_path, {"DimThing": dimension()})
-    with pytest.raises(GenerationError, match="varda:max_length"):
+    with pytest.raises(GenerationError, match="needs a size"):
         generate_sql(model, "mart", "sqlserver")
     # And the module does not refuse it, because it names no engine: an
     # unsized string is `VARCHAR` on the engines that have one and

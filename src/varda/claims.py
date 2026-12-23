@@ -357,7 +357,7 @@ def _roll_up(hierarchy: Hierarchy, i: int) -> Claim | None:
         if level.key is not None or via is None:
             return None
         if analysis.reference(via) is None:
-            return None  # V402, V403 or V406 says why
+            return None  # P001 or V406 says why
     elif not hierarchy.strict:
         return None
     parent = analysis.identities(hierarchy)[i - 1]
@@ -483,7 +483,7 @@ def _bridged(hierarchy: Hierarchy) -> list[Claim]:
     up = hierarchy.ancestor.target if hierarchy.ancestor else None
     down = hierarchy.descendant.target if hierarchy.descendant else None
     if bridge is None or not bridge.is_bridge or up is None or down is None:
-        return []  # V608 or V610 says why
+        return []  # P001 or V610 says why
     if up is down or up.table is not bridge or down.table is not bridge:
         return []
     a, d = quoted(up.physical), quoted(down.physical)
@@ -530,7 +530,7 @@ def _hierarchies(table: Table) -> list[Claim]:
             case HierarchyKind.BRIDGED:
                 out += _bridged(hierarchy)
             case None:
-                pass  # V007 reports a kind that is not one
+                pass  # only a LinkML model has a kind that is not one
             case _:
                 assert_never(hierarchy.kind)
     return out

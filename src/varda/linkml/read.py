@@ -389,7 +389,7 @@ def _column(
         try:
             chain = tuple(str(t) for t in view.type_ancestors(rng)) or (rng,)
         except ValueError:
-            chain = (rng,)  # V804 reports a range naming nothing
+            chain = (rng,)  # a range naming nothing: `check` says so
     physical = text(slot, "varda:physical_name")
     column = Column(
         name=name,
@@ -458,8 +458,8 @@ def _role(slot: Any) -> ColumnRole | None:
     """Read a column's role, or a foreign key's from its target.
 
     `varda:references` names another table, which only a foreign key does,
-    and V410 refuses it on any other role. So with no role declared beside
-    it, the role is not in doubt, and declaring it is repetition.
+    so with no role declared beside it, the role is not in doubt, and
+    declaring it is repetition.
     """
     declared = text(slot, "varda:role")
     if declared is None and text(slot, "varda:references") is not None:
@@ -472,8 +472,7 @@ def _additivity(slot: Any, table: Table) -> Additivity | None:
 
     The default only where it is `NON_ADDITIVE`: under it a measure nobody
     classified is refused a sum, a mistake anybody notices. Any other
-    default would let one be summed wrongly, which V701 exists to stop, so
-    V711 refuses it and it is not applied.
+    default would let one be summed wrongly, so it is not applied.
     """
     declared = text(slot, "varda:additivity")
     if declared is not None:
@@ -509,7 +508,7 @@ def _member(enum: type[E], value: str | None) -> E | None:
     """Read a value as a member of a closed vocabulary, or ``None``.
 
     ``None`` for a value outside it as much as for an absent one. The
-    annotation still carries what was written, and V002 reports it.
+    annotation still carries what was written.
     """
     if value is None:
         return None
@@ -556,9 +555,7 @@ def _facet(column: Column, name: str) -> int | None:
     """Read one type facet, or ``None`` if it cannot be emitted.
 
     ``None`` for an absent facet, one on a type it cannot parameterize, and
-    one that is not a whole number at or above its floor. All three are
-    V803's to report, and a number here for any of them would put a length
-    on a date into the DDL generated under ``--force``.
+    one that is not a whole number at or above its floor.
     """
     if not column.parameterizes(name):
         return None
@@ -604,8 +601,7 @@ def _unique_keys(
 def _hierarchies(model: Model, table: Table) -> tuple[Hierarchy, ...]:
     """Read the declared drill paths, in declared order.
 
-    Entries that are not mappings are dropped rather than raising: a
-    malformed hierarchy is V601's and V004's to report.
+    Entries that are not mappings are dropped rather than raising.
     """
     raw = table.annotations.get("varda:hierarchies")
     if raw is None:
@@ -630,7 +626,7 @@ def _hierarchies(model: Model, table: Table) -> tuple[Hierarchy, ...]:
             ancestor=_within(entry, "ancestor", found),
             descendant=_within(entry, "descendant", found),
             depth=_within(entry, "depth", found),
-            # Anything but a boolean is V007's, and reads as the default.
+            # Anything but a boolean reads as the default.
             strict=entry.get("strict") is True,
             complete=entry.get("complete") is not False,
         )

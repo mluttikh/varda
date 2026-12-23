@@ -379,8 +379,7 @@ def sequences(
 def countable(column: Column) -> bool:
     """Flag a column a sequence can fill: a whole number.
 
-    By its type chain, so a schema's own ``bigint: {typeof: integer}`` is
-    one, and `uuid`, which is ``typeof: string``, is not.
+    By its type chain, where `uuid` comes down to text and so is not one.
     """
     return "integer" in column.type_chain
 
@@ -488,16 +487,16 @@ def sql_type(column: Column, sql: Dialect) -> str:
         known = ", ".join(sorted(TYPES))
         tried = " -> ".join(column.type_chain)
         msg = (
-            f"{column}: range {column.range!r} has no SQL mapping "
-            f"(tried {tried}). Known ranges: {known}"
+            f"{column}: type {column.range!r} has no SQL mapping "
+            f"(tried {tried}). Known types: {known}"
         )
         raise GenerationError(msg)
     sized = bool(analysis.type_params(column))
     if sql.sizes_strings and mapped == "VARCHAR" and not sized:
         msg = (
-            f"{column}: a string column needs varda:max_length under "
-            f"--dialect {sql.name}, where a VARCHAR with no length is a "
-            f"VARCHAR(1) and silently truncates every value to one character"
+            f"{column}: a text column needs a size under --dialect "
+            f"{sql.name}, as in text(80): a VARCHAR with no length is a "
+            f"VARCHAR(1) there, which cuts every value to one character"
         )
         raise GenerationError(msg)
     return mapped + _facets(column)
@@ -529,7 +528,7 @@ def quoted(name: str) -> str:
 
     Quoting also preserves a physical name's case. An unquoted identifier
     folds to lower case in PostgreSQL, so a model declaring
-    `varda:physical_name: DimOrder` got a table called `dimorder`; quoted, it
+    `physical_name: DimOrder` got a table called `dimorder`; quoted, it
     gets the name it asked for. Derived names are already lower snake case,
     so nothing else moves.
 
@@ -670,7 +669,7 @@ def _reference_line(
     """
     found = analysis.reference(fk)
     if found is None:
-        return None  # V402, V403, V301 or V409 reports why
+        return None  # P001, V404 or V409 reports why
     if not found.enforceable or not place.creates(found.table):
         return None  # a durable key, or elsewhere; _unenforceable says so
     return (
@@ -846,7 +845,7 @@ def _unchecked(
     """Say, in the file, which code lists no `CHECK` here states.
 
     Silent under `none` with the rest. Otherwise said, because a column
-    ranged on an enum that the DDL types as plain text, without a word,
+    of codes that the DDL types as plain text, without a word,
     reads as one that takes any text.
     """
     if not rule.keys or (rule.checks and sql.checks):

@@ -339,7 +339,7 @@ def _check_produced(gen: Generator, path: str, folded: dict[str, str]) -> None:
 def write(
     generation: Generation, out: str | pathlib.Path
 ) -> list[pathlib.Path]:
-    """Write a run's artifacts under ``out``, or where ``[output]`` moves them.
+    """Write a run's artifacts under ``out``, or where ``output:`` moves them.
 
     In artifact path order. Nothing is written when two would land on one
     file: :func:`placed` refuses first.

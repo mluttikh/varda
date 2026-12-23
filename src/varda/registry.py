@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 
 #: Prefixes an extension may not claim. Varda's own, plus the ones the
 #: surrounding standards already use — an extension that claimed `skos`
-#: would produce annotations that look like standard vocabulary and are not.
+#: would give fields names that look like standard vocabulary and are not.
 RESERVED_PREFIXES = frozenset(
     {
         "varda",
@@ -369,7 +369,7 @@ class Registry:
         """Every registered rule, from every extension, sorted by code.
 
         Sorted by code alone rather than by extension, because a reader
-        looking for V703 wants it where V702 was, and an operator reading a
+        looking for V707 wants it where V706 was, and an operator reading a
         run wants the same ordering every time regardless of what is
         installed.
         """

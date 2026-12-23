@@ -58,7 +58,7 @@ class TableRole(StrEnum):
 
 
 class ColumnRole(StrEnum):
-    """What part a slot plays inside its table."""
+    """What part a column plays inside its table."""
 
     SURROGATE_KEY = "SURROGATE_KEY"
     NATURAL_KEY = "NATURAL_KEY"
@@ -282,8 +282,8 @@ class Mappings:
     """What an element is said to correspond to elsewhere, by how closely.
 
     One field per grade, named for the SKOS property
-    each one is. ``unqualified`` is the plain ``mappings:`` slot, which says
-    a correspondence exists and not which kind.
+    each one is. ``unqualified`` says a correspondence exists and not which
+    kind; only a LinkML model has it.
     """
 
     exact: tuple[str, ...] = ()
@@ -500,7 +500,7 @@ class Column:
     def additivity_from_table(self) -> bool:
         """Flag an additivity this measure has from its table's default.
 
-        Rather than its own ``varda:additivity``, so a reader can tell a
+        Rather than its own ``additivity:``, so a reader can tell a
         measure somebody classified from one the table classified for it.
         """
         return (
@@ -523,10 +523,10 @@ class Level:
 
     A level names either a column of the hierarchy's own table, or a column
     of a dimension reached through one of that table's foreign keys —
-    ``country_key.country_name``. ``via`` is that foreign key, or ``None``
+    ``country.country_name`` in a file. ``via`` is that foreign key, or ``None``
     for a plain level; ``column`` is the column that names the level,
     wherever it lives. Either is ``None`` when it names nothing, which is
-    V601's to report.
+    P001's to report.
 
     ``key`` is the key the model declared for this level, looked up in
     whichever table supplied ``column``, or ``None`` when it declared none.
