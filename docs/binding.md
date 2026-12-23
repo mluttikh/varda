@@ -29,8 +29,10 @@ vocabulary says so, and Varda checks that it fits.
 | `means: {wanted: The country a party is established in}` | The vocabulary has no term for it yet. This is what is missing |
 | `means: {nothing: technical}` | It means nothing, and that is on purpose |
 
-`wanted` is a request to whoever keeps the vocabulary. The site lists them all,
-and so does [the manifest](#publish-what-the-model-means).
+`wanted` is a request to whoever keeps the vocabulary. Write what the term should
+mean, as the start of its definition. The `description` can then say what this
+column holds. The site lists the requests, and so does
+[the manifest](#publish-what-the-model-means).
 
 `nothing` takes one of three reasons:
 
@@ -295,7 +297,8 @@ column holds and means, under its name in the database:
 
 It also lists the digests the meanings were checked against, each code list with
 the term of each code, and under `wanted` every table and column that asks for a
-term, with its description.
+term, with the text of the request. In termloom's Review room, *Start a term…*
+takes that text as the first draft of the definition.
 
 IRIs are written in full. The file holds no data values, only codes. Its format
 is `binding-manifest/1`, which termloom reads to show, on each term's page,

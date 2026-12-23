@@ -272,20 +272,26 @@ def _wanted(
     """List what the data team asks the ontology for.
 
     Every table and column that says ``means: {wanted: …}``: meant to mean
-    a term the ontology does not have yet. Its description is the request.
+    a term the ontology does not have yet. The request is what the term
+    should mean, in the words after ``wanted``, or else what the table or
+    column is said to hold. termloom starts a term's definition with it.
     """
     out: list[dict[str, str]] = []
     for table in tables:
         name = place.dotted(table)
         if table.unbound == UnboundReason.PENDING:
-            out.append({"table": name, "description": table.description})
+            out.append({"table": name, "description": _request(table)})
         for column in table.columns:
             if column.unbound != UnboundReason.PENDING:
                 continue
             out.append(
                 {
                     "column": f"{name}.{column.physical}",
-                    "description": column.description,
+                    "description": _request(column),
                 }
             )
     return out
+
+
+def _request(element: Table | Column) -> str:
+    return element.wanted or element.description

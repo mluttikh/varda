@@ -1032,6 +1032,7 @@ class _Reader:
         stored = data.get("physical_name")
         annotations: dict[str, Any] = {"varda:role": str(ROLES[kind])}
         uri, mappings, unbound = self._means(data.get("means"), annotations)
+        wanted = _wanted(data.get("means"))
         unique = [
             link_column(n) if n in (data.get("dimensions") or {}) else n
             for n in _listed(data.get("grain_columns"))
@@ -1071,6 +1072,7 @@ class _Reader:
             uri=uri,
             mappings=mappings,
             unbound=unbound,
+            wanted=wanted,
             origin=None,
             annotations=Annotations(annotations),
         )
@@ -1223,10 +1225,8 @@ class _Reader:
         self._own(details, "column", annotations)
         stored = details.get("physical_name")
         said = details.get("required")
-        description = str(details.get("description") or "")
-        wanted = details.get("means")
-        if not description and isinstance(wanted, Mapping):
-            description = str(wanted.get("wanted") or "")
+        wanted = _wanted(details.get("means"))
+        description = str(details.get("description") or wanted or "")
         chain = (rng, "string") if enum or rng in {"uuid", "uri"} else (rng,)
         take = annotations.get("varda:semi_additive_aggregate")
         return Column(
@@ -1266,6 +1266,7 @@ class _Reader:
             uri=uri,
             mappings=mappings,
             unbound=unbound,
+            wanted=wanted,
             annotations=Annotations(annotations),
             minimum_value=details.get("minimum"),
             maximum_value=details.get("maximum"),
@@ -1353,6 +1354,12 @@ def _natural(data: Mapping[str, Any]) -> list[str]:
     for details in _section(data, "alternate_keys", "columns").values():
         out += _listed(details.get("columns"))
     return list(dict.fromkeys(out))
+
+
+def _wanted(means: Any) -> str | None:
+    """Read what a term the vocabulary lacks should mean."""
+    said = means.get("wanted") if isinstance(means, Mapping) else None
+    return str(said).strip() or None if said else None
 
 
 def _scd(data: Mapping[str, Any]) -> SlowlyChangingType | None:

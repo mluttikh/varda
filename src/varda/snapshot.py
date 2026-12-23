@@ -467,6 +467,9 @@ class Column:
     #: checked numbers from :func:`varda.analysis.bounds`.
     minimum_value: object = None
     maximum_value: object = None
+    #: What a term the vocabulary lacks should mean, where the column asks
+    #: for one; ``None`` otherwise.
+    wanted: str | None = None
     table: Table = field(init=False, repr=False)
 
     @property
@@ -646,6 +649,9 @@ class Table:
     #: one; ``None`` when it is this project's own.
     origin: str | None
     annotations: Annotations
+    #: What a term the vocabulary lacks should mean, where the table asks for
+    #: one; ``None`` otherwise.
+    wanted: str | None = None
     #: What a measure of this table that does not say is. Only
     #: `NON_ADDITIVE`, so one nobody classified can never be summed.
     default_additivity: Additivity | None = None
