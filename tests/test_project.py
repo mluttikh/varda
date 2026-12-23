@@ -6,6 +6,7 @@ these tests hold is what somebody trying the format sees.
 
 from __future__ import annotations
 
+import difflib
 import html.parser
 import http.client
 import json
@@ -24,6 +25,7 @@ from varda.project import (
     editor,
     fields,
     load,
+    merge,
     reader,
     schema,
     server,
@@ -441,7 +443,7 @@ def policy(root: pathlib.Path, said: dict[str, object]) -> None:
     """Replace what the project asks for."""
     path = root / "varda.yaml"
     text = path.read_text(encoding="utf-8")
-    path.write_text(files.replace(text, "requirements", said), encoding="utf-8")
+    path.write_text(merge.replace(text, "requirements", said), encoding="utf-8")
 
 
 def test_a_table_gets_what_its_folder_says() -> None:
@@ -562,12 +564,12 @@ def test_what_is_optional_may_be_left_out(
 
 def test_replacing_a_section_keeps_the_comments() -> None:
     text = (LOGISTICS / "varda.yaml").read_text(encoding="utf-8")
-    new = files.replace(text, "requirements", {"table": {"means": "optional"}})
+    new = merge.replace(text, "requirements", {"table": {"means": "optional"}})
     lines = [x for x in text.splitlines() if x.startswith("#")]
     assert lines == [x for x in new.splitlines() if x.startswith("#")]
     data = files.parse(pathlib.Path("varda.yaml"), new).data
     assert data["requirements"] == {"table": {"means": "optional"}}
-    gone = files.replace(text, "requirements", {})
+    gone = merge.replace(text, "requirements", {})
     data = files.parse(pathlib.Path("varda.yaml"), gone).data
     assert "requirements" not in data
     assert "vocabulary" in data
@@ -592,6 +594,9 @@ def test_opening_and_saving_changes_nothing(file: str) -> None:
     text = (LOGISTICS / file).read_text(encoding="utf-8")
     given = editor.Editor(LOGISTICS).table(file)
     through = json.loads(json.dumps(given["data"]))
+    found = editor.Editor(LOGISTICS).preview(file, through, file)
+    assert found["text"] == text
+    # The same goes for one that is written from nothing.
     found = editor.Editor(LOGISTICS).preview(file, through)
     assert found["text"] == text
 
@@ -828,12 +833,144 @@ def test_saving_keeps_the_comment_a_file_opens_with(
     path.write_text(f"# Ask Transport first.\n{text}", encoding="utf-8")
     edit = editor.Editor(project)
     given = edit.table(CARRIER)
-    assert not given["comments"]
     given["data"]["description"] = "Somebody who moves shipments."
     edit.save(CARRIER, given["data"], given["hash"])
     after = path.read_text(encoding="utf-8")
     assert after.startswith("# Ask Transport first.\ndimension: Carrier\n")
     assert "Somebody who moves shipments." in after
+
+
+COMMENTED = """\
+# Ask Transport first.
+
+fact: Parcel  # one box
+grain_columns: [parcel_no]
+
+# --- who ---
+
+dimensions:
+  # The one who pays.
+  sender: {to: Party, means: acmeo:hasShipper}
+  day: Date  # local time
+
+  # --- where ---
+
+  # Not the driver.
+  carrier:
+    to: Carrier  # as booked
+    # Said by Transport.
+    title: Haulier
+degenerate_dimensions:
+    parcel_no: code # on the label
+    # Ends the list.
+measures:
+  weight:
+    type: decimal(12,1)
+    unit: kg
+    additivity: additive
+    # In a sentence.
+    description: >-
+      The weight
+      of the box.
+  # Still to do: volume.
+examples:
+  # A small one.
+  - {parcel_no: A1, weight: 1}
+  - {parcel_no: A2, weight: 2}  # heavier
+# The end.
+"""
+
+
+def comments(text: str) -> list[str]:
+    return [
+        line[line.index("#") :] for line in text.splitlines() if "#" in line
+    ]
+
+
+def lines_changed(before: str, after: str) -> list[str]:
+    found = difflib.ndiff(before.splitlines(), after.splitlines())
+    return [line for line in found if line[0] in "+-"]
+
+
+def test_a_change_leaves_every_other_line_alone() -> None:
+    data = files.parse(pathlib.Path(), COMMENTED).data
+    assert merge.update(COMMENTED, data) == COMMENTED
+    data["dimensions"]["carrier"]["title"] = "Carrier"
+    data["measures"]["weight"]["unit"] = "g"
+    data["grain_columns"] = ["parcel_no", "day"]
+    data["examples"][1] = {"parcel_no": "A2", "weight": 3}
+    first = {"fact": "Parcel", "fact_type": "transaction"}
+    data = {**first, **data}
+    assert lines_changed(COMMENTED, merge.update(COMMENTED, data)) == [
+        "+ fact_type: transaction",
+        "- grain_columns: [parcel_no]",
+        "+ grain_columns: [parcel_no, day]",
+        "-     title: Haulier",
+        "+     title: Carrier",
+        "-     unit: kg",
+        "+     unit: g",
+        "-   - {parcel_no: A2, weight: 2}  # heavier",
+        "+   - {parcel_no: A2, weight: 3}  # heavier",
+    ]
+
+
+def test_an_entry_takes_its_comments_along() -> None:
+    """Up and down, and away; what is about others stays."""
+    data = files.parse(pathlib.Path(), COMMENTED).data
+    was = data["dimensions"]
+    data["dimensions"] = {n: was[n] for n in ("carrier", "sender", "day")}
+    new = merge.update(COMMENTED, data)
+    assert sorted(comments(new)) == sorted(comments(COMMENTED))
+    assert "  # Not the driver.\n  carrier:\n" in new
+    assert "  # The one who pays.\n  sender:" in new
+    del data["dimensions"]["carrier"]
+    del data["examples"][0]
+    gone = set(comments(COMMENTED)) - set(comments(merge.update(new, data)))
+    assert gone == {
+        "# Not the driver.",
+        "# as booked",
+        "# Said by Transport.",
+        "# A small one.",
+    }
+
+
+def test_a_value_in_another_form_keeps_its_comments() -> None:
+    data = files.parse(pathlib.Path(), COMMENTED).data
+    data["dimensions"]["carrier"] = "Carrier"
+    data["dimensions"]["day"] = {"to": "Date", "title": "Day"}
+    data["degenerate_dimensions"]["parcel_no"] = {"type": "text(9)"}
+    data["measures"]["weight"]["description"] = "Its weight."
+    new = merge.update(COMMENTED, data)
+    assert files.parse(pathlib.Path(), new).data == data
+    assert sorted(comments(new)) == sorted(comments(COMMENTED))
+
+
+@pytest.mark.parametrize("file", table_files())
+def test_no_comment_is_lost_wherever_it_is(
+    project: pathlib.Path, file: str
+) -> None:
+    """Above and beside each line, through any one change in the form."""
+    path = project / file
+    lines = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines()):
+        pad = line[: len(line) - len(line.lstrip())]
+        folded = line.endswith(">-") or ":" not in line
+        lines += [f"{pad}# above {n}"] if ":" in line else []
+        lines += [line if folded else f"{line}  # beside {n}"]
+    text = "\n".join(lines) + "\n"
+    path.write_text(text, encoding="utf-8")
+    edit = editor.Editor(project)
+    given = edit.table(file)
+    data = given["data"]
+    assert edit.preview(file, data, file)["text"] == text
+    data["description"] = "Another one."
+    for section in ("dimensions", "attributes", "measures", "values"):
+        for _, details in data.get(section, []):
+            details["title"] = "Another title"
+    found = edit.preview(file, data, file)
+    assert sorted(comments(found["text"])) == sorted(comments(text))
+    edit.save(file, data, given["hash"])
+    assert path.read_text(encoding="utf-8") == found["text"]
 
 
 def test_saving_over_somebody_elses_change_is_refused(

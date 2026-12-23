@@ -39,7 +39,7 @@ QUESTIONS: dict[
     ("GET", "/api/project"): lambda e, _: e.project(),
     ("GET", "/api/table"): lambda e, g: e.table(str(g.get("file"))),
     ("POST", "/api/preview"): lambda e, g: e.preview(
-        str(g.get("file")), g["data"]
+        str(g.get("file")), g["data"], g.get("was")
     ),
     ("POST", "/api/save"): lambda e, g: e.save(
         str(g.get("file")), g["data"], g.get("hash"), g.get("was")

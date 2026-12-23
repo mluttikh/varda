@@ -190,7 +190,7 @@ def write(data: Mapping[str, Any], header: str = "") -> str:
     because this replaces what somebody wrote.
     """
     lines = [header.rstrip()] if header.strip() else []
-    lines += _block(data, 0)
+    lines += block(data, 0)
     text = "\n".join(lines) + "\n"
     if normal(parse(pathlib.Path(), text).data) != normal(data):
         msg = "the file could not be written without changing what it says"
@@ -282,43 +282,6 @@ def titled(text: str, path: Path, title: str, short: str) -> str:
     return f"{text[:start]}{gap}{{{new}{said}}}{text[end:]}"
 
 
-def replace(text: str, key: str, value: Any, after: str | None = None) -> str:
-    """Put one section in place of the one a file has; leave all the rest.
-
-    For ``varda.yaml``, which people write by hand and explain with comments
-    that writing the whole file again would lose. A section that was not
-    there comes last, or right after the one called ``after``; ``""`` is
-    before all of them.
-    """
-    before = parse(pathlib.Path(), text)
-    lines = text.splitlines()
-    block = _block({key: value}, 0) if value else []
-    starts = sorted(n - 1 for p, n in before.lines.items() if len(p) == 1)
-    if (key,) in before.lines:
-        start = before.lines[key,] - 1
-        end = next((n for n in starts if n > start), len(lines))
-        # What stands right above the next section is about that one.
-        while end > start + 1 and re.match(r"\s*(#|$)", lines[end - 1]):
-            end -= 1
-        lines[start:end] = block
-    elif block and after is not None:
-        at = before.lines.get((after,), 0)
-        first = starts[0] if starts else len(lines)
-        end = next((n for n in starts if n >= at), len(lines))
-        lines[end if at else first : end if at else first] = block
-    elif block:
-        lines = "\n".join(lines).rstrip().splitlines()
-        lines += ["", *block]
-    new = "\n".join(lines).rstrip() + "\n"
-    wanted = {**before.data, key: value}
-    if normal(parse(pathlib.Path(), new).data) != normal(
-        {k: v for k, v in wanted.items() if k != key or v}
-    ):
-        msg = f"{key} could not be written without changing the rest"
-        raise ValueError(msg)
-    return new
-
-
 def header_of(text: str) -> str:
     """Read the comment a file opens with, which writing keeps."""
     lines: list[str] = []
@@ -329,14 +292,8 @@ def header_of(text: str) -> str:
     return "\n".join(lines).strip("\n")
 
 
-def has_comments(text: str) -> bool:
-    """Say whether a file holds comments that writing would not keep."""
-    rest = text[len(header_of(text)) :]
-    quoted = re.sub(r"\"[^\"\n]*\"|'[^'\n]*'", "", rest)
-    return re.search(r"(^|\s)#", quoted) is not None
-
-
-def _block(data: Mapping[str, Any], depth: int) -> list[str]:
+def block(data: Mapping[str, Any], depth: int) -> list[str]:
+    """Write names and values, a line or a few for each, in the one layout."""
     pad = "  " * depth
     out: list[str] = []
     for key, value in data.items():
@@ -347,11 +304,11 @@ def _block(data: Mapping[str, Any], depth: int) -> list[str]:
         if flat is not None and len(name) + len(flat) + 1 <= WIDTH:
             out.append(f"{name} {flat}".rstrip())
         elif isinstance(value, Mapping):
-            out += [name, *_block(value, depth + 1)]
+            out += [name, *block(value, depth + 1)]
         elif isinstance(value, (list, tuple)):
             out.append(name)
             for item in value:
-                out += _item(item, depth + 1)
+                out += list_item(item, depth + 1)
         else:
             folded = textwrap.wrap(
                 " ".join(str(value).split()),
@@ -364,13 +321,13 @@ def _block(data: Mapping[str, Any], depth: int) -> list[str]:
     return out
 
 
-def _item(value: Any, depth: int) -> list[str]:
+def list_item(value: Any, depth: int) -> list[str]:
     """Write one item of a list, over several lines when it is long."""
     pad = "  " * depth
     flat = _flat(value, small=False) or ""
     if not isinstance(value, Mapping) or len(pad) + 2 + len(flat) <= WIDTH:
         return [f"{pad}- {flat}".rstrip()]
-    first, *rest = _block(value, depth + 1)
+    first, *rest = block(value, depth + 1)
     return [f"{pad}- {first.strip()}", *rest]
 
 

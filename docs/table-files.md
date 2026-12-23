@@ -31,7 +31,10 @@ The words are the ones of dimensional modeling, and the form, the file and the
 site use the same ones. What a word means is behind the *?* beside it.
 
 There are two ways to write one: a form in the browser, and the file itself in
-an editor that completes and explains each word. Both give the same file.
+an editor that completes and explains each word. Both give the same file. When
+you save in the form, only the lines you changed are written, so your comments
+and your own layout stay. A comment goes along with the column below it, and
+goes away when you remove that column.
 
 ## Try it
 
@@ -366,8 +369,6 @@ way is better than the other by a few points.
 
 ## What the prototype does not do yet
 
-- **Comments.** The form keeps the comment at the top of a file. It loses the
-  ones between the lines, and warns you when a file has any.
 - **In the form**, you can only change what is required in `varda.yaml`, and
   nothing in `fields/`. Alternate keys, some hierarchies and a folder in a
   folder can only be written by hand.

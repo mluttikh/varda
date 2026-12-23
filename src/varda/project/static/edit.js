@@ -197,9 +197,6 @@
     const kind = file.endsWith(`/${FOLDER}`) ? "folder" : kindOf(found.data);
     S = start({ kind, file, data: found.data, hash: found.hash, folder: kind === "codes" ? "" : folderOf(file) });
     keep();
-    if (found.comments) {
-      notice("This file has comments between its lines. Saving here keeps the one at the top and drops the others.");
-    }
     draw();
     preview();
   };
@@ -279,7 +276,7 @@
     try {
       found = S.kind === "requirements"
         ? await ask("/api/requirements", { said: S.data })
-        : await ask("/api/preview", { file: target(), data: S.data });
+        : await ask("/api/preview", { file: target(), data: S.data, was: S.file });
     } catch (error) {
       if (now === asked) notice(error.message);
       return;
