@@ -1,0 +1,33 @@
+dimension: Date
+description: The calendar, one row per day.
+scd_type: 0
+natural_key: calendar_date
+attributes:
+  calendar_date: {type: date, description: The day this row describes.}
+  calendar_year: integer
+  calendar_month:
+    type: text(9)
+    description: >-
+      The month, year-qualified — `2024-03`, not `March`. A level has to name
+      one member on its own, and there is a March in every year.
+  fiscal_year: integer
+  fiscal_quarter:
+    type: text(7)
+    description: The quarter, year-qualified — `FY24-Q3`.
+  day_of_week:
+    type: text(9)
+    description: >-
+      Groups and filters, but belongs to no hierarchy: Tuesdays do not roll up
+      into anything.
+  date_key: {description: "Surrogate key, conventionally YYYYMMDD."}
+# Two paths that share their finest level. They are not one, because a fiscal
+# quarter is no calendar quarter, and neither contains the other.
+hierarchies:
+  calendar:
+    path: calendar_year > calendar_month > calendar_date
+    description: How the business reports externally.
+    strict: true
+  fiscal:
+    path: fiscal_year > fiscal_quarter > calendar_date
+    description: How the business plans and closes its books.
+    strict: true

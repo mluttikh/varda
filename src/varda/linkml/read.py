@@ -1,13 +1,9 @@
-"""Reading LinkML — the one module that knows it exists.
+"""Reading a LinkML model of an earlier varda.
 
 Everything coming out of ``SchemaView`` is ``Any``: LinkML ships no
 ``py.typed``. This module is the wall built along that boundary. It reads a
 schema once, turns what it finds into :mod:`varda.snapshot`'s frozen types,
-and hands back nothing LinkML made — so nothing downstream, and nothing an
-extension can reach, is untyped.
-
-Internal. Nothing outside the package imports it, and its functions may
-change in any release.
+and hands back nothing LinkML made.
 """
 
 from __future__ import annotations
@@ -15,16 +11,14 @@ from __future__ import annotations
 import pathlib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from functools import cache
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from jsonasobj2 import JsonObj, as_dict
 from jsonasobj2 import items as _ja_items
 from linkml_runtime.utils.schemaview import SchemaView
 
-from .analysis import physical_name
-from .snapshot import (
-    FACET_MINIMUM,
+from varda.analysis import physical_name
+from varda.snapshot import (
     FACETS,
     Additivity,
     Annotations,
@@ -47,7 +41,6 @@ from .snapshot import (
     UnboundReason,
     UniqueKey,
     Unit,
-    expand_iri,
 )
 
 if TYPE_CHECKING:
@@ -55,7 +48,11 @@ if TYPE_CHECKING:
 
     from linkml_runtime.linkml_model.meta import SlotDefinition
 
-    from .registry import Registry
+    from varda.registry import Registry
+
+#: The smallest value each facet may take. Scale alone may be zero, because
+#: `NUMERIC(18, 0)` is a whole number stored as a decimal.
+FACET_MINIMUM: dict[str, int] = {"max_length": 1, "precision": 1, "scale": 0}
 
 E = TypeVar("E", bound="StrEnum")
 
@@ -144,26 +141,13 @@ def is_model_object(obj: Any) -> bool:
 
 
 def schema(path: pathlib.Path) -> SchemaView:
-    """Parse a profile or types schema, once per version of the file.
-
-    Keyed on the file's size and modification time as well as its path, so
-    the cache is never wrong about a file that changed and never needs
-    clearing. Profiles are read on every registry built, and the suite
-    builds hundreds.
-    """
-    stat = path.stat()
-    return _parsed(str(path), stat.st_mtime_ns, stat.st_size)
+    """Parse a profile: what an extension's annotations are."""
+    return SchemaView(str(path))
 
 
-@cache
-def _parsed(path: str, _mtime: int, _size: int) -> SchemaView:
-    # Imported here: the project package reads models through this one.
-    from .project import fields  # noqa: PLC0415
-
-    source = pathlib.Path(path)
-    if fields.is_field_file(source):
-        return SchemaView(fields.as_profile(source))
-    return SchemaView(path)
+def description(path: pathlib.Path) -> str:
+    """Read what a schema says of itself as a whole."""
+    return " ".join(str(schema(path).schema.description or "").split())
 
 
 # ---------------------------------------------------------------------------
@@ -171,15 +155,18 @@ def _parsed(path: str, _mtime: int, _size: int) -> SchemaView:
 # ---------------------------------------------------------------------------
 
 
-def read(path: str | pathlib.Path, registry: Registry) -> Model:
+def read(
+    path: str | pathlib.Path,
+    registry: Registry,
+    importmap: Mapping[str, str],
+) -> Model:
     """Read a domain model into a snapshot.
 
-    ``registry`` supplies the import map, which is how a model writes
-    ``imports: - varda`` without knowing where the installed profile lives,
-    and is recorded on the model as the extension set it was read under.
+    ``registry`` is recorded on the model as the extension set it was read
+    under, and ``importmap`` is where a schema is that it imports by name.
     """
     source = pathlib.Path(path)
-    view = SchemaView(str(source), importmap=dict(registry.importmap))
+    view = SchemaView(str(source), importmap=dict(importmap))
     schema_id = str(view.schema.id or "")
     files = _schema_files(view)
     enums = _enums(view, _Read(schema_id, files, {}))
@@ -199,14 +186,8 @@ def read(path: str | pathlib.Path, registry: Registry) -> Model:
         title=_optional(view.schema.title),
         version=_optional(view.schema.version),
         tables=tuple(tables),
-        declared_prefixes=frozenset(
-            str(p) for p in (view.schema.prefixes or {})
-        ),
         prefixes=_prefixes(view),
         enums=enums,
-        declared_types=frozenset(str(t) for t in view.all_types()),
-        declared_classes=frozenset(str(c) for c in view.all_classes()),
-        declared_enums=frozenset(str(e) for e in view.all_enums()),
         registry=registry,
     )
     _set(model, _by_name={t.name: t for t in tables})
@@ -275,30 +256,6 @@ def _prefixes(view: SchemaView) -> dict[str, str]:
     return dict(sorted(out.items()))
 
 
-def expand(view: SchemaView, uri: str) -> str | None:
-    """Expand a CURIE written in a profile, against that profile's prefixes."""
-    view.imports_closure()
-    return expand_iri(uri, _prefixes(view))
-
-
-def type_root(view: SchemaView, name: str) -> str | None:
-    """Name the `linkml:types` type a profile's type is declared in terms of.
-
-    ``None`` for a name that is no type at all, or one rooted outside
-    LinkML's own types.
-    """
-    try:
-        chain = [str(t) for t in view.type_ancestors(name)]
-    except ValueError:
-        return None
-    if not chain:
-        return None
-    root = chain[-1]
-    found = view.get_type(root)
-    origin = str(getattr(found, "from_schema", "") or "")
-    return root if origin.startswith("https://w3id.org/linkml/") else None
-
-
 def _enumeration(name: str, enum: Any, read: _Read) -> Enumeration:
     """Read one enum, its values in the order the schema wrote them."""
     return Enumeration(
@@ -312,13 +269,11 @@ def _enumeration(name: str, enum: Any, read: _Read) -> Enumeration:
                 title=_optional(value.title),
                 meaning=_optional(value.meaning),
                 mappings=_mappings(value),
-                instantiates=tuple(str(x) for x in (value.instantiates or [])),
                 annotations=Annotations(annotations_of(value)),
             )
             for text, value in (enum.permissible_values or {}).items()
         ),
         origin=read.origin(enum),
-        instantiates=tuple(str(x) for x in (enum.instantiates or [])),
         annotations=Annotations(annotations_of(enum)),
     )
 
@@ -395,7 +350,6 @@ def _table(view: SchemaView, name: str, cls: Any, read: _Read) -> Table:
         mappings=_mappings(cls),
         unbound=_member(UnboundReason, text(cls, "varda:unbound")),
         origin=origin,
-        instantiates=tuple(str(x) for x in (cls.instantiates or [])),
         annotations=Annotations(annotations_of(cls)),
     )
     columns = tuple(
@@ -467,7 +421,6 @@ def _column(
         uri=_optional(slot.slot_uri),
         mappings=_mappings(slot),
         unbound=_member(UnboundReason, text(slot, "varda:unbound")),
-        instantiates=tuple(str(x) for x in (slot.instantiates or [])),
         annotations=Annotations(annotations_of(slot)),
     )
     _set(column, table=table, **{f: _facet(column, f) for f in FACETS})
@@ -677,7 +630,6 @@ def _hierarchies(model: Model, table: Table) -> tuple[Hierarchy, ...]:
             ancestor=_within(entry, "ancestor", found),
             descendant=_within(entry, "descendant", found),
             depth=_within(entry, "depth", found),
-            written=frozenset(str(k) for k in entry),
             # Anything but a boolean is V007's, and reads as the default.
             strict=entry.get("strict") is True,
             complete=entry.get("complete") is not False,

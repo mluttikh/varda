@@ -79,7 +79,7 @@ jobs:
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         include:
           # Two extra cells rather than a full 3x3. This package walks parent
-          # directories looking for varda.toml and joins POSIX-style artifact
+          # directories looking for varda.yaml and joins POSIX-style artifact
           # paths, so a path-separator bug is plausible; a version-specific
           # bug that only shows on one OS is not.
           - os: macos-latest
@@ -139,20 +139,19 @@ jobs:
       - name: twine check
         run: twine check --strict dist/*
 
-      # The schemas are data, not code, and setuptools will happily build a
-      # wheel without them if package-data is misconfigured. The failures then
-      # appear only for someone who pip-installed: without the profile every
-      # rule raises "unknown annotation" because the vocabulary is not there,
-      # and without the types schema every model naming `uuid` fails to load
-      # at all, because that is what `imports: - varda` resolves to.
-      - name: schemas and type marker are in the wheel
+      # The declared fields and the editor are data, not code, and setuptools
+      # will happily build a wheel without them if package-data is
+      # misconfigured. The failure then appears only for someone who
+      # pip-installed.
+      - name: data files and type marker are in the wheel
         run: |
           python - <<'PY'
           import glob, sys, zipfile
           names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
           required = {
-              "varda/profile/varda.yaml",
-              "varda/profile/types.yaml",
+              "varda/project/core.yaml",
+              "varda/project/static/edit.js",
+              "varda/linkml/types.yaml",
               "varda/py.typed",
           }
           missing = required - set(names)
@@ -167,10 +166,22 @@ jobs:
         run: |
           python -m venv /tmp/smoke
           /tmp/smoke/bin/pip install --quiet dist/*.whl
-          /tmp/smoke/bin/varda check examples/retail.yaml --strict
+          /tmp/smoke/bin/varda check examples/retail --strict
           /tmp/smoke/bin/varda rules > /dev/null
-          /tmp/smoke/bin/varda generate examples/retail.yaml --out /tmp/smoke-out
+          /tmp/smoke/bin/varda generate examples/retail --out /tmp/smoke-out
           test -s /tmp/smoke-out/sql/mart.sql
+
+      # LinkML is an extra: everything above runs without it, and converting
+      # says what to install.
+      - name: varda convert with and without its extra
+        run: |
+          model=tests/fixtures/linkml/retail.yaml
+          if /tmp/smoke/bin/varda convert "$model" --out /tmp/no 2> /tmp/said
+          then exit 1; fi
+          grep -F 'varda[linkml]' /tmp/said
+          /tmp/smoke/bin/pip install --quiet "$(ls dist/*.whl)[linkml]"
+          /tmp/smoke/bin/varda convert "$model" --out /tmp/smoke-made
+          /tmp/smoke/bin/varda check /tmp/smoke-made --strict
 
       - uses: actions/upload-artifact@v7
         with:

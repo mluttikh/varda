@@ -1,7 +1,7 @@
 """An extension, as a third party would write one.
 
 This is the fixture the test suite uses, and it is deliberately written the
-way a real organization would write one: a profile declaring the vocabulary,
+way a real organization would write one: a file declaring its fields,
 a rule set under its own tag, and one `Extension` exported as `EXTENSION`.
 
 Note what it does *not* do. Everything it runs on comes from `varda.ext`,
@@ -33,18 +33,18 @@ RULES = RuleSet(tag="ACME")
 def acme101(model: Model) -> Iterator[Finding]:
     """Flag a fact with no retention period.
 
-    A requirement the profile cannot state: `required: true` means every
+    A requirement the field file cannot state: `level: required` means every
     table, and a dimension's rows are kept as long as a fact points at
     them. That every table names a cost center *is* declared, in
-    `acme.yaml`, and Varda's V006 enforces it with no rule here.
+    `fields.yaml`, and Varda enforces it with no rule here.
     """
     for table in model.facts:
-        # Acme reads its own annotations, and only those, by its prefix.
+        # Acme reads its own metadata, and only that, by its prefix.
         if table.annotations.of("acme").get("retention_days") is None:
             yield Finding(
                 table,
-                "no acme:retention_days; a fact grows until somebody says "
-                "when its rows go",
+                "no retention_days under acme:; a fact grows until somebody "
+                "says when its rows go",
             )
 
 
@@ -70,7 +70,7 @@ def acme102(model: Model) -> Iterator[Finding]:
 
 
 def claims(model: Model) -> Iterator[Claim]:
-    """Hold a dimension marked `acme:strict_hierarchies` to strict roll-up.
+    """Hold a dimension marked `strict_hierarchies` to strict roll-up.
 
     Varda reads a plain level's column as naming a member only under its
     parent — several states have a Springfield — and so claims nothing
@@ -101,9 +101,9 @@ EXTENSION = Extension(
     name="acme",
     prefix="acme",
     version="1.2.0",
-    profile=HERE / "acme.yaml",
+    fields=HERE / "fields.yaml",
     rules=RULES,
     package="acme_ext",
-    severity_defaults={"V705": "error"},
+    severity_defaults={"V707": "error"},
     claims=claims,
 )

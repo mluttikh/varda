@@ -1,0 +1,16 @@
+dimension: Store
+description: A physical or online point of sale.
+scd_type: 1
+natural_key: store_code
+attributes:
+  store_code: text(10)
+  store_name: text(120)
+  region: text(60)
+  country: text(2)
+hierarchies:
+  geography:
+    path: country > region > store_code
+    description: >-
+      Where a store sells. An online store sells to its country as a whole, with
+      no region.
+    complete: false

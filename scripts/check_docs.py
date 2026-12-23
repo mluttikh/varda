@@ -7,9 +7,9 @@ page claimed zero warnings while the model it ships emitted one, and
 recommended `--strict`, under which its own example exited non-zero.
 
 Hand-verification does not survive contact with a changing rule set, so this
-runs the page's own model and compares. It is deliberately narrow — it does
+writes the page's own files and compares. It is deliberately narrow — it does
 not diff whole transcripts, which would fail on cosmetic edits — and checks
-the two things that actually go wrong: the model still validates, and the
+the two things that actually go wrong: the project still validates, and the
 counts quoted across the docs match what the tool reports.
 """
 
@@ -22,7 +22,6 @@ import tempfile
 from pathlib import Path
 
 from varda import __version__
-from varda.registry import PROFILE, Registry
 
 ROOT = Path(__file__).resolve().parents[1]
 FENCE = "`" * 3
@@ -81,12 +80,24 @@ def _number_words() -> dict[str, int]:
 NUMBER_WORDS = _number_words()
 
 
-def _first_yaml_block(page: Path) -> str:
-    pattern = re.escape(FENCE) + r"yaml[^\n]*\n(.*?)" + re.escape(FENCE)
-    blocks = re.findall(pattern, page.read_text(encoding="utf-8"), re.DOTALL)
+def _write_files(page: Path, root: Path) -> None:
+    """Write each file a page shows, under the title of its block.
+
+    A file shown twice is the later one: a tutorial adds to what it has.
+    """
+    pattern = (
+        re.escape(FENCE)
+        + r'yaml title="([^"]+)"[^\n]*\n(.*?)'
+        + re.escape(FENCE)
+    )
+    text = page.read_text(encoding="utf-8")
+    blocks = re.findall(pattern, text, re.DOTALL)
     if not blocks:
-        sys.exit(f"{page.name}: no yaml block to check")
-    return str(blocks[0])
+        sys.exit(f"{page.name}: no file to check")
+    for name, body in blocks:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
 
 
 def _rules() -> tuple[int, list[str]]:
@@ -137,12 +148,12 @@ def main() -> int:
     failures: list[str] = []
 
     with tempfile.TemporaryDirectory() as tmp:
-        model = Path(tmp) / "tutorial.yaml"
-        model.write_text(_first_yaml_block(TUTORIAL), encoding="utf-8")
+        root = Path(tmp)
+        _write_files(TUTORIAL, root)
         # S603: the arguments are this interpreter, literals, and a path
         # written a line above into a directory made a line before that.
         run = subprocess.run(  # noqa: S603
-            [sys.executable, "-m", "varda", "check", "--strict", str(model)],
+            [sys.executable, "-m", "varda", "check", "--strict", str(root)],
             capture_output=True,
             encoding="utf-8",
             check=False,
@@ -150,22 +161,15 @@ def main() -> int:
         )
     if run.returncode != 0:
         failures.append(
-            f"the model in {TUTORIAL.name} does not pass --strict, which the "
+            f"the project in {TUTORIAL.name} does not pass --strict, which the "
             f"page tells the reader to run:\n{run.stdout.strip()}"
         )
 
     # Every page quoting a summary line must quote the current rule count.
-    #
-    # The profile is read alongside the Markdown, and it is the page this
-    # gate most needed and least covered: it argues for its own smallness in
-    # prose — "the deliberately small core: fifteen annotations" — while
-    # being the file that declares them. It said twelve for three releases
-    # while SPEC, which is checked, said fifteen.
     count, codes = _rules()
     pages = [
         *sorted((ROOT / "docs").rglob("*.md")),
         ROOT / "README.md",
-        PROFILE,
     ]
     failures += [
         f"{page.relative_to(ROOT)}: quotes {quoted} rules, there are {count}"
@@ -176,26 +180,12 @@ def main() -> int:
         if int(quoted) != count
     ]
 
-    # The size of the vocabulary is quoted in prose as an argument about
-    # restraint, so it is written as a word rather than a digit and is easy
-    # to leave behind when an annotation comes or goes.
-    table_anns = len(Registry.of().vocabulary.declared("table"))
-    column_anns = len(Registry.of().vocabulary.declared("column"))
-    # Any number word before "annotations", wherever it appears — bolded in
-    # a heading, mid-sentence, or trailing a link. A word that is not a
-    # number falls out of NUMBER_WORDS and is skipped, so "these
-    # annotations" and "17 further annotations" match nothing.
-    #
-    # The rule count is written as a word in the same prose, and moves every
-    # time a rule lands. The hyphen is in the character class because
-    # "forty-three" is one word here.
-    quoted_counts = (
-        (r"([A-Za-z-]+) annotations", table_anns + column_anns),
-        (r"([A-Za-z-]+) on tables", table_anns),
-        (r"([A-Za-z-]+) on columns", column_anns),
-        (r"([A-Za-z-]+) rules", count),
-        (r"([A-Za-z-]+) core rules", count),
-    )
+    # The rule count is quoted in prose too, as a word rather than a digit,
+    # and moves every time a rule lands. The hyphen is in the character class
+    # because "forty-three" is one word here. A word that is not a number
+    # falls out of NUMBER_WORDS and is skipped, so "these rules" matches
+    # nothing.
+    quoted_counts = ((r"([A-Za-z-]+) rules", count),)
     for page in pages:
         text = page.read_text(encoding="utf-8")
         for pattern, actual in quoted_counts:
@@ -235,20 +225,13 @@ def main() -> int:
         len(f.read_text(encoding="utf-8").splitlines())
         for f in (ROOT / "src" / "varda").rglob("*.py")
     )
-    test_lines = len(
-        (ROOT / "tests" / "test_varda.py")
-        .read_text(encoding="utf-8")
-        .splitlines()
+    test_lines = sum(
+        len(f.read_text(encoding="utf-8").splitlines())
+        for f in (ROOT / "tests").glob("test_*.py")
     )
     for label, pattern, actual in (
         ("lines of source", r"\*\*([\d,]+) lines of source\*\*", src_lines),
-        ("core rules", r"the (\d+) core rules", count),
-        (
-            "annotations",
-            r"— (\d+) annotations,",
-            len(Registry.of().vocabulary.declared("table"))
-            + len(Registry.of().vocabulary.declared("column")),
-        ),
+        ("rules", r"the (\d+) rules", count),
         ("test file lines", r"tests in\s+([\d,]+) lines", test_lines),
     ):
         found = re.search(pattern, text)
@@ -262,7 +245,7 @@ def main() -> int:
         print(f"  {line}")
     if failures:
         return 1
-    print(f"tutorial validates; {count} rules quoted consistently")
+    print(f"the tutorial checks; {count} rules quoted consistently")
     return 0
 
 

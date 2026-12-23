@@ -233,7 +233,7 @@ def unique_claims(table: Table) -> tuple[tuple[Column, ...], ...]:
     the model states on top of that, and every one is optional in the DDL.
 
     The grain leads, because it is the table's own statement of what a row
-    is. Then LinkML's own ``unique_keys``, one claim each: a table identified
+    is. Then the keys it declares, one claim each: a table identified
     two ways by two sources needs two claims, and merging them produces one
     weaker than either. Then, for a dimension that declares no keys, the
     uniqueness its natural key implies — V302 requires that key and calls it
@@ -511,13 +511,12 @@ def extension_annotations(
 
     What the module's ``info`` carries under ``extensions`` and what the
     docs page shows, chosen here once so the two cannot disagree. Only what
-    an active profile declares: an annotation under a prefix no installed
-    extension owns is V003's warning, and publishing it would present as
-    checked what nothing here has checked. Varda's own are left out, since
+    is declared somewhere: publishing anything else would present as checked
+    what nothing here has checked. Varda's own are left out, since
     each generator says them in its own words, and so is an empty value.
     Prefixes and names are sorted, so the output changes when the model
-    says something different and not when it is reordered. The values are
-    as LinkML read them; each generator writes them its own way.
+    says something different and not when it is reordered. Each
+    generator writes the values its own way.
     """
     declared = vocabulary.declared(target)
     out: dict[str, dict[str, object]] = {}

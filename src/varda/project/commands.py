@@ -9,10 +9,10 @@ import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from varda import api, pin, suggest
+from varda import api, linkml, pin, suggest
 from varda.bind import BindError
 
-from . import binding, codeowners, convert, reader, schema, server, site
+from . import binding, codeowners, reader, schema, server, site
 
 if TYPE_CHECKING:
     import argparse
@@ -96,7 +96,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
     if out.exists() and any(out.iterdir()):
         print(f"{out} is not empty; nothing was written", file=sys.stderr)
         return EXIT_USAGE
-    files, left = convert.convert(api.load(args.model))
+    files, left = linkml.convert(args.model)
     _write(out, files)
     print(f"wrote {len(files)} files to {out}")
     for what in left:
@@ -275,7 +275,7 @@ def bind_fix(root: pathlib.Path, args: argparse.Namespace) -> int:
 def bind_suggest(root: pathlib.Path, args: argparse.Namespace) -> int:
     """Propose what tables and columns mean; write it only when asked."""
     project = _readable(root)
-    found = suggest.plan(project.model, project.registry.bind)
+    found = suggest.plan(project.model)
     wanted = set(args.accept or ())
     unknown = sorted(wanted - {s.where for s in found.found})
     if unknown:
@@ -286,7 +286,7 @@ def bind_suggest(root: pathlib.Path, args: argparse.Namespace) -> int:
         )
         return EXIT_USAGE
     for one in found.found:
-        print(f"{one.where}: {binding.means(one)}  {one.label}")
+        print(f"{one.where}: {one.means}  {one.label}")
         print(f"    {one.why}")
     own = {str(doc.data.get("codes")) for doc in project.codes.values()}
     lists = [c for c in found.code_lists if c.enum in own]

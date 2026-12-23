@@ -2,7 +2,7 @@
 
 ``bindings.json``, in the ``binding-manifest/1`` format whose JSON Schema
 termloom publishes. It is what the ontology's side reads to say where data
-uses a term — termloom never reads LinkML — so it holds everything a reader
+uses a term — termloom never reads a model — so it holds everything a reader
 of the database needs and nothing they could not see in it: each table and
 column under its physical name, what it is (``is``: a ``class_uri`` or
 ``slot_uri``) and what it is about (``about``: the graded mappings), the
@@ -36,7 +36,7 @@ FORMAT = "binding-manifest/1"
 ARTIFACT = "bindings.json"
 
 #: What ``[generator.bindings]`` may say about the source, each overriding
-#: what the LinkML schema says: its ``name``, ``title`` and ``version``.
+#: what varda.yaml says: its ``name``, ``title`` and ``version``.
 SETTINGS: dict[str, type] = {
     "source": str,
     "title": str,
@@ -45,7 +45,7 @@ SETTINGS: dict[str, type] = {
 }
 
 #: How a mapping's grade is written: SKOS's words, and ``unspecified`` for
-#: LinkML's ungraded ``mappings``.
+#: an ungraded one.
 MATCH = {
     "exact": "exact",
     "close": "close",

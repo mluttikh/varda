@@ -1,0 +1,23 @@
+dimension: City
+description: >-
+  A city, and the leaf of the geography snowflake. Its only readable geography
+  column is its own name — everything coarser is a key.
+scd_type: 1
+natural_key: city_code
+attributes:
+  city_code: text(10)
+  city_name:
+    type: text(80)
+    description: >-
+      Not unique on its own — several countries have a Springfield. The
+      hierarchy already says what tells them apart, so nothing extra is declared
+      here.
+dimensions:
+  region: Region
+  country: Country
+# A key in a path would read as a number, so each level names what the key
+# leads to.
+hierarchies:
+  geography:
+    path: country.country_name > region.region_name > city_name
+    description: Where a city is, coarsest first.

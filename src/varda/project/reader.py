@@ -1,24 +1,24 @@
 """Building the model from table files.
 
-The one module that turns this format into a :class:`~varda.snapshot.Model`,
-as :mod:`varda._linkml` does for LinkML. Lenient in the same way: whatever is
-wrong stays a problem with a place, and as much of the model as can be read
-is built, so an editor can show a half-finished table.
+The one module that turns them into a :class:`~varda.snapshot.Model`, and
+lenient about it: whatever is wrong stays a problem with a place, and as much
+of the model as can be read is built, so an editor can show a half-finished
+table.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import pathlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from varda import bind
 from varda.analysis import physical_name
-from varda.ext import Extension
 from varda.registry import (
-    CONFIG_KEYS,
+    RESERVED_PREFIXES,
     Config,
     Registry,
     installed,
@@ -54,6 +54,9 @@ from . import shared as sharing
 from .fields import Field, Group, Names, Needs
 from .shared import Lent, Shared
 from .source import Path, Problem, Source
+
+if TYPE_CHECKING:
+    from varda.ext import Extension
 
 PROJECT = "varda.yaml"
 #: What a folder of tables says for all of them. Sorts before the tables,
@@ -135,11 +138,34 @@ PROJECT_KEYS = (
     "prefixes",
     "options",
     "output",
+    "generators",
     "rules",
     "extensions",
 )
 FOLDER_KEYS = ("title", "description", "defaults", "requirements")
 VOCABULARY_KEYS = ("pinned", "releases", "standard", "language")
+RULES_KEYS = ("skip", "severity")
+
+#: What a setting has to hold, for those everything here is read with.
+SETTING_SHAPES: tuple[tuple[Path, str], ...] = (
+    *(((key,), "text") for key in PROJECT_KEYS[:5]),
+    *(
+        ((key,), "names")
+        for key in ("naming", "types", "vocabulary", "prefixes", "rules")
+    ),
+    (("extensions",), "list"),
+    (("vocabulary", "pinned"), "names"),
+    (("vocabulary", "releases"), "names"),
+    (("vocabulary", "standard"), "list"),
+    (("vocabulary", "language"), "text"),
+    (("rules", "skip"), "list"),
+    (("rules", "severity"), "names"),
+)
+_SHAPES = {
+    "text": "write a piece of text here",
+    "list": "write a list here, as in [one, two]",
+    "names": "write names here, each with what it is, as in {name: value}",
+}
 
 
 @dataclass(frozen=True)
@@ -307,15 +333,20 @@ def is_project(path: str | pathlib.Path) -> bool:
 
 
 def load(
-    path: str | pathlib.Path, above: tuple[pathlib.Path, ...] = ()
+    path: str | pathlib.Path,
+    above: tuple[pathlib.Path, ...] = (),
+    extensions: Sequence[Extension] = (),
 ) -> Project:
     """Read a project from its folder, or from its ``varda.yaml``.
 
-    ``above`` are the projects that use this one, on the way to it.
+    ``above`` are the projects that use this one, on the way to it, and
+    ``extensions`` are active besides those it names.
     """
     found = pathlib.Path(path)
     root = found.parent if found.name == PROJECT else found
-    return build(root, source.read(root / PROJECT), texts(root), above)
+    return build(
+        root, source.read(root / PROJECT), texts(root), above, extensions
+    )
 
 
 def texts(root: pathlib.Path) -> dict[str, str]:
@@ -338,6 +369,7 @@ def build(
     settings: Source,
     files: Mapping[str, str],
     above: tuple[pathlib.Path, ...] = (),
+    extensions: Sequence[Extension] = (),
 ) -> Project:
     """Build a project from the text of its files.
 
@@ -345,11 +377,13 @@ def build(
     before it is saved.
     """
     problems: dict[str, list[Problem]] = {}
-    groups: list[Group] = []
-    for path in sorted((root / "fields").glob("*.yaml")):
-        group, wrong = fields.own(source.read(path))
-        groups.append(group)
-        problems[f"fields/{path.name}"] = wrong
+    settings = _shaped(settings)
+    active = [
+        *installed(Config(root / PROJECT, settings.data)),
+        *extensions,
+    ]
+    own = _own_groups(root, active, problems)
+    groups = [*own, *(fields.given(e) for e in active if e.fields)]
     shared = sharing.read(root, settings.data.get(sharing.SETTING), load, above)
     problems[PROJECT] = [
         *settings.problems,
@@ -371,7 +405,7 @@ def build(
             if r.startswith("tables/") and r not in described
         },
         codes={r: s for r, s in read.items() if r.startswith("codes/")},
-        registry=_registry(root, settings, groups, shared),
+        registry=_registry(root, settings, active, own, shared),
         problems=problems,
         described=described,
         shared=shared,
@@ -410,6 +444,28 @@ def build(
         ]
     project.model = _model(project, project.tables)
     return project
+
+
+def _own_groups(
+    root: pathlib.Path,
+    active: Sequence[Extension],
+    problems: dict[str, list[Problem]],
+) -> list[Group]:
+    """Read the files of ``fields/``, but for a name that is taken."""
+    taken = {e.prefix: f"the extension {e.name}" for e in active if e.fields}
+    out: list[Group] = []
+    for path in sorted((root / "fields").glob("*.yaml")):
+        group, wrong = fields.own(source.read(path))
+        owner = taken.get(group.name)
+        if owner is None and group.name in RESERVED_PREFIXES:
+            owner = "a standard"
+        if owner is None:
+            out.append(group)
+        else:
+            message = f"{group.name} is the name of {owner}; rename the file"
+            wrong = [*wrong, Problem((), message)]
+        problems[f"fields/{path.name}"] = wrong
+    return out
 
 
 def uses(data: Mapping[str, Any], name: str) -> list[Path]:
@@ -464,6 +520,43 @@ def _on_drafts(project: Project, data: Mapping[str, Any]) -> list[Problem]:
     return out
 
 
+def _shaped(settings: Source) -> Source:
+    """Leave out what a setting cannot hold, and say so.
+
+    What reads a setting can then count on its shape, and whoever wrote it
+    gets a line rather than a traceback.
+    """
+    data = dict(settings.data)
+    wrong: list[Problem] = []
+    for path, shape in SETTING_SHAPES:
+        *above, key = path
+        holder = data
+        if above:
+            inside = data.get(above[0])
+            holder = dict(inside) if isinstance(inside, Mapping) else {}
+        value = holder.get(key)
+        if value is None or _is(shape, value):
+            continue
+        del holder[key]
+        if above:
+            data[above[0]] = holder
+        wrong.append(Problem(path, _SHAPES[shape]))
+    return dataclasses.replace(
+        settings, data=data, problems=[*settings.problems, *wrong]
+    )
+
+
+def _is(shape: str, value: Any) -> bool:
+    """Say whether a value is text, a list of it, or names with values."""
+    if shape == "names":
+        return isinstance(value, Mapping)
+    if shape == "list":
+        return isinstance(value, list) and all(
+            isinstance(x, str) for x in value
+        )
+    return not isinstance(value, (Mapping, list, bool))
+
+
 def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
     """Check ``varda.yaml``'s own keys."""
     out = [
@@ -483,14 +576,26 @@ def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
             out.append(
                 Problem(("types", str(name)), f"{written} is not a type")
             )
-    vocabulary = data.get("vocabulary") or {}
+    for name, iri in (data.get("prefixes") or {}).items():
+        if not isinstance(iri, str):
+            out.append(
+                Problem(
+                    ("prefixes", str(name)),
+                    f"write the address {name} stands for, as in "
+                    "https://example.org/terms/",
+                )
+            )
     out += [
         Problem(
-            ("vocabulary", key),
-            f"there is no setting {key}{fields.closest(key, VOCABULARY_KEYS)}",
+            (part, key),
+            f"there is no setting {key}{fields.closest(key, known)}",
         )
-        for key in vocabulary
-        if key not in VOCABULARY_KEYS
+        for part, known in (
+            ("vocabulary", VOCABULARY_KEYS),
+            ("rules", RULES_KEYS),
+        )
+        for key in data.get(part) or {}
+        if key not in known
     ]
     return out
 
@@ -588,17 +693,14 @@ def _bound(codes: Mapping[str, Any]) -> bool:
 def _registry(
     root: pathlib.Path,
     settings: Source,
-    groups: Sequence[Group],
+    active: Sequence[Extension],
+    own: Sequence[Group],
     shared: Shared,
 ) -> Registry:
-    """Make the extension set: varda, these checks, and each field file.
-
-    ``varda.yaml`` stands in for ``varda.toml``: the same settings under the
-    names this format gives them.
-    """
+    """Make the extension set: varda, these checks, and what is active."""
     data = settings.data
     config: dict[str, Any] = {
-        k: data[k] for k in ("options", "output", "extensions") if k in data
+        k: data[k] for k in ("options", "output", "generators") if k in data
     }
     rules = data.get("rules") or {}
     config["exempt"] = [str(c) for c in rules.get("skip") or []]
@@ -622,28 +724,12 @@ def _registry(
             "standard": list(dict.fromkeys(standard)) or None,
             "language": vocabulary.get("language"),
             "releases": vocabulary.get("releases"),
-            # `requirements:` says who has to give a meaning, as it does for
-            # every other field.
-            "require": "off",
         }
         config["bind"] = {k: v for k, v in bound.items() if v is not None}
-    loaded = Config(
-        path=root / PROJECT,
-        data={k: v for k, v in config.items() if k in CONFIG_KEYS},
-    )
-    found = [
-        Extension(
-            name=group.name,
-            prefix=group.name,
-            profile=group.path,
-            origin=f"fields/{group.name}.yaml",
-        )
-        for group in groups
-        if group.table or group.column
-    ]
     return Registry(
-        [varda_extension(), checks.EXTENSION, *installed(loaded), *found],
-        loaded,
+        [varda_extension(), checks.EXTENSION, *active],
+        Config(path=root / PROJECT, data=config),
+        own,
     )
 
 
@@ -788,7 +874,7 @@ def _model(project: Project, described: Mapping[str, Source]) -> Model:
     used = {c.enum.name for t in tables for c in t.columns if c.enum}
     enums = tuple(e for n, e in known.items() if not e.origin or n in used)
     # By their names in the database, so facts, dimensions and bridges stay
-    # together in every generated file, as they do for a LinkML model.
+    # together in every generated file.
     tables.sort(key=lambda t: t.physical)
     name = str(data.get("name") or project.root.name)
     model = Model(
@@ -798,12 +884,8 @@ def _model(project: Project, described: Mapping[str, Source]) -> Model:
         title=str(data["title"]) if data.get("title") else None,
         version=str(data["version"]) if data.get("version") else None,
         tables=tuple(tables),
-        declared_prefixes=frozenset(prefixes),
         prefixes=dict(sorted(prefixes.items())),
         enums=enums,
-        declared_types=frozenset(t for t, _ in fields.DATATYPES.values()),
-        declared_classes=frozenset(t.name for t in tables),
-        declared_enums=frozenset(e.name for e in enums),
         registry=project.registry,
         project=project,
     )
@@ -871,7 +953,6 @@ def _drills(
         flat = details.get("flattened_in")
         steps = [s.strip() for s in str(details.get("path") or "").split(">")]
         kind = HierarchyKind.LEVELS
-        written = {"name", "kind"}
         parent = bridge = ancestor = descendant = depth = None
         if isinstance(flat, Mapping):
             kind = HierarchyKind.BRIDGED
@@ -879,17 +960,12 @@ def _drills(
             bridge = Ref(str(flat.get("bridge")), found)
             ancestor = _far(found, link_column(str(flat.get("from"))))
             descendant = _far(found, link_column(str(flat.get("to"))))
-            written |= {"bridge", "ancestor", "descendant"}
             if flat.get("depth"):
                 depth = _far(found, str(flat["depth"]))
-                written.add("depth")
         elif details.get("tree"):
             kind = HierarchyKind.PARENT_CHILD
             column = link_column(str(details["tree"]))
             parent = Ref(column, table.column(column))
-            written.add("parent")
-        else:
-            written.add("levels")
         levels = (
             tuple(_level(model, table, s) for s in steps if s)
             if kind == HierarchyKind.LEVELS
@@ -905,7 +981,6 @@ def _drills(
             ancestor=ancestor,
             descendant=descendant,
             depth=depth,
-            written=frozenset(written),
             strict=details.get("strict") is True,
             complete=details.get("complete") is not False,
         )
@@ -997,7 +1072,6 @@ class _Reader:
             mappings=mappings,
             unbound=unbound,
             origin=None,
-            instantiates=(),
             annotations=Annotations(annotations),
         )
         columns = tuple(self._columns(table, kind, data, unique))
@@ -1192,7 +1266,6 @@ class _Reader:
             uri=uri,
             mappings=mappings,
             unbound=unbound,
-            instantiates=(),
             annotations=Annotations(annotations),
             minimum_value=details.get("minimum"),
             maximum_value=details.get("maximum"),

@@ -13,24 +13,20 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import difflib
-import json
 import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from . import api, bind, fix, gen_sql, pin, project, suggest
+from . import api, bind, gen_sql, linkml, project
 from .ext import ExtensionError, Options, RuleError
 from .project import commands
-from .registry import CONFIG_NAME, Config, Registry, find_config
+from .registry import Config, Registry, installed
 from .vocabulary import TARGETS
 
-#: How `varda extensions` labels a target too long for its column.
-TARGET_LABELS = {"permissible_value": "enum value"}
-
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
-    from .ext import Issue, Report
+    from .ext import Extension, Issue, Report
     from .snapshot import Model
 
 EXIT_OK = 0
@@ -63,34 +59,44 @@ def _enum_modes() -> str:
     return ", ".join(gen_sql.ENUM_MODES)
 
 
-def _registry(
-    args: argparse.Namespace, start: pathlib.Path | None = None
-) -> Registry:
-    """Settle the extension set for this run.
+def _above(start: pathlib.Path) -> pathlib.Path | None:
+    """Find the nearest project at or above a folder."""
+    for folder in (start, *start.parents):
+        if project.is_project(folder):
+            return folder
+    return None
 
-    The one handed to :func:`main`, if any; otherwise discovered from
-    ``start`` — the model's directory, for a command that reads a model.
+
+def _registry(args: argparse.Namespace) -> Registry:
+    """Settle the extension set for a command that reads no model.
+
+    That of the project the working directory is in, or else varda and
+    whatever is installed.
     """
-    given: Registry | None = args.registry
-    if given is not None:
-        return given
-    if start is not None and project.is_project(start):
-        # A project's `varda.yaml` says what a `varda.toml` would.
-        return project.load(start).registry
-    return Registry.discover(start, config=args.config)
+    folder = _above(pathlib.Path.cwd())
+    if folder is not None:
+        return project.load(folder, extensions=args.extensions).registry
+    checks = project.checks.EXTENSION
+    return Registry.of(checks, *installed(Config()), *args.extensions)
 
 
 def _load(args: argparse.Namespace) -> Model:
-    """Load the model a command names, under its extension set."""
-    path = pathlib.Path(args.model)
-    if project.is_project(path):
-        return api.load(path)
-    return api.load(path, _registry(args, path.parent))
+    """Load the project a command names, under its extension set."""
+    return api.load(args.model, args.extensions)
 
 
 def _extensions_line(registry: Registry) -> str:
-    """Name the active extensions, for the header of a run."""
-    return ", ".join(f"{e.name} {e.version}" for e in registry.extensions)
+    """Name varda and the active extensions, for the header of a run."""
+    return ", ".join(f"{e.name} {e.version}" for e in _shown_of(registry))
+
+
+def _shown_of(registry: Registry) -> list[Extension]:
+    """List the extensions somebody chose, and varda itself.
+
+    Not varda's checks of the files, which are an extension only inside.
+    """
+    checks = project.checks.EXTENSION
+    return [e for e in registry.extensions if e is not checks]
 
 
 def _stale(report: Report) -> bool:
@@ -183,7 +189,7 @@ def _report(issues: Sequence[Issue], *, forced: bool) -> None:
 
 
 def _options(args: argparse.Namespace, configured: Options) -> Options:
-    """Settle the run's options: each flag given, else ``[options]``.
+    """Settle the run's options: each flag given, else ``options:``.
 
     And Varda's default after both, which ``configured`` already holds for
     anything the file does not set. A flag overrides the file, so a one-off
@@ -314,10 +320,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         where = _shown(generation.where(rel, out))
         print(f"{where} is no longer generated; delete it")
     ran = f"from {len(generation.generators)} generators"
-    codes = _stale_codes(generation.report.model.registry.config)
-    if codes is not None:
-        print(codes)
-    if drift.clean and codes is None:
+    if drift.clean:
         print(f"{len(generation.artifacts)} artifacts {ran} up to date")
         return EXIT_OK
     if drift.changed or drift.missing:
@@ -329,104 +332,38 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return EXIT_FAIL
 
 
-def _stale_codes(config: Config) -> str | None:
-    """Say whether the code lists file is behind the pinned digests.
-
-    Checked by ``verify`` because the file is generated: a digest updated
-    and committed without ``varda bind enums`` being run again is the same
-    mistake as a model changed without ``varda generate``.
-    """
-    settings = bind.Settings.read(config)
-    if settings is None or not bind.stale(settings):
-        return None
-    return (
-        f"{settings.codes} is not what the pinned digests give; "
-        "run `varda bind enums` to update it"
-    )
-
-
 # ---------------------------------------------------------------------------
 # bind
 # ---------------------------------------------------------------------------
 
 
-def _project_of(args: argparse.Namespace) -> pathlib.Path | None:
-    """Find the table files a ``bind`` command is about, if it is.
+def _bound(
+    run: Callable[[pathlib.Path, argparse.Namespace], int],
+) -> Callable[[argparse.Namespace], int]:
+    """Run a ``bind`` command on the project it is about.
 
-    ``pull`` and ``enums`` need no model: they look upward for the nearest
-    ``varda.yaml`` or ``varda.toml``, whichever comes first.
+    The one it names, or the nearest at or above the working directory.
     """
-    if args.model:
-        path = pathlib.Path(args.model)
-        found = path.parent if path.name == project.reader.PROJECT else path
-        return found if project.is_project(path) else None
-    if args.config is not None:
-        return None
-    here = pathlib.Path.cwd()
-    for folder in (here, *here.parents):
-        if (folder / CONFIG_NAME).is_file():
-            return None
-        if project.is_project(folder):
-            return pathlib.Path() if folder == here else folder
-    return None
 
+    def command(args: argparse.Namespace) -> int:
+        if args.model:
+            path = pathlib.Path(args.model)
+            if not project.is_project(path):
+                api.load(path)  # says what is wrong with it
+            is_file = path.name == project.reader.PROJECT
+            return run(path.parent if is_file else path, args)
+        here = pathlib.Path.cwd()
+        folder = _above(here)
+        if folder is None:
+            print(
+                f"there is no {project.reader.PROJECT} here, nor in a folder "
+                "above; name the project with --model",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
+        return run(pathlib.Path() if folder == here else folder, args)
 
-def cmd_bind_enums(args: argparse.Namespace) -> int:
-    """Write the code lists ``[bind.enums]`` names, adding one if asked.
-
-    Reads ``varda.toml`` from ``--config`` or upward from the working
-    directory: there is no model to start from, and the file is the
-    package's, not the model's.
-    """
-    folder = _project_of(args)
-    if folder is not None:
-        return commands.bind_enums(folder, args)
-    config = Config.load(args.config or find_config())
-    settings = bind.Settings.read(config)
-    if settings is None:
-        print(
-            "no [bind] table in varda.toml; pin a digest first, as in\n\n"
-            "    [bind]\n"
-            '    ontologies = { acme = "meaning/acme-1.4.0.digest.json" }',
-            file=sys.stderr,
-        )
-        return EXIT_USAGE
-    if args.term:
-        added = bind.add(
-            settings, args.term, name=args.name, system=args.system
-        )
-        print(f"added {added.name} to [bind.enums] in {settings.path}")
-        settings = dataclasses.replace(settings, enums=(*settings.enums, added))
-    elif args.name or args.system:
-        print("--name and --system go with a term", file=sys.stderr)
-        return EXIT_USAGE
-    if not settings.enums:
-        print(
-            "[bind.enums] names no code list; name a term, as in "
-            "`varda bind enums acme:transport-mode`",
-            file=sys.stderr,
-        )
-        return EXIT_USAGE
-    resolved = bind.resolve_all(settings)
-    for found in resolved:
-        for line in bind.describe(found):
-            print(line)
-    text = bind.render(resolved)
-    new = not settings.codes.exists()
-    if not new and settings.codes.read_text(encoding="utf-8") == text:
-        print(f"\n{settings.codes} is up to date")
-        return EXIT_OK
-    settings.codes.parent.mkdir(parents=True, exist_ok=True)
-    settings.codes.write_text(text, encoding="utf-8")
-    n = len(resolved)
-    print(f"\nwrote {settings.codes} ({n} code list{'s' if n != 1 else ''})")
-    if new:
-        print(
-            "import it from the model, as in "
-            f"`imports: [{settings.codes.stem}]`, and use each list as a "
-            "column's range"
-        )
-    return EXIT_OK
+    return command
 
 
 def _shown(path: pathlib.Path) -> str:
@@ -437,252 +374,8 @@ def _shown(path: pathlib.Path) -> str:
         return str(path)
 
 
-def _code_lists_before(
-    settings: bind.Settings | None,
-) -> tuple[bind.Resolved, ...]:
-    """Resolve the code lists against the digests pinned now, if they can be."""
-    if settings is None or not settings.enums:
-        return ()
-    try:
-        return bind.resolve_all(settings)
-    except bind.BindError:
-        return ()
-
-
-def cmd_bind_pull(args: argparse.Namespace) -> int:
-    """Pin a digest, write the code lists again, and say what changed.
-
-    The digest, ``varda.toml`` and the code lists change together, so the
-    pull is one diff; the model does not change. Given ``--model``, it says
-    which of that model's bindings the release touches, and the binding
-    rules say what to do about them on the next ``varda check``.
-    """
-    folder = _project_of(args)
-    if folder is not None:
-        return commands.bind_pull(folder, args)
-    config = Config.load(args.config or find_config())
-    if config.path is None:
-        print(
-            "no varda.toml; make one beside the model, then pull again",
-            file=sys.stderr,
-        )
-        return EXIT_USAGE
-    before = _code_lists_before(bind.Settings.read(config))
-    pulled = pin.pull(config, args.name, args.source)
-    _say_pulled(pulled)
-    status = _rewrite_codes(config.path, before)
-    if args.model:
-        _say_for_model(args, config.path, pulled)
-    return status
-
-
-def _say_pulled(pulled: pin.Pulled) -> None:
-    """Say what was pinned, what it replaced, and how the two differ."""
-    version = pulled.new.version or "unreleased"
-    if pulled.unchanged:
-        print(f"{pulled.name} {version} is pinned already, unchanged")
-        return
-    was = ""
-    if pulled.old is not None:
-        was = f" (was {pulled.old.version or 'unreleased'})"
-    print(f"pinned {pulled.name} {version} as {_shown(pulled.path)}{was}")
-    if pulled.removed is not None:
-        print(f"removed {_shown(pulled.removed)}")
-    if pulled.old is not None:
-        print(f"  {pin.summary(pulled.old, pulled.new)}")
-
-
-def _rewrite_codes(
-    config: pathlib.Path, before: Sequence[bind.Resolved]
-) -> int:
-    """Write the code lists from the new digest, saying what moved.
-
-    ``1`` when a list no longer resolves — its term retired, say — which
-    the pull cannot fix: the digest stays pinned, and the person decides.
-    """
-    settings = bind.Settings.read(Config.load(config))
-    if settings is None or not settings.enums:
-        return EXIT_OK
-    try:
-        after = bind.resolve_all(settings)
-    except bind.BindError as exc:
-        print(
-            f"\ncode lists: {exc}\n{_shown(settings.codes)} was not "
-            "written; fix [bind.enums], then run `varda bind enums`",
-            file=sys.stderr,
-        )
-        return EXIT_FAIL
-    changes = list(pin.code_changes(before, after))
-    if changes:
-        print("\ncode lists:")
-        for line in changes:
-            print(f"  {line}")
-    text = bind.render(after)
-    if not settings.codes.exists() or (
-        settings.codes.read_text(encoding="utf-8") != text
-    ):
-        settings.codes.write_text(text, encoding="utf-8")
-        print(f"wrote {_shown(settings.codes)}")
-    return EXIT_OK
-
-
-def cmd_bind_fix(args: argparse.Namespace) -> int:
-    """Write the IRIs that replace retired ones the model still binds.
-
-    Renames always; a single replacement of a deprecated term with
-    ``--replaced``. The model file and ``[bind.enums]`` are edited as text,
-    so their comments and layout stay. ``--dry-run`` writes nothing, and
-    exits ``1`` when there is something to write, for a CI step.
-    """
-    folder = _project_of(args)
-    if folder is not None:
-        return commands.bind_fix(folder, args)
-    path = pathlib.Path(args.model)
-    registry = _registry(args, path.parent)
-    model = api.load(path, registry)
-    if registry.pinned is None:
-        print(
-            "no ontology digest is pinned; nothing can have been renamed",
-            file=sys.stderr,
-        )
-        return EXIT_USAGE
-    source = path.read_text(encoding="utf-8")
-    found = fix.plan(model, source, registry.bind, replaced=args.replaced)
-    for change in (*found.model, *found.enums):
-        print(f"{change.where}: {change.said} -> {change.new} ({change.how})")
-    if found.left:
-        print("\nleft as they are:")
-        for left in found.left:
-            print(f"  {left.where}: {left.said} {left.why}")
-    if not found.model and not found.enums:
-        print(f"nothing in {args.model} binds a retired IRI it can follow")
-        return EXIT_OK
-    if args.dry_run:
-        return EXIT_FAIL
-    status = EXIT_OK
-    if found.model:
-        path.write_text(fix.apply(source, found.model), encoding="utf-8")
-        n = len(found.model)
-        print(f"\nwrote {_shown(path)} ({n} IRI{'s' if n != 1 else ''})")
-    if found.enums:
-        status = _fix_enums(registry.bind, found.enums)
-    print(f"\nrun `varda check {args.model}` to see what is left")
-    return status
-
-
-def _fix_enums(
-    settings: bind.Settings | None, changed: tuple[fix.Change, ...]
-) -> int:
-    """Write the terms ``[bind.enums]`` names, and the code lists after them."""
-    if settings is None:
-        return EXIT_OK
-    before = _code_lists_before(settings)
-    if not fix.apply_enums(settings.path, changed):
-        return EXIT_OK
-    print(f"wrote {_shown(settings.path)} ([bind.enums])")
-    return _rewrite_codes(settings.path, before)
-
-
-#: How many of what nothing was found for ``bind suggest`` names.
-SHOWN_LEFT = 8
-
-
-def _say_proposals(found: suggest.Plan) -> None:
-    """Print each proposal with its reason, then the code lists and the rest."""
-    for proposal in found.found:
-        print(f"{proposal.where}: {proposal.said}  {proposal.label}")
-        print(f"    {proposal.why}")
-    if found.code_lists:
-        print("\ncode lists, to write from the ontology:")
-        for code_list in found.code_lists:
-            print(f"  {code_list.enum} ({code_list.where}): {code_list.why}")
-            print(f"    {code_list.command}")
-    if found.left:
-        n = len(found.left)
-        print(
-            f"\nnothing found for {n} table{'s' if n != 1 else ''} or "
-            f"column{'s' if n != 1 else ''}: "
-            + ", ".join(found.left[:SHOWN_LEFT])
-            + (", …" if n > SHOWN_LEFT else "")
-        )
-
-
-def cmd_bind_suggest(args: argparse.Namespace) -> int:
-    """Propose bindings for the tables and columns the model leaves unbound.
-
-    Each with its reason; nothing is written unless asked: ``--apply``
-    writes them all, ``--accept`` the ones it names. The model file is
-    edited as text, a line per binding, so its comments and layout stay.
-    """
-    folder = _project_of(args)
-    if folder is not None:
-        return commands.bind_suggest(folder, args)
-    path = pathlib.Path(args.model)
-    registry = _registry(args, path.parent)
-    model = api.load(path, registry)
-    if registry.pinned is None:
-        print(
-            "no ontology digest is pinned; there is nothing to propose from",
-            file=sys.stderr,
-        )
-        return EXIT_USAGE
-    found = suggest.plan(model, registry.bind)
-    wanted = set(args.accept or ())
-    unknown = wanted - {s.where for s in found.found}
-    if unknown:
-        print(
-            "nothing is proposed for "
-            + ", ".join(sorted(unknown))
-            + "; --accept takes a table or Table.column listed above",
-            file=sys.stderr,
-        )
-        return EXIT_USAGE
-    _say_proposals(found)
-    if not found.found:
-        if not found.code_lists:
-            print(f"nothing to propose for {args.model}")
-        return EXIT_OK
-    chosen = [s for s in found.found if args.apply or s.where in wanted]
-    if not chosen:
-        how = "write them with --apply, or the ones you choose with "
-        how += "--accept TABLE[.COLUMN]"
-        print(f"\n{how}")
-        return EXIT_OK
-    source = path.read_text(encoding="utf-8")
-    text, written, left = suggest.apply(source, chosen)
-    if left:
-        print("\nnot written, add them by hand:")
-        for proposal in left:
-            print(f"  {proposal.where}: {proposal.said}")
-    if written:
-        path.write_text(text, encoding="utf-8")
-        n = len(written)
-        print(f"\nwrote {_shown(path)} ({n} binding{'s' if n != 1 else ''})")
-        print(f"run `varda check {args.model}` to see what is left")
-    return EXIT_OK
-
-
-def _say_for_model(
-    args: argparse.Namespace, config: pathlib.Path, pulled: pin.Pulled
-) -> None:
-    """Say which of a model's bindings the release changed."""
-    path = pathlib.Path(args.model)
-    registry = args.registry or Registry.discover(path.parent, config=config)
-    model = api.load(path, registry)
-    lines = list(pin.for_model(model, pulled))
-    if lines:
-        print(f"\nwhat changed for {args.model}:")
-        for element, line in lines:
-            print(f"  {element}: {line}")
-    elif pulled.old is not None:
-        print(f"\nnothing {args.model} binds changed")
-    print(
-        f"\nrun `varda check {args.model}` to see what the model has to change"
-    )
-
-
 # ---------------------------------------------------------------------------
-# The rules, ext and importmap commands
+# The rules and ext commands
 # ---------------------------------------------------------------------------
 
 
@@ -705,7 +398,7 @@ def cmd_rules(args: argparse.Namespace) -> int:
 def cmd_ext(args: argparse.Namespace) -> int:
     """Describe the active extensions."""
     registry = _registry(args)
-    for active in registry.extensions:
+    for active in _shown_of(registry):
         if args.name and active.name != args.name:
             continue
         print(f"{active.name} {active.version}  [{active.prefix}:]")
@@ -713,44 +406,19 @@ def cmd_ext(args: argparse.Namespace) -> int:
         print(f"    rule tag    {active.rule_tag}")
         n_rules = len(active.rules.rules) if active.rules else 0
         print(f"    rules       {n_rules}")
-        if active.profile:
-            print(f"    profile     {active.profile}")
+        if active.fields:
+            print(f"    fields      {active.fields}")
+            group = registry.vocabulary.groups[active.prefix]
             for target in TARGETS:
-                tags = sorted(
-                    t
-                    for t in registry.vocabulary.declared(target)
-                    if t.startswith(f"{active.prefix}:")
-                )
-                if tags:
-                    label = TARGET_LABELS.get(target, target)
-                    print(f"    {label:<11} {', '.join(tags)}")
+                names = ", ".join(sorted(getattr(group, target)))
+                if names:
+                    print(f"    {target:<11} {names}")
         if active.generators:
             names = ", ".join(g.name for g in active.generators)
             print(f"    generators  {names}")
         if active.claims is not None:
             print("    claims      rendered in sql/expectations.sql")
         print()
-    return EXIT_OK
-
-
-def cmd_importmap(args: argparse.Namespace) -> int:
-    """Print the map that resolves symbolic imports.
-
-    ``--json`` prints it in the shape LinkML's own generators read, which is
-    the whole reason a model may write `imports: - varda` and still be a
-    schema other tools can build from::
-
-        varda importmap --json > im.json
-        gen-erdiagram --importmap im.json mart.yaml
-
-    The default stays one line per prefix, for reading.
-    """
-    found = _registry(args).importmap
-    if args.json:
-        print(json.dumps(found, indent=2, sort_keys=True))
-        return EXIT_OK
-    for prefix, path in sorted(found.items()):
-        print(f"{prefix}={path}")
     return EXIT_OK
 
 
@@ -765,13 +433,13 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
     One definition, so a run ``verify`` compares is the run ``generate``
     with the same flags would write.
     """
-    parser.add_argument("model")
+    parser.add_argument("model", help="the project's folder")
     parser.add_argument("--out", default="out", help="output directory")
-    # Each defaults to None, meaning not given: then `[options]` in
-    # varda.toml answers, and the default after that. See `_options`.
+    # Each defaults to None, meaning not given: then `options:` in
+    # varda.yaml answers, and the default after that. See `_options`.
     run = parser.add_argument_group(
         "run options",
-        "each may be set in [options] in varda.toml instead, keyed as "
+        "each may be set under options: in varda.yaml instead, keyed as "
         "the flag is spelled, such as surrogate-keys; a flag given here "
         "overrides it",
     )
@@ -833,7 +501,7 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
         "--imported-in",
         metavar="WHERE",
         help=(
-            "where the tables the model imports already are, a schema or "
+            "where the tables of other projects already are, a schema or "
             "database.schema; they are then referred to there, not created"
         ),
     )
@@ -868,7 +536,7 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
         "--skip-imported",
         action="store_true",
         help=(
-            "do not let findings against another schema's classes stop the "
+            "do not let findings against another project's tables stop the "
             "run; their tables are still emitted"
         ),
     )
@@ -878,21 +546,12 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser."""
     parser = argparse.ArgumentParser(
         prog="varda",
-        description="Dimensional modeling for LinkML.",
-    )
-    parser.add_argument(
-        "--config",
-        type=pathlib.Path,
-        metavar="PATH",
-        help=(
-            "read this varda.toml instead of searching upward from the "
-            "model's directory"
-        ),
+        description="Dimensional models, one short file per table.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_check = sub.add_parser("check", help="validate a model")
-    p_check.add_argument("model")
+    p_check.add_argument("model", help="the project's folder")
     p_check.add_argument(
         "--exempt",
         action="append",
@@ -908,7 +567,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--skip-imported",
         action="store_true",
         help=(
-            "do not report findings against classes another schema declares; "
+            "do not report findings against tables another project shares; "
             "every rule still sees them"
         ),
     )
@@ -931,17 +590,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_verify.set_defaults(fn=cmd_verify)
 
     p_bind = sub.add_parser(
-        "bind", help="bind the model to an ontology's pinned digest"
+        "bind", help="say what the model means, in a pinned vocabulary"
     )
     bind_sub = p_bind.add_subparsers(dest="action", required=True)
     p_enums = bind_sub.add_parser(
         "enums",
-        help="write the code lists [bind.enums] names, from the digest",
+        help="bring the code lists up to date, or make one from a term",
         description=(
-            "Write each code list [bind.enums] in varda.toml names as a "
-            "LinkML enum: one value per code of the terms below its term, "
-            "its meaning the term, retired terms left out. Given a term, "
-            "add it to [bind.enums] first."
+            "Bring every code list that means a term up to date with the "
+            "pinned vocabulary: a code for each term below it, or in it "
+            "when it is a group. Given a term, write its code list."
         ),
     )
     p_enums.add_argument(
@@ -951,7 +609,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_enums.add_argument(
         "--name",
-        help="the enum's name; by default the term's name and Code",
+        help="the code list's name; by default the term's name and Code",
     )
     p_enums.add_argument(
         "--system",
@@ -962,41 +620,39 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PROJECT",
         help="the folder of the table files, when it isn't this one",
     )
-    p_enums.set_defaults(fn=cmd_bind_enums)
+    p_enums.set_defaults(fn=_bound(commands.bind_enums))
     p_pull = bind_sub.add_parser(
         "pull",
-        help="pin a release of an ontology's digest, and say what changed",
+        help="pin a release of a vocabulary, and say what changed",
         description=(
-            "Fetch an ontology's digest from a file, a URL, or by version "
-            "through [bind] releases; write it beside the one it replaces "
-            "and pin it in varda.toml; write the code lists again; and say "
-            "what the release changes. The model is not changed."
+            "Fetch a vocabulary's digest from a file, a URL, or by version "
+            "through vocabulary: releases:; write it beside the one it "
+            "replaces and pin it in varda.yaml; bring the code lists up to "
+            "date; and say what the release changes for these files."
         ),
     )
-    p_pull.add_argument(
-        "name", help="the name [bind] ontologies gives it (acme)"
-    )
+    p_pull.add_argument("name", help="the name it is pinned under (acme)")
     p_pull.add_argument(
         "source", help="a version (1.5.0), a digest file, or a URL"
     )
     p_pull.add_argument(
         "--model",
         metavar="PATH",
-        help="say which of this model's bindings the release changes",
+        help="the project's folder, when it isn't this one",
     )
-    p_pull.set_defaults(fn=cmd_bind_pull)
+    p_pull.set_defaults(fn=_bound(commands.bind_pull))
     p_fix = bind_sub.add_parser(
         "fix",
-        help="write the IRIs that replace retired ones the model binds",
+        help="write the terms that replace retired ones",
         description=(
-            "Write, in the model file and in [bind.enums], the IRI the "
-            "pinned digest gives for each renamed one the model still "
-            "binds. A deprecated term with one replacement is followed "
+            "Write the term the pinned vocabulary gives for each renamed "
+            "one the files still name. A deprecated term with one "
+            "replacement is followed "
             "with --replaced; one with several, or none, is listed. "
             "Comments and layout stay as they are."
         ),
     )
-    p_fix.add_argument("model", help="the model file to change")
+    p_fix.add_argument("model", help="the project's folder")
     p_fix.add_argument(
         "--replaced",
         action="store_true",
@@ -1007,13 +663,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="write nothing; exit 1 when there is something to write",
     )
-    p_fix.set_defaults(fn=cmd_bind_fix)
+    p_fix.set_defaults(fn=_bound(commands.bind_fix))
     p_suggest = bind_sub.add_parser(
         "suggest",
         help="propose bindings for what the model leaves unbound",
         description=(
             "Propose, for each table and column that binds nothing and "
-            "gives no reason (varda:unbound), what it means in the pinned "
+            "gives no reason not to, what it means in the pinned "
             "digests: by the relationship a foreign key's join follows, by "
             "name and synonym, and the identifier, label and description "
             "every table has; and which enums are a term's code list. Each "
@@ -1021,11 +677,11 @@ def build_parser() -> argparse.ArgumentParser:
             "--accept; comments and layout stay as they are."
         ),
     )
-    p_suggest.add_argument("model", help="the model file")
+    p_suggest.add_argument("model", help="the project's folder")
     p_suggest.add_argument(
         "--apply",
         action="store_true",
-        help="write every proposal into the model file",
+        help="write every proposal into the files",
     )
     p_suggest.add_argument(
         "--accept",
@@ -1033,7 +689,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TABLE[.COLUMN]",
         help="write this proposal; give it once for each",
     )
-    p_suggest.set_defaults(fn=cmd_bind_suggest)
+    p_suggest.set_defaults(fn=_bound(commands.bind_suggest))
 
     p_rules = sub.add_parser("rules", help="list conformance rules")
     p_rules.add_argument("-v", "--verbose", action="store_true")
@@ -1043,31 +699,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_ext.add_argument("name", nargs="?")
     p_ext.set_defaults(fn=cmd_ext)
 
-    p_map = sub.add_parser("importmap", help="print the LinkML import map")
-    p_map.add_argument(
-        "--json",
-        action="store_true",
-        help="print it as JSON, for a generator's --importmap",
-    )
-    p_map.set_defaults(fn=cmd_importmap)
-
     commands.add(sub)
     return parser
 
 
 def main(
-    argv: Sequence[str] | None = None, *, registry: Registry | None = None
+    argv: Sequence[str] | None = None,
+    *,
+    extensions: Sequence[Extension] = (),
 ) -> int:
     """Entry point.
 
-    ``registry`` replaces discovery outright, for a caller that has already
-    decided what is active — a test, or a tool embedding this one.
+    ``extensions`` are active besides those a project names, for a test or
+    a tool embedding this one.
     """
     args = build_parser().parse_args(argv)
-    args.registry = registry
-    if args.config is not None and not args.config.is_file():
-        print(f"no such file: {args.config}", file=sys.stderr)
-        return EXIT_USAGE
+    args.extensions = tuple(extensions)
     try:
         result: int = args.fn(args)
     except ExtensionError as exc:
@@ -1083,6 +730,9 @@ def main(
     except bind.BindError as exc:
         print(f"bind: {exc}", file=sys.stderr)
         return EXIT_FAIL
+    except (api.NotAProjectError, linkml.LinkmlMissingError) as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_USAGE
     except FileNotFoundError as exc:
         print(f"no such file: {exc.filename}", file=sys.stderr)
         return EXIT_USAGE

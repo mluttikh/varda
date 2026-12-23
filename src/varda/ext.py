@@ -1,8 +1,8 @@
 """The extension interface — the module a third party imports.
 
-An extension is one party's contribution to Varda: a namespace prefix, a
-LinkML profile declaring the annotations that prefix permits, and optionally
-a set of conformance rules, generators and claims. Varda itself is an
+An extension is one party's contribution to Varda: a name for its metadata,
+a file declaring the fields under that name, and a set of conformance rules,
+generators and claims, each of them optional. Varda itself is an
 instance of :class:`Extension` (see :mod:`varda.registry`), which is the
 test that this interface is real rather than a second-class bolt-on: if
 the core can be expressed through it, a third party is not working around
@@ -16,12 +16,12 @@ generator is given, and the shapes of :mod:`~varda.claims` a claim is built
 from. An extension imports this module and nothing else.
 
 The governing principle is **one party, one namespace; extensions add, they
-never redefine**. An extension may introduce annotations, enumerations and
-rules under its own prefix. It may not add a value to ``TableRole``, change
+never redefine**. An extension may introduce fields and rules under its own
+prefix. It may not add a value to ``TableRole``, change
 what ``semi_additive`` means, or replace a Varda generator — because every
 generator dispatches exhaustively on those closed vocabularies and raises on
 a value it cannot map. Widening one from outside turns that discipline into a
-fallback path. See the note above ``enums:`` in ``profile/varda.yaml``.
+fallback path.
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ from .snapshot import (
     UniqueKey,
     Unit,
 )
-from .vocabulary import Declared, Vocabulary
+from .vocabulary import Vocabulary
 
 if TYPE_CHECKING:
     import pathlib
@@ -84,7 +84,6 @@ __all__ = [
     "Column",
     "ColumnRole",
     "Context",
-    "Declared",
     "Determines",
     "Differs",
     "Distance",
@@ -402,11 +401,11 @@ class Options:
         return analysis.Placement(self.schema, self.imported)
 
 
-#: A value a generator's setting may hold: what a TOML scalar reads as.
+#: A value a generator's setting may hold: what a YAML scalar reads as.
 Setting = str | int | float | bool
 
 #: The types a generator may declare a setting as. Scalars only, because a
-#: setting is something a person writes on one line of `varda.toml`, and a
+#: setting is something a person writes on one line of `varda.yaml`, and a
 #: generator wanting structure has a model to read it from.
 SETTING_TYPES: tuple[type, ...] = (str, int, float, bool)
 
@@ -421,7 +420,7 @@ class Context:
     model — which is the property the whole generate-and-compare arrangement
     depends on.
 
-    ``settings`` is this generator's own table from ``varda.toml`` and no
+    ``settings`` is this generator's own entry from ``varda.yaml`` and no
     other generator's, read-only, holding only the keys the generator
     declares. A file is not a flag: it is committed beside the model and
     found from the model's directory, so ``generate`` and ``verify`` read
@@ -456,7 +455,7 @@ class Generator:
     it the run did not produce, so a hand-written file does not belong there.
 
     ``settings`` names the keys this generator reads from its
-    ``[generator.<name>]`` table in ``varda.toml``, and the type of each. A
+    ``generators:`` in ``varda.yaml``, and the type of each. A
     key the file gives and this does not declare is refused at load, as is
     a value of the wrong type.
     """
@@ -489,9 +488,8 @@ class Extension:
     """One party's contribution to Varda.
 
     The only required fields are ``name`` and ``prefix``. An extension that
-    declares nothing but a profile is legal and useful: it adds vocabulary
-    that ``varda check`` will then accept, which is the smallest thing an
-    organization typically wants.
+    declares nothing but fields is legal and useful: it gives several projects
+    the same metadata, asked for in the same words.
 
     ``eq=False`` because identity is the right comparison for a registered
     singleton, and ``rules`` holds a mutable :class:`RuleSet`.
@@ -501,22 +499,11 @@ class Extension:
     prefix: str
     version: str = "0"
 
-    #: Path to a LinkML schema declaring this extension's annotations. Its
-    #: `default_prefix` must equal `prefix` — the registry checks, because a
-    #: profile that declares annotations under a prefix nobody reads is a
-    #: vocabulary that silently never applies.
-    profile: pathlib.Path | None = None
-
-    #: Path to a LinkML schema a domain model may import by this
-    #: extension's prefix, or ``None`` where there is nothing to import.
-    #:
-    #: Separate from ``profile`` because the two are read by different
-    #: parties. The profile is *read*, by Varda, to learn what annotations
-    #: exist. This is *imported*, by a model, so that a range it names
-    #: resolves — and a LinkML import is a union, so anything declared here
-    #: appears in every generator's output for the importing model. Only an
-    #: extension declaring a *type* has something to put here.
-    types: pathlib.Path | None = None
+    #: Path to a YAML file declaring the metadata this extension adds to a
+    #: table and a column, in the language of a project's own ``fields/``
+    #: folder. In a table file its values are under ``prefix``, and
+    #: ``element.annotations.of(prefix)`` gives them to a rule.
+    fields: pathlib.Path | None = None
 
     #: Conformance rules. Every code must begin with `rule_tag`.
     rules: RuleSet | None = None

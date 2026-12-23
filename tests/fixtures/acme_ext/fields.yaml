@@ -1,0 +1,30 @@
+# What Acme needs on top of varda: which cost center owns a table, how long
+# its rows are kept, and how sensitive a column is.
+
+title: Acme
+help: How Acme runs its tables.
+
+table:
+  cost_center:
+    title: Cost center
+    required: true
+    help: The cost center that pays for this table's storage.
+  retention_days:
+    title: Retention
+    type: integer
+    help: How many days rows are kept before they are deleted.
+  strict_hierarchies:
+    title: Strict hierarchies
+    type: boolean
+    help: >-
+      Every level of this dimension's hierarchies names a member on its own, so
+      each sits under one parent. Varda does not claim that for a plain level.
+
+column:
+  sensitivity:
+    title: Sensitivity
+    help: Acme's data classification.
+    choices:
+      public: May leave Acme.
+      internal: Acme staff only.
+      restricted: Named access list only.

@@ -1,10 +1,10 @@
 """Following the vocabulary: what ``varda bind`` does with table files.
 
-What a digest says, and what replaces a retired term, is worked out where it
-is for a LinkML model (:mod:`varda.pin`, :mod:`varda.fix`, :mod:`varda.bind`,
-:mod:`varda.suggest`). Here is what differs: a term is written after
-``means:``, in one of many files, and a code list is a file of its own. A code
-list that means a term holds the codes the vocabulary has below that term.
+What a digest says, and what replaces a retired term, is worked out in
+:mod:`varda.bind`, :mod:`varda.pin`, :mod:`varda.fix` and
+:mod:`varda.suggest`. Here is what that does to the files: a term is written
+after ``means:``, and a code list is a file of its own. A code list that means
+a term holds the codes the vocabulary has below that term.
 """
 
 from __future__ import annotations
@@ -146,7 +146,7 @@ def propose(project: Project, chosen: Sequence[Suggestion]) -> Done:
         column = table.column(one.column) if table and one.column else None
         path = project.path_of(column) if column else ()
         if table is None or (one.column and not path):
-            out.left.append(f"{one.where}: {means(one)}")
+            out.left.append(f"{one.where}: {one.means}")
             continue
         rel = project.files[table.name]
         if rel not in wanted:
@@ -154,19 +154,11 @@ def propose(project: Project, chosen: Sequence[Suggestion]) -> Done:
             text = project.tables[rel].text
             wanted[rel] = source.parse(project.root / rel, text).data
         data = wanted[rel]
-        close = one.slot == "close_mappings"
-        _put(data, path, {"close": one.written} if close else one.written)
+        _put(data, path, {"close": one.written} if one.close else one.written)
         out.said.append(one.where)
     for rel, data in wanted.items():
         out.texts[rel] = editor.rewritten(project.tables[rel].text, data)
     return out
-
-
-def means(one: Suggestion) -> str:
-    """Write a proposal as a table file does."""
-    if one.slot == "close_mappings":
-        return f"means: {{close: {one.written}}}"
-    return f"means: {one.written}"
 
 
 def _put(data: dict[str, Any], path: Path, term: Any) -> None:
@@ -220,7 +212,7 @@ def codes(
     for rel, doc in project.codes.items():
         iri = _term_of(project, doc.data)
         # Most lists only say what they are about: nobody keeps codes there.
-        if iri is not None and _known(pinned, iri):
+        if iri is not None and pinned.codes_of(iri):
             _bring(project, rel, doc.text, doc.data, out)
     return out
 
@@ -270,7 +262,7 @@ def _synced(
     had: dict[str, Any] = dict(held) if isinstance(held, Mapping) else {}
     label = str(data["codes"])
     wanted = bind.CodeList(
-        label, pinned.curie(iri), system or _system(pinned, iri, set(had))
+        label, pinned.curie(iri), system or pinned.code_system(iri, set(had))
     )
     given = {c.code: c for c in bind.resolve(pinned.digests, wanted).codes}
     out = _Synced({})
@@ -327,30 +319,6 @@ def _meaning(
         return {**details, "means": term}
     out.left.append(f"{code} means {old}, and is the code of {term}")
     return details
-
-
-def _known(pinned: bind.Pinned, iri: str) -> dict[str, set[str]]:
-    """Collect the codes the vocabulary has for a term, by code system."""
-    out: dict[str, set[str]] = {}
-    group = pinned.kind(iri) == "group"
-    for term in pinned.members(iri) if group else pinned.below(iri):
-        found = pinned.find(term)
-        for one in found[1].get("notations", []) if found else ():
-            out.setdefault(one.get("system") or "", set()).add(str(one["code"]))
-    return out
-
-
-def _system(pinned: bind.Pinned, iri: str, codes: set[str]) -> str | None:
-    """Tell which code system a list is in by the codes it has.
-
-    A term may have a code in each of several. The one that holds most of
-    the list is meant; without such a one, resolving it says to choose.
-    """
-    known = _known(pinned, iri)
-    fits = sorted((len(held & codes), name) for name, held in known.items())
-    if len(fits) < 2 or fits[-1][0] == fits[-2][0]:  # noqa: PLR2004
-        return None
-    return fits[-1][1] or None
 
 
 def _listed(
@@ -449,11 +417,8 @@ def _is_fresh(project: Project, data: Mapping[str, Any]) -> bool:
     return not found.said and not found.left
 
 
-def _in_yaml(
-    text: str, name: str, written: str | None, relative: str
-) -> str | None:
+def _in_yaml(text: str, name: str, relative: str) -> str:
     """Point ``vocabulary: pinned:`` at a digest, for :func:`varda.pin.pull`."""
-    del written  # found by its name, not by what it was
     data = source.parse(pathlib.Path(), text).data
     vocabulary = data.get("vocabulary") or {}
     pinned = {**(vocabulary.get("pinned") or {}), name: relative}

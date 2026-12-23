@@ -1,22 +1,22 @@
 """``varda bind suggest``: propose bindings for what the model leaves unbound.
 
 The first tier of the link proposer: deterministic, offline, and with a
-reason for every proposal. It reads the model and the ontology digests
-``[bind]`` pins, and for each table and column that names nothing yet (and
-gave no reason not to, with ``varda:unbound``), looks for what it means:
+reason for every proposal. It reads the model and the pinned digests,
+and for each table and column that names nothing yet (and
+gave no reason not to), looks for what it means:
 
 - **A foreign key** joining a table whose rows are a class: the ontology's
   relationship from this table's class to that one. ``carrier_key`` in a
   table of Shipments, joining the Carriers, is *has carrier*.
 - **Names**, read as words (``total_gross_weight_kg`` is *total gross weight*,
   the unit left out): a table whose name is a class's is that class
-  (``class_uri``); one whose name is a term's, a synonym's or a search-only
+  (``means:``); one whose name is a term's, a synonym's or a search-only
   name's (``searchNames``: misspellings and other words people search with) is
-  about that term (``exact_mappings``); a table of ``… type`` lists kinds of a
+  about that term; a table of ``… type`` lists kinds of a
   term. A column whose name is a property's holds that property
-  (``slot_uri``), checked against the property's domain and its kind of value.
+  checked against the property's domain and its kind of value.
   A name with more in it than the ontology's — *total* gross weight, inventory
-  *snapshot* — is a close match (``close_mappings``).
+  *snapshot* — is a close match (``means: {close: …}``).
 - **What every table has**: a natural key is the row's identifier
   (``dcterms:identifier``), a ``…_name`` its label (``rdfs:label``), a
   ``…_description`` its description (``dcterms:description``).
@@ -27,11 +27,8 @@ gave no reason not to, with ``varda:unbound``), looks for what it means:
 It proposes only what it can name a reason for, and no retired entity: a
 draft is proposed, and the reason says it is one, but an approved entity
 that fits as well wins. A name that fits two things equally is left, for
-the data team (or the second, AI tier) to decide. Nothing is written
-until asked: ``--apply`` writes every proposal, ``--accept`` the ones
-named. The model file is edited as text, a line added per binding, so its
-comments and layout stay; each edit is read back, and one that doesn't
-parse as intended is not written.
+the data team (or the second, AI tier) to decide. Nothing is written until
+asked, by :mod:`varda.project.binding`.
 """
 
 from __future__ import annotations
@@ -40,13 +37,11 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-import yaml
-
 from . import bind
 from .snapshot import ColumnRole
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from .snapshot import Column, Model, Table
 
@@ -98,7 +93,7 @@ GENERIC = frozenset(
         "time", "flag", "text",
     }
 )  # fmt: skip
-#: A column's kind of value, by LinkML type and XSD datatype, to tell a
+#: A column's kind of value, by its type and the XSD datatype, to tell a
 #: number from a date: a property of dates is not a column of decimals.
 VALUE_KINDS = {
     "number": {
@@ -120,19 +115,20 @@ class Suggestion:
     table: str
     #: ``None`` for a table.
     column: str | None
-    #: ``class_uri``, ``slot_uri``, ``exact_mappings`` or ``close_mappings``.
-    slot: str
     iri: str
     #: How the model file would write it: a CURIE where a prefix fits.
     written: str
     #: ``"Carrier" (acmeo:Carrier)``.
     label: str
     why: str
+    #: Whether it is only close to what the table or column is.
+    close: bool = False
 
     @property
-    def said(self) -> str:
-        """Name the binding as a line of output: ``slot_uri acmeo:x``."""
-        return f"{self.slot} {self.written}"
+    def means(self) -> str:
+        """The line to write: ``means: acmeo:x``."""
+        term = f"{{close: {self.written}}}" if self.close else self.written
+        return f"means: {term}"
 
 
 @dataclass(frozen=True)
@@ -143,7 +139,7 @@ class CodeList:
     #: The first column holding it, as findings name it.
     where: str
     term: str
-    #: The term as ``[bind.enums]`` would name it: a CURIE.
+    #: The term as a file would name it: a CURIE.
     written: str
     label: str
     why: str
@@ -378,9 +374,10 @@ class Proposer:
         self,
         table: Table,
         column: Column | None,
-        slot: str,
         entity: Entity,
         why: str,
+        *,
+        close: bool = False,
     ) -> Suggestion:
         """Make a proposal for a table, or for one of its columns."""
         where = table.name if column is None else f"{table.name}.{column.name}"
@@ -388,11 +385,11 @@ class Proposer:
             where,
             table.name,
             None if column is None else column.name,
-            slot,
             entity.iri,
             _written(self.model, entity.iri),
             entity.label,
             why,
+            close,
         )
 
     # -- tables --------------------------------------------------------------
@@ -417,7 +414,7 @@ class Proposer:
             f"its name has {whose}, {' '.join(name)}, and more: "
             f"{extra}{entity.note}"
         )
-        return self.suggestion(table, None, "close_mappings", entity, why)
+        return self.suggestion(table, None, entity, why, close=True)
 
     def table_by_name(
         self, table: Table, subject: tuple[str, ...]
@@ -432,7 +429,7 @@ class Proposer:
             cls = one(self.index.named(name, ["class"]))
             if cls is not None:
                 why = f"its name is the class's: {said}{cls.note}"
-                return self.suggestion(table, None, "class_uri", cls, why)
+                return self.suggestion(table, None, cls, why)
             term = one(self.index.named(name, ["term"]))
             if term is not None:
                 modelled = one(
@@ -447,9 +444,7 @@ class Proposer:
                         f"its name is the term {term.name}'s, which the "
                         f"class {modelled.name} models{modelled.note}"
                     )
-                    return self.suggestion(
-                        table, None, "class_uri", modelled, why
-                    )
+                    return self.suggestion(table, None, modelled, why)
                 if name in term.search_only:
                     why = (
                         f"its name is a search-only name of the term "
@@ -457,7 +452,7 @@ class Proposer:
                     )
                 else:
                     why = f"its name is the term's: {said}{term.note}"
-                return self.suggestion(table, None, "exact_mappings", term, why)
+                return self.suggestion(table, None, term, why)
         if len(subject) > 1 and subject[-1] in KIND_WORDS:
             kinds = " ".join(subject[:-1])
             term = one(
@@ -473,7 +468,7 @@ class Proposer:
                     f"its rows are kinds of {kinds}, and the term has {n} "
                     f"below it{term.note}"
                 )
-                return self.suggestion(table, None, "exact_mappings", term, why)
+                return self.suggestion(table, None, term, why)
         return None
 
     def close(
@@ -567,7 +562,7 @@ class Proposer:
             + " or ".join(self.index.name(r) for r in chosen.raw["range"])
             + chosen.note
         )
-        return self.suggestion(table, column, "slot_uri", chosen, why)
+        return self.suggestion(table, column, chosen, why)
 
     def by_name(
         self, table: Table, column: Column, cls: tuple[str, bool] | None
@@ -607,9 +602,9 @@ class Proposer:
             if off is None:
                 said = " ".join(n)
                 why = f"its name is the property's: {said}{entity.note}"
-                return self.suggestion(table, column, "slot_uri", entity, why)
+                return self.suggestion(table, column, entity, why)
             why = f"its name is the property's, but {off}{entity.note}"
-            return self.suggestion(table, column, "close_mappings", entity, why)
+            return self.suggestion(table, column, entity, why, close=True)
         found = self.close(name, kinds)
         if found is None or not fit(found[0]):
             return None
@@ -619,7 +614,7 @@ class Proposer:
             f"its name has the property's, {' '.join(part)}, and more: "
             f"{extra}{entity.note}"
         )
-        return self.suggestion(table, column, "close_mappings", entity, why)
+        return self.suggestion(table, column, entity, why, close=True)
 
     def standard(self, table: Table, column: Column) -> Suggestion | None:
         """Propose the identifier, label or description every table has."""
@@ -662,15 +657,12 @@ class Proposer:
             entity = Entity(
                 iri, "datatype", {}, (), self.index.pinned.curie(iri)
             )
-        return self.suggestion(table, column, "slot_uri", entity, why)
+        return self.suggestion(table, column, entity, why)
 
     # -- code lists ----------------------------------------------------------
 
-    def code_lists(self, settings: bind.Settings | None) -> list[CodeList]:
+    def code_lists(self) -> list[CodeList]:
         """Find the enums whose values are the codes below one term."""
-        listed = (
-            {c.name for c in settings.enums} if settings is not None else set()
-        )
         lists: dict[str, set[str]] = {}
         for entity in self.index.entities.values():
             if entity.kind != "term":
@@ -686,11 +678,7 @@ class Proposer:
                 lists[entity.iri] = codes
         out = []
         for enum, column in bind.code_lists(self.model):
-            if (
-                enum.name in listed
-                or enum.uri is not None
-                or any(v.meaning for v in enum.values)
-            ):
+            if enum.uri is not None or any(v.meaning for v in enum.values):
                 continue
             values = {v.text for v in enum.values}
             fits = [
@@ -728,7 +716,7 @@ class Proposer:
 
     # -- all -----------------------------------------------------------------
 
-    def plan(self, settings: bind.Settings | None) -> Plan:
+    def plan(self) -> Plan:
         """Propose for every table and column asked, tables first."""
         for table in self.model.tables:
             iri = self.model.expand(table.uri) if table.uri else None
@@ -749,7 +737,7 @@ class Proposer:
                 left.append(table.name)
                 continue
             found.append(proposal)
-            if proposal.slot == "class_uri":
+            if self.index.pinned.kind(proposal.iri) == "class":
                 self.classes[table.name] = (proposal.iri, True)
         for column in (c for t in tables for c in t.columns if _asked(c)):
             proposal = self.column(column.table, column)
@@ -759,172 +747,22 @@ class Proposer:
                 left.append(str(column))
         order = {t.name: i for i, t in enumerate(self.model.tables)}
         found.sort(key=lambda s: (order.get(s.table, 0), s.column is not None))
-        return Plan(tuple(found), tuple(self.code_lists(settings)), tuple(left))
+        return Plan(tuple(found), tuple(self.code_lists()), tuple(left))
 
 
 def _asked(column: Column) -> bool:
     """Say whether a column wants a proposal: asked, unbound, no reason."""
     return (
-        bind.column_asked(column)
+        column.role not in bind.MACHINERY
+        and column.table.unbound is None
         and column.unbound is None
         and not bind.column_bound(column)
     )
 
 
-def plan(model: Model, settings: bind.Settings | None) -> Plan:
+def plan(model: Model) -> Plan:
     """Work out what to propose for a model bound to pinned digests."""
     pinned = model.registry.pinned
     if pinned is None:
         return Plan((), (), ())
-    return Proposer(model, pinned).plan(settings)
-
-
-# ---------------------------------------------------------------------------
-# Writing
-# ---------------------------------------------------------------------------
-
-_KEY = re.compile(r"(\s*)([A-Za-z_][\w:.-]*)\s*:(.*)")
-
-
-def _indent(line: str) -> int:
-    return len(line) - len(line.lstrip(" "))
-
-
-def _content(line: str) -> bool:
-    """Say whether a line holds YAML, not only a comment or nothing."""
-    stripped = line.strip()
-    return bool(stripped) and not stripped.startswith("#")
-
-
-def _end(lines: Sequence[str], start: int) -> int:
-    """Find the line after the block whose key is on line ``start``."""
-    indent = _indent(lines[start])
-    for i in range(start + 1, len(lines)):
-        if _content(lines[i]) and _indent(lines[i]) <= indent:
-            return i
-    return len(lines)
-
-
-def _children(lines: Sequence[str], start: int) -> Iterator[tuple[int, str]]:
-    """List each key right inside the block on line ``start``, and its line."""
-    end = _end(lines, start)
-    inner = next(
-        (_indent(x) for x in lines[start + 1 : end] if _content(x)), None
-    )
-    if inner is None:
-        return
-    for i in range(start + 1, end):
-        match = _KEY.fullmatch(lines[i].rstrip("\n"))
-        if match and _content(lines[i]) and len(match.group(1)) == inner:
-            yield i, match.group(2)
-
-
-def _find(lines: Sequence[str], start: int, key: str) -> int | None:
-    """Find the line of ``key`` right inside the block on line ``start``.
-
-    Only a key that opens a block of its own (nothing after the colon but a
-    comment): an inline mapping, ``x: {range: y}``, can't take a line.
-    """
-    for i, name in _children(lines, start):
-        if name == key:
-            rest = _KEY.fullmatch(lines[i].rstrip("\n"))
-            tail = rest.group(3).strip() if rest else ""
-            return i if not tail or tail.startswith("#") else None
-    return None
-
-
-def _top(lines: Sequence[str], key: str) -> int | None:
-    for i, line in enumerate(lines):
-        match = _KEY.fullmatch(line.rstrip("\n"))
-        if match and not match.group(1) and match.group(2) == key:
-            tail = match.group(3).strip()
-            return i if not tail or tail.startswith("#") else None
-    return None
-
-
-def _insert(text: str, suggestion: Suggestion) -> str | None:
-    """Add a suggestion's line to the model file's text, or ``None``."""
-    lines = text.splitlines(keepends=True)
-    at = _top(lines, "classes")
-    at = _find(lines, at, suggestion.table) if at is not None else None
-    if at is not None and suggestion.column is not None:
-        at = _find(lines, at, "attributes")
-        at = _find(lines, at, suggestion.column) if at is not None else None
-    if at is None:
-        return None
-    keys = list(_children(lines, at))
-    if not keys:
-        return None
-    if any(name == suggestion.slot for _, name in keys):
-        return None
-    after = at + 1
-    for i, name in keys:  # after a title, description or aliases at the top
-        if name not in ("title", "description", "aliases"):
-            break
-        after = _end(lines, i)
-    indent = " " * _indent(lines[keys[0][0]])
-    value = (
-        suggestion.written
-        if suggestion.slot.endswith("_uri")
-        else f"[{suggestion.written}]"
-    )
-    newline = "\r\n" if lines[at].endswith("\r\n") else "\n"
-    lines.insert(after, f"{indent}{suggestion.slot}: {value}{newline}")
-    return "".join(lines)
-
-
-def _placed(data: Any, suggestion: Suggestion) -> Any:
-    """Read back, from the parsed file, what a suggestion's slot holds."""
-    try:
-        element = data["classes"][suggestion.table]
-        if suggestion.column is not None:
-            element = element["attributes"][suggestion.column]
-        return element.get(suggestion.slot)
-    except (KeyError, TypeError, AttributeError):
-        return None
-
-
-def _without(data: Any, suggestion: Suggestion) -> Any:
-    element = data["classes"][suggestion.table]
-    if suggestion.column is not None:
-        element = element["attributes"][suggestion.column]
-    element.pop(suggestion.slot, None)
-    return data
-
-
-def apply(
-    text: str, suggestions: Iterable[Suggestion]
-) -> tuple[str, tuple[Suggestion, ...], tuple[Suggestion, ...]]:
-    """Write suggestions into a model file's text.
-
-    Returns the text, the suggestions written, and those that could not be:
-    an element written in another file, as an inline mapping, or one whose
-    edit would not read back as exactly that one binding added.
-    """
-    written: list[Suggestion] = []
-    left: list[Suggestion] = []
-    before = yaml.safe_load(text)
-    for suggestion in suggestions:
-        edited = _insert(text, suggestion)
-        if edited is None:
-            left.append(suggestion)
-            continue
-        try:
-            data = yaml.safe_load(edited)
-        except yaml.YAMLError:
-            left.append(suggestion)
-            continue
-        want = (
-            suggestion.written
-            if suggestion.slot.endswith("_uri")
-            else [suggestion.written]
-        )
-        if (
-            _placed(data, suggestion) != want
-            or _without(data, suggestion) != before
-        ):
-            left.append(suggestion)
-            continue
-        text, before = edited, yaml.safe_load(edited)
-        written.append(suggestion)
-    return text, tuple(written), tuple(left)
+    return Proposer(model, pinned).plan()

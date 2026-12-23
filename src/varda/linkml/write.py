@@ -11,7 +11,28 @@ import re
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from varda import _linkml, analysis
+from varda import analysis
+from varda.project import source
+from varda.project.fields import (
+    COLUMNS,
+    DATATYPES,
+    NAME,
+    UNIT_KEYS,
+    VERSIONED,
+    WORD,
+)
+from varda.project.reader import (
+    ADDITIVITY,
+    FACT_TYPES,
+    NAMING,
+    REASONS,
+    ROLES,
+    SCD_TYPES,
+    VERSIONED_BY,
+    VERSIONS,
+    link_column,
+    snake,
+)
 from varda.snapshot import (
     Additivity,
     Column,
@@ -24,26 +45,15 @@ from varda.snapshot import (
     Unit,
 )
 
-from . import source
-from .fields import COLUMNS, DATATYPES, NAME, UNIT_KEYS, VERSIONED, WORD
-from .reader import (
-    ADDITIVITY,
-    FACT_TYPES,
-    NAMING,
-    REASONS,
-    ROLES,
-    SCD_TYPES,
-    VERSIONED_BY,
-    VERSIONS,
-    link_column,
-    snake,
-)
+from . import read
 
 if TYPE_CHECKING:
     import pathlib
     from collections.abc import Mapping
 
     from varda.snapshot import Model
+
+    from .settings import Settings
 
 _PREFIX = re.compile(
     r"^((Dim|Fct|Fact|Bridge|Dimension)(?=[A-Z])|(dim|fct|fact|bridge)_)"
@@ -77,14 +87,17 @@ _CARRIED = frozenset(
 )
 
 
-def convert(model: Model) -> tuple[dict[str, str], list[str]]:
+def convert(
+    model: Model, settings: Settings
+) -> tuple[dict[str, str], list[str]]:
     """Write a model as table files: the files, and what was left behind."""
-    return _Converter(model).run()
+    return _Converter(model, settings).run()
 
 
 class _Converter:
-    def __init__(self, model: Model) -> None:
+    def __init__(self, model: Model, settings: Settings) -> None:
         self.model = model
+        self.settings = settings
         self.left: list[str] = []
         self.files: dict[str, str] = {}
         self.names = _distinct(
@@ -102,8 +115,8 @@ class _Converter:
         for table in self.model.tables:
             name = snake(self.names[table.name])
             self._write(f"tables/{name}.yaml", self._table(table))
-        for ext in self.model.registry.config.data.get("extension", []):
-            self._fields(str(ext.get("prefix")))
+        for prefix, profile in self.settings.profiles.items():
+            self._fields(prefix, profile)
         for enum in self.model.enums:
             name = self.enums[enum.name]
             self._write(f"codes/{snake(name)}.yaml", self._codes(enum, name))
@@ -123,21 +136,16 @@ class _Converter:
             rel, twice = f"{stem}_{twice}.yaml", twice + 1
         self.files[rel] = source.write(data)
 
-    def _fields(self, prefix: str) -> None:
+    def _fields(self, prefix: str, profile: pathlib.Path) -> None:
         """Turn a profile ``varda.toml`` names into a file of ``fields/``."""
-        ext = next(
-            e for e in self.model.registry.extensions if e.prefix == prefix
-        )
-        if ext.profile is None:
-            return
-        view = _linkml.schema(ext.profile)
+        view = read.schema(profile)
         out: dict[str, Any] = {}
         if view.schema.title:
             out["title"] = str(view.schema.title)
         if view.schema.description:
             out["help"] = " ".join(str(view.schema.description).split())
         for cls in view.schema.classes.values():
-            part = _linkml.text(cls, f"{prefix}:applies_to")
+            part = read.text(cls, f"{prefix}:applies_to")
             if part not in {"table", "column"}:
                 continue
             fields = out.setdefault(part, {})
@@ -177,6 +185,9 @@ class _Converter:
         out: dict[str, Any] = {"name": model.name}
         if model.title:
             out["title"] = model.title
+        said = read.description(model.source)
+        if said:
+            out["description"] = said
         out["iri"] = model.schema_id
         if model.version:
             out["version"] = model.version
@@ -185,7 +196,7 @@ class _Converter:
             out["prefixes"] = {p: model.prefixes[p] for p in sorted(used)}
         if self.types:
             out["types"] = self.types
-        bound = model.registry.bind
+        bound = self.settings.bind
         if bound is not None:
             vocabulary = {
                 "pinned": {
@@ -200,7 +211,7 @@ class _Converter:
                 "off": (),
                 "tables": ("table",),
                 "columns": ("table", *COLUMNS.values(), "measures"),
-            }[bound.require]
+            }[(self.settings.data.get("bind") or {}).get("require", "tables")]
             if asked:
                 out["requirements"] = {
                     part: {"means": "recommended"} for part in asked
@@ -210,14 +221,19 @@ class _Converter:
 
     def _run(self) -> dict[str, Any]:
         """Carry what ``varda.toml`` says of a run."""
-        said = self.model.registry.config.data
+        said = self.settings.data
         rules = {
-            "skip": list(said.get("exempt") or []),
-            "severity": dict(said.get("severity") or {}),
+            "skip": [c for c in said.get("exempt") or [] if self._rule(c)],
+            "severity": {
+                c: level
+                for c, level in (said.get("severity") or {}).items()
+                if self._rule(c)
+            },
         }
         out = {
             "options": said.get("options"),
             "output": said.get("output"),
+            "generators": said.get("generator"),
             "extensions": said.get("extensions"),
             "rules": {k: v for k, v in rules.items() if v},
         }
@@ -226,12 +242,17 @@ class _Converter:
                 "changed: the paths of [output] in varda.toml now start at "
                 "the folder varda.yaml is in"
             )
-        if said.get("generator"):
-            self.left.append(
-                "left behind: [generator] in varda.toml, the settings of an "
-                "extension's generator"
-            )
         return {k: v for k, v in out.items() if v}
+
+    def _rule(self, code: str) -> bool:
+        """Say whether a rule is still there, and name one that is not."""
+        found = self.model.registry.rule(str(code)) is not None
+        if not found:
+            self.left.append(
+                f"left behind: what varda.toml says of the rule {code}, which "
+                "is no rule any more"
+            )
+        return found
 
     def _pinned(self, path: pathlib.Path) -> str:
         """Copy a pinned digest into the project; return where it is."""
@@ -536,7 +557,10 @@ class _Converter:
         self, annotations: Mapping[str, Any], where: str, out: dict[str, Any]
     ) -> None:
         """Carry an extension's values into the group its field file names."""
-        known = self.model.registry.vocabulary.prefixes
+        known = {
+            *self.settings.profiles,
+            *self.model.registry.vocabulary.groups,
+        }
         for tag, value in annotations.items():
             prefix, _, name = tag.partition(":")
             if tag in _CARRIED:
@@ -545,6 +569,15 @@ class _Converter:
                 self.left.append(
                     f"left behind: {tag} on {where}, which no extension "
                     "declares"
+                )
+                continue
+            if isinstance(value, dict) or (
+                isinstance(value, list)
+                and any(isinstance(v, dict) for v in value)
+            ):
+                self.left.append(
+                    f"left behind: {tag} on {where}, which holds fields of "
+                    "its own"
                 )
                 continue
             out.setdefault(prefix, {})[name] = value

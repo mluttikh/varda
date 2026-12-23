@@ -1,0 +1,29 @@
+dimension: Product
+description: >-
+  Loaded from two sources that identify a product differently: one supplies a
+  barcode, the other a supplier's own part number. Neither is present on every
+  row, so the uniqueness is two constraints rather than one.
+scd_type: 2
+alternate_keys:
+  by_barcode:
+    columns: [gtin]
+    description: Rows from the sources that supply a barcode.
+  by_supplier_part:
+    columns: [supplier_code, supplier_part]
+    description: Rows from the sources that identify a part by supplier.
+version_columns: [valid_from, is_current]
+attributes:
+  gtin:
+    type: text(14)
+    description: Global Trade Item Number. Absent for unbarcoded lines.
+  supplier_code:
+    type: text(20)
+    description: Absent for lines sourced through a barcode feed.
+  supplier_part: text(40)
+  brand: text(60)
+  product_name: text(120)
+hierarchies:
+  merchandise:
+    # Two products may share a name; `by` says what tells them apart.
+    path: brand > product_name by gtin
+    description: How the buying team rolls products up.

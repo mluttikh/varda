@@ -18,7 +18,7 @@ check. A flag is read as `CAST(flag AS INTEGER) = 1`, the one spelling of
 "is true" that a `BIT` and a `BOOLEAN` share.
 
 **Only what the model claims.** A version period is closed at its start and
-open at its end, as the profile says, so a period ending where it starts is
+open at its end, as the format says, so a period ending where it starts is
 in force for no instant at all, and two versions overlap when one starts
 before the other ends. The current row is checked only where a flag says
 which one it is: a window whose open end is a far-future sentinel has no

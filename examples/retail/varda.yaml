@@ -1,0 +1,8 @@
+name: retail
+title: A retail star schema
+description: >-
+  A worked example exercising every part of the Varda core: two facts of
+  different temporal shapes, four dimensions across three slowly-changing types,
+  a degenerate dimension, a bridge resolving a many-to-many, and one measure of
+  each additivity class.
+iri: https://example.org/retail

@@ -5,23 +5,27 @@ layout: a section per property the design depends on. The largest section is
 extension validation, because those are the failures that are unfixable once
 somebody has shipped a model against them.
 
-That arrangement is worth keeping and stopped being visible. At four thousand
-lines the sections are the index, so they are listed here — a banner rule is
-one of these, and `# --- name ---` is a subsection of the banner above it,
-never a section in its own right.
+The rules and the generators read a model and not a file, so most models here
+are a few lines of LinkML in a dict, read the way `varda convert` reads them:
+it is terse, and it can say what a table file would refuse. What the files
+themselves say, and everything around them, is in `test_project.py`.
+
+At this size the sections are the index, so they are listed here — a banner
+rule is one of these, and `# --- name ---` is a subsection of the banner above
+it, never a section in its own right.
 
     Helpers
     The model layer
-    Rules — one per rule, named for the failure it catches
+    Rules — one test per rule, naming the failure it is meant to catch
     The rule set itself
     The registry and the extension mechanism
-    Extension validation — unfixable once somebody has shipped against it
+    Extension validation — the failures that cannot be undone once shipped
     Generation
+    verify
     The command line
-    varda.toml — the extension route that needs no Python at all
+    The command line, on a project
     Distribution — the routes a shipped extension takes
     The namespace — the one identifier that can never change
-    Versioning columns
     Hierarchies — the named paths a dimension is drilled down
     Bridges, and the annotations that carry structure
     Identity — what makes two rows the same thing
@@ -29,15 +33,26 @@ never a section in its own right.
     Dialects — the spellings the one model comes out in
     Types — what a column says it holds
     Constraints — how much the database is asked to police
-    Interop — the claim that a Varda model is an ordinary LinkML schema
     SQLAlchemy — the same model as objects, checked against the DDL
     Portability — what only breaks on somebody else's machine
     The public boundary — what an extension is entitled to import
     Rules that raise — somebody else's code failing inside this one
+    Less repetition — a foreign key's role, a table's default additivity
+    Bounds — a minimum and a maximum, on numbers
+    --checks — a CHECK apart from the level
+    Column order — as written, or by rank
     Imports — when a model is more than one file
+    Imported tables that are already somewhere else
+    The interface — the snapshot, the registry, and Varda as a library
     Directories — output whose file names come from the model
-    Settings — what a generator reads from varda.toml
+    Output — where varda.yaml puts each artifact
+    options: — the run's options, in the file both commands read
+    Settings — what a generator reads from varda.yaml
+    Annotations on an enum and its values
+    Enum storage — text with a check, or a type of its own
+    No schema — every name the connection's default schema's
     Binding — the ontology a model is bound to
+    Binding — proposals for what the model leaves unbound
 """
 
 from __future__ import annotations
@@ -54,7 +69,6 @@ import re
 import shutil
 import subprocess
 import textwrap
-import warnings
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -63,7 +77,6 @@ import pytest
 import sqlalchemy as sa
 import sqlglot
 import yaml
-from linkml_runtime.utils.schemaview import SchemaView
 from sqlalchemy.dialects import mssql as sa_mssql
 from sqlalchemy.dialects import postgresql as sa_postgresql
 from sqlalchemy.schema import CreateSequence, CreateTable
@@ -80,6 +93,7 @@ from varda import (
     gen_docs,
     gen_sql,
     gen_sqlalchemy,
+    project,
     registry,
 )
 from varda import bind as bind_module
@@ -87,7 +101,6 @@ from varda import claims as varda_claims
 from varda import ext as ext_module
 from varda import fix as fix_module
 from varda import pin as pin_module
-from varda import snapshot as varda_snapshot
 from varda import suggest as suggest_module
 from varda.analysis import physical_name
 from varda.ext import (
@@ -110,20 +123,20 @@ from varda.gen_docs import generate as generate_docs
 from varda.gen_expectations import generate as generate_expectations
 from varda.gen_sql import GenerationError
 from varda.gen_sql import generate as generate_sql
-from varda.registry import PROFILE, TYPES, Config, Registry
-from varda.rules import REPORTED_ELSEWHERE
-from varda.snapshot import Enumeration, PermissibleValue, Place, table_of
+from varda.linkml import read as linkml_read
+from varda.linkml.settings import TYPES
+from varda.registry import Config, Registry
 
 if TYPE_CHECKING:
-    import enum as enum_module
     from collections.abc import Iterator, Sequence
 
     from varda.vocabulary import Vocabulary
 
 ROOT = pathlib.Path(__file__).parents[1]
 EXAMPLES = ROOT / "examples"
-RETAIL = EXAMPLES / "retail.yaml"
-SNOWFLAKE = EXAMPLES / "snowflake.yaml"
+RETAIL = EXAMPLES / "retail"
+LINKML_RETAIL = ROOT / "tests" / "fixtures" / "linkml" / "retail.yaml"
+SNOWFLAKE = EXAMPLES / "snowflake"
 
 
 # ---------------------------------------------------------------------------
@@ -164,13 +177,36 @@ def build(
     path = tmp_path / "t.yaml"
     path.write_text(yaml.safe_dump(schema), encoding="utf-8")
     if registry is not None:
-        return api.load(path, registry)
+        return read(path, registry)
     return load(path, *extensions)
 
 
+def configured(tmp_path: pathlib.Path, body: str) -> pathlib.Path:
+    """Copy the retail project, with ``body`` added to its varda.yaml."""
+    root = tmp_path / "retail"
+    shutil.rmtree(root, ignore_errors=True)
+    shutil.copytree(RETAIL, root)
+    with (root / "varda.yaml").open("a", encoding="utf-8") as file:
+        file.write(textwrap.dedent(body).strip() + "\n")
+    return root
+
+
+def config(tmp_path: pathlib.Path, body: str) -> Config:
+    """Read settings, as a project of ``tmp_path`` hands them on."""
+    return Config(tmp_path / "varda.yaml", yaml.safe_load(body) or {})
+
+
 def load(path: pathlib.Path, *extensions: Extension) -> Model:
-    """Load a model under Varda plus exactly ``extensions``."""
-    return api.load(path, Registry.of(*extensions))
+    """Load a project, or a LinkML description of a model."""
+    if project.is_project(path):
+        return api.load(path, extensions)
+    return read(path, Registry.of(*extensions))
+
+
+def read(path: pathlib.Path, registry: Registry) -> Model:
+    """Read a model described in LinkML, as `varda convert` does."""
+    importmap = {"varda": str(TYPES.with_suffix(""))}
+    return linkml_read.read(path, registry, importmap)
 
 
 def findings(model: Model, **kwargs: Any) -> list[Issue]:
@@ -340,7 +376,7 @@ def test_columns_include_inherited(tmp_path: pathlib.Path) -> None:
 def test_a_model_may_import_the_profile(tmp_path: pathlib.Path) -> None:
     """`imports: - varda` resolves and changes nothing about the model.
 
-    The reason `varda importmap` exists. A profile is an ordinary LinkML
+    What `varda convert` reads still says so. A profile is an ordinary LinkML
     schema, so importing it brings its classes into the model's view — and
     the classes declaring the vocabulary must not become tables. Checked
     end to end rather than against `is_model_object` alone, because the
@@ -382,170 +418,6 @@ def test_a_class_declaring_vocabulary_is_not_a_table(
 # ---------------------------------------------------------------------------
 
 
-def test_v001_unknown_annotation(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {
-            "DimThing": dimension(
-                annotations={"varda:role": "DIMENSION", "varda:grian": "x"}
-            )
-        },
-    )
-    assert "V001" in codes(model)
-
-
-def test_v001_message_names_the_profile(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {
-            "DimThing": dimension(
-                annotations={"varda:role": "DIMENSION", "varda:nope": "x"}
-            )
-        },
-    )
-    found = [f for f in findings(model) if f.code == "V001"]
-    assert "varda.yaml" in found[0].message
-
-
-def test_v002_bad_enum_value(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {"DimThing": dimension(annotations={"varda:role": "dimenson"})},
-    )
-    found = [f for f in findings(model) if f.code == "V002"]
-    assert found
-    assert "TableRole" in found[0].message
-
-
-def test_v003_unknown_prefix(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {
-            "DimThing": dimension(
-                annotations={"varda:role": "DIMENSION", "nope:thing": "x"}
-            )
-        },
-    )
-    found = [f for f in findings(model) if f.code == "V003"]
-    assert found
-    assert found[0].severity == "warning"
-
-
-def test_v003_is_not_an_error() -> None:
-    """A model annotated by an uninstalled extension is still portable.
-
-    Erroring here would mean a model could only be read on machines with
-    every contributing extension installed, which defeats the purpose of
-    annotations being inert to tools that do not understand them.
-    """
-    v003 = Registry.of().rule("V003")
-    assert v003 is not None
-    assert v003.severity == "warning"
-
-
-def _instantiating(
-    tmp_path: pathlib.Path, table: str | None = None, column: str | None = None
-) -> Model:
-    """Build a dimension declaring the given `instantiates`, if any."""
-    cls = dimension()
-    if table is not None:
-        cls["instantiates"] = [table]
-    if column is not None:
-        cls["attributes"]["d_key"]["instantiates"] = [column]
-    return build(tmp_path, {"DimThing": cls})
-
-
-def test_v005_the_right_metaclass_passes(tmp_path: pathlib.Path) -> None:
-    """The declaration Varda's own examples carry.
-
-    `instantiates` is LinkML's metaslot for exactly the relationship the
-    profile already describes from the other side with `varda:applies_to`:
-    a class whose attributes are the annotation keys legal on an element.
-    Varda built that mechanism before declaring it; this is the declaration.
-    """
-    model = _instantiating(
-        tmp_path, "varda:TableAnnotations", "varda:ColumnAnnotations"
-    )
-    assert "V005" not in codes(model)
-
-
-def test_v005_is_optional(tmp_path: pathlib.Path) -> None:
-    """Silence is not a finding.
-
-    Every annotated column is governed by the same class, so the
-    declaration restates what the annotations imply and Varda needs none of
-    it. Requiring it would put a constant on forty-two columns of
-    `retail.yaml` to say something the next line already says.
-    """
-    assert "V005" not in codes(_instantiating(tmp_path))
-
-
-def test_v005_a_metaclass_for_the_other_kind(tmp_path: pathlib.Path) -> None:
-    """The failure worth catching: a declaration that reads correctly.
-
-    `varda:ColumnAnnotations` on a class is a real name, spelled right, in
-    an active profile — everything except true. Nothing else in the file
-    would report it.
-    """
-    model = _instantiating(
-        tmp_path, "varda:ColumnAnnotations", "varda:TableAnnotations"
-    )
-    found = [f for f in findings(model) if f.code == "V005"]
-    assert len(found) == 2
-    assert "governs a column and this is a table" in found[0].message
-
-
-def test_v005_an_unknown_metaclass(tmp_path: pathlib.Path) -> None:
-    model = _instantiating(tmp_path, "varda:NoSuchThing")
-    found = [f for f in findings(model) if f.code == "V005"]
-    assert len(found) == 1
-    assert "no active profile declares" in found[0].message
-
-
-def test_v005_a_bare_name_names_nothing(tmp_path: pathlib.Path) -> None:
-    """An annotation class belongs to the extension that declares it.
-
-    A bare `TableAnnotations` says nothing about whose, and resolving it
-    against the union of everybody's vocabulary is the collision V001
-    already refuses to make.
-    """
-    found = [
-        f
-        for f in findings(_instantiating(tmp_path, "TableAnnotations"))
-        if f.code == "V005"
-    ]
-    assert len(found) == 1
-
-
-def test_governs_is_the_inverse_of_applies_to() -> None:
-    """One relationship, read from both ends, against the shipped profile."""
-    assert vocabulary().governs("varda:TableAnnotations") == "table"
-    assert vocabulary().governs("varda:ColumnAnnotations") == "column"
-    assert vocabulary().governs("varda:Hierarchy") is None
-    assert vocabulary().governs("TableAnnotations") is None
-
-
-def test_v101_table_without_role(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {
-            "Thing": {
-                "annotations": {
-                    "varda:grain_statement": "one row per thing here"
-                }
-            }
-        },
-    )
-    assert "V101" in codes(model)
-
-
-def test_v102_column_without_role(tmp_path: pathlib.Path) -> None:
-    table = dimension()
-    table["attributes"]["stray"] = {"range": "string"}
-    model = build(tmp_path, {"DimThing": table})
-    assert "V102" in codes(model)
-
-
 def _fact(**annotations: Any) -> dict[str, Any]:
     """Build a fact with one foreign key and one degenerate dimension.
 
@@ -575,54 +447,6 @@ def _fact(**annotations: Any) -> dict[str, Any]:
     }
 
 
-def test_v103_fact_without_grain(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {
-            "FctX": _fact(**{"varda:grain_statement": "one row per ticket"}),
-            "DimThing": dimension(),
-        },
-    )
-    assert "V201" in codes(model)
-
-
-def test_v104_fact_without_grain_statement(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {"FctX": _fact(**{"varda:grain": ["d_key"]}), "DimThing": dimension()},
-    )
-    assert "V202" in codes(model)
-
-
-def test_v104_grain_statement_is_a_phrase(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {
-            "FctX": _fact(
-                **{"varda:grain": ["d_key"], "varda:grain_statement": "daily"}
-            ),
-            "DimThing": dimension(),
-        },
-    )
-    assert "V202" in codes(model)
-
-
-def test_v114_grain_names_a_missing_column(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {
-            "FctX": _fact(
-                **{
-                    "varda:grain": ["d_key", "nonesuch"],
-                    "varda:grain_statement": "one row per thing per other",
-                }
-            ),
-            "DimThing": dimension(),
-        },
-    )
-    assert "V203" in codes(model)
-
-
 def test_v115_grain_cannot_be_built_from_a_measure(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -650,7 +474,7 @@ def test_v115_grain_cannot_be_built_from_a_measure(
 def test_a_well_formed_grain_is_quiet(tmp_path: pathlib.Path) -> None:
     """The grain rules stay silent on a fact that declares both halves.
 
-    Worth asserting explicitly: six rules now read the grain, and a suite
+    Worth asserting explicitly: rules read the grain, and a suite
     that only ever checks that they fire cannot tell an alert validator from
     a noisy one.
     """
@@ -659,7 +483,7 @@ def test_a_well_formed_grain_is_quiet(tmp_path: pathlib.Path) -> None:
         {"FctX": _required_grain(), "DimThing": dimension()},
     )
     fired = codes(model)
-    assert not fired & {"V201", "V202", "V203", "V204", "V207"}
+    assert not fired & {"V204", "V207"}
 
 
 def _required_grain() -> dict[str, Any]:
@@ -688,7 +512,7 @@ def test_v207_a_grain_column_that_may_be_absent(
 
 
 def test_v207_reads_a_bridge_grain_too(tmp_path: pathlib.Path) -> None:
-    """A grain is wrong wherever it appears, as V203 already holds."""
+    """A grain is wrong wherever it appears."""
     bridge = {
         "annotations": {
             "varda:role": "BRIDGE",
@@ -730,36 +554,6 @@ def test_a_nullable_grain_does_not_hold(tmp_path: pathlib.Path) -> None:
     assert kept == (3,)
 
 
-def test_v105_dimension_without_surrogate_key(
-    tmp_path: pathlib.Path,
-) -> None:
-    table = dimension()
-    del table["attributes"]["d_key"]
-    model = build(tmp_path, {"DimThing": table})
-    assert "V301" in codes(model)
-
-
-def test_v105_dimension_with_two_surrogate_keys(
-    tmp_path: pathlib.Path,
-) -> None:
-    table = dimension()
-    table["attributes"]["other_key"] = {
-        "range": "integer",
-        "annotations": {"varda:role": "SURROGATE_KEY"},
-    }
-    model = build(tmp_path, {"DimThing": table})
-    found = [f for f in findings(model) if f.code == "V301"]
-    assert found
-    assert "found 2" in found[0].message
-
-
-def test_v106_dimension_without_natural_key(tmp_path: pathlib.Path) -> None:
-    table = dimension()
-    del table["attributes"]["d_id"]
-    model = build(tmp_path, {"DimThing": table})
-    assert "V302" in codes(model)
-
-
 def test_v107_fact_without_foreign_key(tmp_path: pathlib.Path) -> None:
     model = build(
         tmp_path,
@@ -783,51 +577,6 @@ def test_v107_fact_without_foreign_key(tmp_path: pathlib.Path) -> None:
         },
     )
     assert "V401" in codes(model)
-
-
-def test_v108_foreign_key_without_target(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {
-            "FctX": {
-                "annotations": {
-                    "varda:role": "FACT",
-                    "varda:grain_statement": "one row per thing that happened",
-                },
-                "attributes": {
-                    "d_key": {
-                        "range": "integer",
-                        "annotations": {"varda:role": "FOREIGN_KEY"},
-                    }
-                },
-            }
-        },
-    )
-    assert "V402" in codes(model)
-
-
-def test_v109_foreign_key_target_missing(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {
-            "FctX": {
-                "annotations": {
-                    "varda:role": "FACT",
-                    "varda:grain_statement": "one row per thing that happened",
-                },
-                "attributes": {
-                    "d_key": {
-                        "range": "integer",
-                        "annotations": {
-                            "varda:role": "FOREIGN_KEY",
-                            "varda:references": "DimGhost",
-                        },
-                    }
-                },
-            }
-        },
-    )
-    assert "V403" in codes(model)
 
 
 def test_v110_foreign_key_points_at_a_fact(tmp_path: pathlib.Path) -> None:
@@ -943,7 +692,7 @@ def test_a_reference_to_a_bridge_generates_nothing(
 ) -> None:
     """Why V406 exists: every generator drops the reference without a word.
 
-    V404 permits it and V103 keeps a surrogate key off the bridge, so it
+    V404 permits it and a bridge has no surrogate key, so it
     passed `--strict` and emitted no constraint and no orphan check.
     """
     model = build(
@@ -969,7 +718,7 @@ def test_v407_a_foreign_key_of_another_type(tmp_path: pathlib.Path) -> None:
     )
     found = [f for f in findings(model) if f.code == "V407"]
     assert [str(f.subject) for f in found] == ["FctX.x_key"]
-    assert "'integer'" in found[0].message
+    assert "DimThing.d_key, which is integer" in found[0].message
 
 
 def test_a_mistyped_reference_does_not_execute(
@@ -1245,14 +994,6 @@ def test_a_durable_reference_finds_its_orphans(tmp_path: pathlib.Path) -> None:
     ]
 
 
-def test_v103_a_durable_key_on_a_fact(tmp_path: pathlib.Path) -> None:
-    fact = _referring("DimThing")
-    fact["attributes"]["x_durable"] = _durable()
-    model = build(tmp_path, {"FctX": fact, "DimThing": dimension()})
-    found = [f for f in findings(model) if f.code == "V103"]
-    assert [str(f.subject) for f in found] == ["FctX.x_durable"]
-
-
 def test_v308_two_durable_keys(tmp_path: pathlib.Path) -> None:
     model = build(tmp_path, {"DimThing": _customer(d_other=_durable())})
     found = [f for f in findings(model) if f.code == "V308"]
@@ -1260,8 +1001,8 @@ def test_v308_two_durable_keys(tmp_path: pathlib.Path) -> None:
         (
             "DimThing",
             (
-                "2 columns claim role 'DURABLE_KEY' (d_durable, d_other); "
-                "an entity has one identity that outlives its versions"
+                "2 durable keys (d_durable, d_other); an entity has one "
+                "identity that outlives its versions"
             ),
         )
     ]
@@ -1322,8 +1063,8 @@ def test_v409_lands_on_a_column_that_is_not_a_foreign_key(
         (
             "DimThing.d_id",
             (
-                "varda:lands_on on a NATURAL_KEY; it says which key of its "
-                "target a FOREIGN_KEY holds"
+                "joins_on: says which key of a dimension a reference holds, "
+                "and this references none"
             ),
         )
     ]
@@ -1360,8 +1101,8 @@ def test_v605_a_durable_key_is_not_a_level(tmp_path: pathlib.Path) -> None:
         (
             "V605",
             (
-                "level 'd_durable' is named by a DURABLE_KEY, which a reader "
-                "cannot drill; a level is an ATTRIBUTE or a NATURAL_KEY"
+                "the level d_durable is a durable key, which nobody can "
+                "drill into; a level is an attribute or a natural key"
             ),
         )
     ]
@@ -1421,8 +1162,8 @@ def test_a_previous_value_reaches_the_snapshot(tmp_path: pathlib.Path) -> None:
         (
             "d_id",
             (
-                "previous_of names 'd_id', a NATURAL_KEY; only an attribute "
-                "changes in place"
+                "previous_of names 'd_id', which is no attribute; only an "
+                "attribute changes in place"
             ),
         ),
     ],
@@ -1443,10 +1184,7 @@ def test_v507_a_previous_value_on_a_key(tmp_path: pathlib.Path) -> None:
     assert _previous(model, "V507") == [
         (
             "DimThing.d_id",
-            (
-                "varda:previous_of on a NATURAL_KEY; a previous value is an "
-                "ATTRIBUTE"
-            ),
+            "only an attribute can have previous_of",
         )
     ]
 
@@ -1493,8 +1231,8 @@ def test_v508_a_previous_value_of_another_type(tmp_path: pathlib.Path) -> None:
         (
             "DimThing.prior_grade",
             (
-                "range 'integer' holds the previous value of grade, whose "
-                "range is 'string'; declare it with the same range"
+                "this is integer and holds the previous value of grade, "
+                "which is string; give both one type"
             ),
         )
     ]
@@ -1507,9 +1245,9 @@ def test_v508_a_previous_value_too_narrow(tmp_path: pathlib.Path) -> None:
         (
             "DimThing.prior_grade",
             (
-                "max_length 4 holds the previous value of grade, whose "
-                "max_length is 10; the longest values would be cut on the "
-                "first change"
+                "this has room for 4 characters and holds the previous value "
+                "of grade, which has room for 10; the longest values would "
+                "be cut"
             ),
         )
     ]
@@ -1528,8 +1266,8 @@ def test_v509_a_previous_value_on_a_fact(tmp_path: pathlib.Path) -> None:
         (
             "FctX.prior_note",
             (
-                "varda:previous_of on a FACT, whose rows are not revised; a "
-                "previous value belongs to a dimension"
+                "the rows of a fact are not revised; a previous value "
+                "belongs to a dimension"
             ),
         )
     ]
@@ -1545,100 +1283,11 @@ def test_v509_a_previous_value_on_a_type_0_dimension(
         (
             "DimThing.prior_grade",
             (
-                "varda:previous_of on DimThing, which is TYPE_0 and keeps "
-                "every original value; nothing here has a previous one"
+                "a type 0 dimension never changes, so nothing has a "
+                "previous value"
             ),
         )
     ]
-
-
-def test_v111_fact_without_type(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {
-            "FctX": {
-                "annotations": {
-                    "varda:role": "FACT",
-                    "varda:grain_statement": "one row per thing that happened",
-                },
-                "attributes": {
-                    "d_key": {
-                        "range": "integer",
-                        "annotations": {
-                            "varda:role": "FOREIGN_KEY",
-                            "varda:references": "DimThing",
-                        },
-                    }
-                },
-            },
-            "DimThing": dimension(),
-        },
-    )
-    assert "V501" in codes(model)
-
-
-def test_v112_surrogate_key_on_a_fact(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {
-            "FctX": {
-                "annotations": {
-                    "varda:role": "FACT",
-                    "varda:grain_statement": "one row per thing that happened",
-                    "varda:fact_type": "TRANSACTION",
-                },
-                "attributes": {
-                    "bad_key": {
-                        "range": "integer",
-                        "annotations": {"varda:role": "SURROGATE_KEY"},
-                    },
-                    "d_key": {
-                        "range": "integer",
-                        "annotations": {
-                            "varda:role": "FOREIGN_KEY",
-                            "varda:references": "DimThing",
-                        },
-                    },
-                },
-            },
-            "DimThing": dimension(),
-        },
-    )
-    assert "V103" in codes(model)
-
-
-def test_v113_dimension_without_scd(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {"DimThing": dimension(annotations={"varda:role": "DIMENSION"})},
-    )
-    assert "V502" in codes(model)
-
-
-def test_v201_measure_without_additivity(tmp_path: pathlib.Path) -> None:
-    table = dimension(annotations={"varda:role": "BRIDGE"})
-    table["attributes"]["amount"] = {
-        "range": "decimal",
-        "annotations": {"varda:role": "MEASURE"},
-    }
-    model = build(tmp_path, {"BridgeX": table})
-    assert "V701" in codes(model)
-
-
-def test_v202_semi_additive_without_exception(
-    tmp_path: pathlib.Path,
-) -> None:
-    table = dimension(annotations={"varda:role": "BRIDGE"})
-    table["attributes"]["amount"] = {
-        "range": "decimal",
-        "unit": {"symbol": "EUR"},
-        "annotations": {
-            "varda:role": "MEASURE",
-            "varda:additivity": "SEMI_ADDITIVE",
-        },
-    }
-    model = build(tmp_path, {"BridgeX": table})
-    assert "V702" in codes(model)
 
 
 def _snapshot_fact(**measure: Any) -> dict[str, Any]:
@@ -1727,34 +1376,9 @@ def test_a_measure_may_be_semi_additive_over_several_keys(
     assert alone == []
 
 
-def test_v703_each_key_is_checked_and_named_once(
-    tmp_path: pathlib.Path,
-) -> None:
-    _, on = _balance(
-        tmp_path,
-        **{
-            "varda:semi_additive_over": ["date_key", "store_key", "date_key"],
-            "varda:semi_additive_aggregate": "MAX",
-        },
-    )
-    assert [(f.code, f.message) for f in on] == [
-        (
-            "V703",
-            (
-                "semi_additive_over names 'store_key', which is not a foreign "
-                "key of FctBalance (has: date_key, scenario_key)"
-            ),
-        ),
-        ("V703", "semi_additive_over names 'date_key' twice"),
-    ]
-
-
-@pytest.mark.parametrize(
-    ("additivity", "what"),
-    [("ADDITIVE", "ADDITIVE"), ("NON_ADDITIVE", "NON_ADDITIVE")],
-)
+@pytest.mark.parametrize("additivity", ["ADDITIVE", "NON_ADDITIVE"])
 def test_v708_an_aggregate_on_a_measure_with_no_exception(
-    tmp_path: pathlib.Path, additivity: str, what: str
+    tmp_path: pathlib.Path, additivity: str
 ) -> None:
     """A sum is what an additive measure takes everywhere.
 
@@ -1772,8 +1396,8 @@ def test_v708_an_aggregate_on_a_measure_with_no_exception(
         (
             "V708",
             (
-                f"varda:semi_additive_aggregate on {what}; it says what a "
-                "SEMI_ADDITIVE measure takes in place of the sum"
+                "an aggregate says what a semi-additive measure takes in "
+                "place of the sum, and this one is not semi-additive"
             ),
         )
     ]
@@ -1791,8 +1415,8 @@ def test_v708_an_aggregate_on_a_column_that_is_no_measure(
         (
             "V708",
             (
-                "varda:semi_additive_aggregate on a NATURAL_KEY; it says "
-                "what a SEMI_ADDITIVE measure takes in place of the sum"
+                "an aggregate says what a semi-additive measure takes in "
+                "place of the sum, and this one is not semi-additive"
             ),
         )
     ]
@@ -1811,37 +1435,7 @@ def test_v709_a_first_or_last_across_two_orders(
         },
     )
     assert [f.code for f in on] == ["V709"]
-    assert on[0].message.startswith(f"{aggregate} across 2 dimensions")
-
-
-def test_v710_a_semi_additive_measure_that_leaves_the_answer_open(
-    tmp_path: pathlib.Path,
-) -> None:
-    """Half an answer: not the sum, and not saying what instead."""
-    _, on = _balance(tmp_path, **{"varda:semi_additive_over": "date_key"})
-    assert [(f.code, f.severity, f.message) for f in on] == [
-        (
-            "V710",
-            Severity.WARNING,
-            (
-                "SEMI_ADDITIVE with no varda:semi_additive_aggregate; say "
-                "what it takes across date_key instead of the sum: LAST, "
-                "FIRST, MIN, MAX or AVERAGE"
-            ),
-        )
-    ]
-
-
-def test_v710_is_quiet_where_v002_has_spoken(tmp_path: pathlib.Path) -> None:
-    """A value outside the enum is wrong, not missing."""
-    _, on = _balance(
-        tmp_path,
-        **{
-            "varda:semi_additive_over": "date_key",
-            "varda:semi_additive_aggregate": "CLOSING",
-        },
-    )
-    assert [f.code for f in on] == ["V002"]
+    assert "need one dimension to go by" in on[0].message
 
 
 def test_the_docs_say_what_a_semi_additive_measure_takes(
@@ -1861,45 +1455,6 @@ def test_the_docs_say_what_a_semi_additive_measure_takes(
     )
 
 
-def test_v203_semi_additive_over_is_not_a_key(
-    tmp_path: pathlib.Path,
-) -> None:
-    model = build(
-        tmp_path,
-        {
-            "FctX": {
-                "annotations": {
-                    "varda:role": "FACT",
-                    "varda:grain_statement": "one row per thing that happened",
-                    "varda:fact_type": "PERIODIC_SNAPSHOT",
-                },
-                "attributes": {
-                    "d_key": {
-                        "range": "integer",
-                        "annotations": {
-                            "varda:role": "FOREIGN_KEY",
-                            "varda:references": "DimThing",
-                        },
-                    },
-                    "balance": {
-                        "range": "decimal",
-                        "unit": {"symbol": "EUR"},
-                        "annotations": {
-                            "varda:role": "MEASURE",
-                            "varda:additivity": "SEMI_ADDITIVE",
-                            "varda:semi_additive_over": "date_key",
-                        },
-                    },
-                },
-            },
-            "DimThing": dimension(),
-        },
-    )
-    found = [f for f in findings(model) if f.code == "V703"]
-    assert found
-    assert "date_key" in found[0].message
-
-
 def test_v204_measure_on_a_dimension(tmp_path: pathlib.Path) -> None:
     table = dimension()
     table["attributes"]["amount"] = {
@@ -1912,19 +1467,6 @@ def test_v204_measure_on_a_dimension(tmp_path: pathlib.Path) -> None:
     }
     model = build(tmp_path, {"DimThing": table})
     assert "V704" in codes(model)
-
-
-def test_v205_measure_without_unit(tmp_path: pathlib.Path) -> None:
-    table = dimension(annotations={"varda:role": "BRIDGE"})
-    table["attributes"]["amount"] = {
-        "range": "decimal",
-        "annotations": {
-            "varda:role": "MEASURE",
-            "varda:additivity": "ADDITIVE",
-        },
-    }
-    model = build(tmp_path, {"BridgeX": table})
-    assert "V705" in codes(model)
 
 
 @pytest.mark.parametrize(
@@ -1943,7 +1485,7 @@ def test_unit_reads_every_way_linkml_names_one(
     unit: dict[str, str],
     expected: str,
 ) -> None:
-    """A unit is LinkML's own, and it may be written several ways."""
+    """A unit may be written several ways."""
     table = dimension(annotations={"varda:role": "BRIDGE"})
     table["attributes"]["amount"] = {
         "range": "decimal",
@@ -1959,22 +1501,6 @@ def test_unit_reads_every_way_linkml_names_one(
     column = bridge.column("amount")
     assert column is not None
     assert column.unit == expected
-    assert "V705" not in codes(model)
-
-
-def test_a_unit_naming_nothing_is_undeclared(tmp_path: pathlib.Path) -> None:
-    """A unit carrying only a derivation names no unit a reader could use."""
-    table = dimension(annotations={"varda:role": "BRIDGE"})
-    table["attributes"]["amount"] = {
-        "range": "decimal",
-        "unit": {"derivation": "price times quantity"},
-        "annotations": {
-            "varda:role": "MEASURE",
-            "varda:additivity": "ADDITIVE",
-        },
-    }
-    model = build(tmp_path, {"BridgeX": table})
-    assert "V705" in codes(model)
 
 
 def test_v206_fact_without_measures(tmp_path: pathlib.Path) -> None:
@@ -2058,38 +1584,31 @@ def test_rule_set_rejects_an_unknown_severity() -> None:
         rs.rule("V901", "critical", "nope")
 
 
-def test_an_info_rule_never_stops_a_run(tmp_path: pathlib.Path) -> None:
-    """The third severity, which the core ships and does not use.
+def test_an_info_rule_never_stops_a_run() -> None:
+    """The third severity, for a house convention worth naming in a log.
 
-    All 48 Varda rules are `error` or `warning`. `info` is there for
-    extensions, which have reason to report a house convention worth naming
-    in a build log without failing it — so `extending.md` says it never
-    stops a run, and this is what makes that true.
+    `extending.md` says it never stops a run, and this is what makes that
+    true.
     """
     rs = RuleSet(tag="LL")
     rs.rule("LL001", "info", "Noted")(
         lambda m: iter([Finding(t, "noted") for t in m.tables])
     )
     ext = _bare("l", "lll", rule_tag="LL", rules=rs)
-    model = build(tmp_path, {"DimThing": dimension()}, extensions=[ext])
-    assert "LL001" in {f.code for f in findings(model)}
-    path = tmp_path / "t.yaml"
-    argv = ["check", str(path), "--strict"]
-    assert cli.main(argv, registry=model.registry) == 0
+    assert "LL001" in codes(load(RETAIL, ext))
+    argv = ["check", str(RETAIL), "--strict"]
+    assert cli.main(argv, extensions=[ext]) == 0
 
 
 def test_unknown_codes_finds_stale_exemptions() -> None:
-    assert Registry.of().unknown_codes(["V001", "V999"]) == ("V999",)
+    assert Registry.of().unknown_codes(["V603", "V999"]) == ("V999",)
 
 
 def test_exemptions_skip_a_rule(tmp_path: pathlib.Path) -> None:
-    model = build(
-        tmp_path,
-        {"DimThing": dimension(annotations={"varda:role": "DIMENSION"})},
-    )
-    assert "V502" in codes(model)
-    fired = {f.code for f in findings(model, exempt=["V502"])}
-    assert "V502" not in fired
+    model = build(tmp_path, {"DimThing": versioned()})
+    assert "V506" in codes(model)
+    fired = {f.code for f in findings(model, exempt=["V506"])}
+    assert "V506" not in fired
 
 
 # ---------------------------------------------------------------------------
@@ -2143,259 +1662,16 @@ def test_model_objects_are_the_same_object_each_time() -> None:
     assert hierarchy.levels[0] is hierarchy.levels[0]
 
 
-def test_declared_annotations_are_namespaced() -> None:
-    assert "varda:role" in vocabulary().declared("table")
-    assert "varda:grain" in vocabulary().declared("table")
-    assert "varda:grain" not in vocabulary().declared("column")
-
-
-def test_permitted_values() -> None:
-    assert vocabulary().permitted("TableRole") == (
-        "FACT",
-        "DIMENSION",
-        "BRIDGE",
-    )
-
-
-def test_annotation_enum_resolves() -> None:
-    assert vocabulary().enum_of("table", "varda:role") == "TableRole"
-    assert vocabulary().enum_of("table", "varda:grain") is None
-
-
-def test_importmap_points_at_the_profile() -> None:
-    assert "varda" in Registry.of().importmap
-
-
 def test_extension_activates(tmp_path: pathlib.Path) -> None:
     from acme_ext import EXTENSION  # noqa: PLC0415
 
-    table = dimension()
-    table["annotations"]["acme:cost_center"] = "CC-4471"
-    model = build(tmp_path, {"DimThing": table}, extensions=[EXTENSION])
-    fired = codes(model)
-    assert "V001" not in fired  # acme:cost_center is now declared
-    assert "ACME101" not in fired
-    assert "acme" in model.vocabulary.prefixes
-    assert "acme:cost_center" in model.vocabulary.declared("table")
-
-
-def test_extension_rule_fires(tmp_path: pathlib.Path) -> None:
-    from acme_ext import EXTENSION  # noqa: PLC0415
-
-    fact = {
-        "annotations": {"varda:role": "FACT", "acme:cost_center": "CC-1"},
-        "attributes": {"x": {"annotations": {"varda:role": "ATTRIBUTE"}}},
-    }
-    model = build(
-        tmp_path,
-        {"DimThing": dimension(), "FctThing": fact},
-        extensions=[EXTENSION],
-    )
-    fired = [f for f in findings(model) if f.code == "ACME101"]
-    assert [str(f.subject) for f in fired] == ["FctThing"]
+    model = build(tmp_path, {"DimThing": dimension()}, extensions=[EXTENSION])
+    assert "ACME101" not in codes(model)
+    assert model.vocabulary.declared("table") >= {"acme:cost_center"}
+    assert model.vocabulary.declared("column") == {"acme:sensitivity"}
 
 
 # --- what a profile declares about a value: V006 and V007 ---
-
-
-def _acme(
-    tmp_path: pathlib.Path, **annotations: Any
-) -> tuple[Model, list[Issue]]:
-    """Load one dimension carrying ``annotations``, under the acme profile."""
-    from acme_ext import EXTENSION  # noqa: PLC0415
-
-    table = dimension()
-    table["annotations"].update(annotations)
-    model = build(tmp_path, {"DimThing": table}, extensions=[EXTENSION])
-    return model, findings(model)
-
-
-def test_v006_an_extensions_required_annotation_is_enforced(
-    tmp_path: pathlib.Path,
-) -> None:
-    """`required: true` in an extension's profile is a check, not a comment.
-
-    Acme had to write ACME101 to say every table names a cost center, and an
-    extension that did not write the rule had a declaration nobody read.
-    """
-    _, found = _acme(tmp_path)
-    missing = [f for f in found if f.code == "V006"]
-    assert [f.message for f in missing] == [
-        "no acme:cost_center; acme.yaml requires it on every table"
-    ]
-
-
-@pytest.mark.parametrize("blank", ["", "   "])
-def test_v006_a_blank_value_is_no_value(
-    tmp_path: pathlib.Path, blank: str
-) -> None:
-    _, found = _acme(tmp_path, **{"acme:cost_center": blank})
-    assert "V006" in {f.code for f in found}
-
-
-def test_v006_a_required_field_inside_a_structure(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A level written as a mapping with no `column` names nothing.
-
-    V601 said `level '' is not a column`, which describes a model nobody
-    wrote; the finding is now the missing field, once.
-    """
-    model = build(
-        tmp_path,
-        {
-            "DimThing": dimension(
-                annotations={
-                    "varda:role": "DIMENSION",
-                    "varda:scd": "TYPE_1",
-                    "varda:hierarchies": [
-                        {"name": "path", "levels": [{"key": "d_id"}, "d_id"]}
-                    ],
-                }
-            )
-        },
-    )
-    found = findings(model)
-    assert [(f.code, f.message) for f in found if f.code == "V006"] == [
-        (
-            "V006",
-            (
-                "varda:hierarchies[0].levels[0] has no 'column'; every Level "
-                "needs one"
-            ),
-        )
-    ]
-    assert "V601" not in {f.code for f in found}
-
-
-@pytest.mark.parametrize(
-    ("value", "problem"),
-    [
-        ("thirty", "'thirty', which is not a whole number"),
-        (True, "True, which is not a whole number"),
-        (3.5, "3.5, which is not a whole number"),
-        ([30, 60], "a list; it takes one integer"),
-    ],
-)
-def test_v007_a_value_its_declared_type_does_not_admit(
-    tmp_path: pathlib.Path, value: object, problem: str
-) -> None:
-    """`retention_days: thirty` reached Acme's rules as text.
-
-    The profile declared an integer, and nothing read the declaration.
-    """
-    _, found = _acme(
-        tmp_path,
-        **{"acme:cost_center": "CC-1", "acme:retention_days": value},
-    )
-    wrong = [f.message for f in found if f.code == "V007"]
-    assert wrong == [f"acme:retention_days is {problem}"]
-
-
-@pytest.mark.parametrize("value", [30, "30", " +30 ", 0])
-def test_v007_a_whole_number_written_as_text_is_one(
-    tmp_path: pathlib.Path, value: object
-) -> None:
-    """Accepted as V803 accepts a facet: a JSON round trip makes it text."""
-    _, found = _acme(
-        tmp_path,
-        **{"acme:cost_center": "CC-1", "acme:retention_days": value},
-    )
-    assert {"V006", "V007"}.isdisjoint(f.code for f in found)
-
-
-def test_v007_one_value_where_several_are_allowed_is_one_of_them(
-    tmp_path: pathlib.Path,
-) -> None:
-    """`grain: order_id` is how a one-column grain is written.
-
-    `multivalued` admits a list and does not demand one; only the reverse
-    is a fault.
-    """
-    fact = {
-        "annotations": {
-            "varda:role": "FACT",
-            "varda:fact_type": "FACTLESS",
-            "varda:grain": "d_key",
-            "varda:grain_statement": ["one row per thing", "and more"],
-        },
-        "attributes": {
-            "d_key": {
-                "range": "integer",
-                "required": True,
-                "annotations": {
-                    "varda:role": "FOREIGN_KEY",
-                    "varda:references": "DimThing",
-                },
-            }
-        },
-    }
-    model = build(tmp_path, {"DimThing": dimension(), "FctThing": fact})
-    wrong = [f.message for f in findings(model) if f.code == "V007"]
-    assert wrong == ["varda:grain_statement is a list; it takes one string"]
-
-
-def test_v007_a_structure_written_as_a_bare_name(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A hierarchy written as its name was dropped without a word.
-
-    The snapshot skips an entry that is not a mapping, so the hierarchy
-    reached no rule and no generator, and the model passed. A level may be
-    written bare, because `Level` declares what a bare value stands for;
-    `Hierarchy` declares nothing, so it may not.
-    """
-    model = build(
-        tmp_path,
-        {
-            "DimThing": dimension(
-                annotations={
-                    "varda:role": "DIMENSION",
-                    "varda:scd": "TYPE_1",
-                    "varda:hierarchies": ["geography"],
-                }
-            )
-        },
-    )
-    thing = model.table("DimThing")
-    assert thing is not None
-    assert thing.hierarchies == ()
-    wrong = [f.message for f in findings(model) if f.code == "V007"]
-    assert wrong == [
-        (
-            "varda:hierarchies[0] is 'geography'; a Hierarchy is written as a "
-            "mapping of ancestor, bridge, complete, depth, descendant, "
-            "description, kind, levels, name, parent, strict"
-        )
-    ]
-
-
-def test_v007_a_grain_entry_that_is_not_a_name_is_reported_once(
-    tmp_path: pathlib.Path,
-) -> None:
-    """V203 read `{a: b}` as a column called `{'a': 'b'}`."""
-    fact = {
-        "annotations": {
-            "varda:role": "FACT",
-            "varda:grain": ["d_key", {"a": "b"}],
-        },
-        "attributes": {
-            "d_key": {
-                "range": "integer",
-                "required": True,
-                "annotations": {
-                    "varda:role": "FOREIGN_KEY",
-                    "varda:references": "DimThing",
-                },
-            }
-        },
-    }
-    model = build(tmp_path, {"DimThing": dimension(), "FctThing": fact})
-    found = findings(model)
-    assert [f.message for f in found if f.code == "V007"] == [
-        "varda:grain[1] is a mapping; it takes a string"
-    ]
-    assert "V203" not in {f.code for f in found}
 
 
 #: One model per entry in `REPORTED_ELSEWHERE`, provoking what it skips.
@@ -2454,208 +1730,18 @@ _SKIPPED: list[tuple[str, str, dict[str, Any]]] = [
 ]
 
 
-@pytest.mark.parametrize(("key", "code", "classes"), _SKIPPED)
-def test_what_v006_and_v007_skip_is_reported_by_the_rule_named(
-    tmp_path: pathlib.Path,
-    key: str,
-    code: str,
-    classes: dict[str, Any],
-) -> None:
-    """A skip is a claim that another rule speaks, and is held to it.
-
-    Without this, removing V803's check of a facet would leave a malformed
-    `max_length` reported by nobody: V007 stood aside on V803's word.
-    """
-    assert REPORTED_ELSEWHERE[key] == code
-    fired = codes(build(tmp_path, classes))
-    assert code in fired
-    assert {"V006", "V007"}.isdisjoint(fired)
-
-
-def test_every_skip_is_held_by_a_case() -> None:
-    """A new entry in `REPORTED_ELSEWHERE` needs a case above."""
-    assert sorted(k for k, _, _ in _SKIPPED) == sorted(REPORTED_ELSEWHERE)
-
-
-def test_a_shorthand_must_name_a_field(tmp_path: pathlib.Path) -> None:
-    """Refused at load, once, rather than at every bare value of the range."""
-    profile = tmp_path / "p.yaml"
-    profile.write_text(
-        textwrap.dedent("""
-        id: https://example.org/p
-        name: p
-        prefixes:
-          linkml: https://w3id.org/linkml/
-          p: https://example.org/p/
-        default_prefix: p
-        imports: [linkml:types]
-        classes:
-          Owner:
-            annotations:
-              p:shorthand: teem
-            attributes:
-              team: {}
-        """),
-        encoding="utf-8",
-    )
-    ext = Extension(name="p", prefix="p", profile=profile)
-    with pytest.raises(ExtensionError, match="shorthand 'teem'"):
-        Registry.of(ext)
-
-
-def test_the_vocabulary_reads_what_a_profile_declares() -> None:
-    from acme_ext import EXTENSION  # noqa: PLC0415
-
-    declared = vocabulary(EXTENSION)
-    assert declared.required("table") == ("acme:cost_center", "varda:role")
-    assert declared.required("column") == ("varda:role",)
-    days = declared.declaration("table", "acme:retention_days")
-    assert days is not None
-    assert (days.kind, days.base, days.required) == ("type", "integer", False)
-    grain = declared.declaration("table", "varda:grain")
-    assert grain is not None
-    assert grain.multivalued
-    role = declared.declaration("column", "varda:role")
-    assert role is not None
-    assert (role.kind, role.base) == ("enum", None)
-    # Not required: a parent-child path has none. V603 asks for two on a
-    # path of levels, and V608 refuses them on any other kind.
-    hierarchy = declared.fields("varda", "Hierarchy")
-    levels = hierarchy["levels"]
-    assert (levels.kind, levels.range, levels.required) == (
-        "class",
-        "Level",
-        False,
-    )
-    assert hierarchy["name"].required
-    assert declared.shorthand("varda", "Level") == "column"
-    assert declared.shorthand("varda", "Hierarchy") is None
-    assert declared.fields("varda", "Nothing") == {}
-    assert declared.declaration("table", "acme:nothing") is None
-
-
-def test_extension_enum_is_checked(tmp_path: pathlib.Path) -> None:
-    """An extension's own enums are enforced by V002.
-
-    The core's validator polices the extension's vocabulary, which is what
-    makes writing an extension worth doing rather than just agreeing on a
-    convention.
-    """
-    from acme_ext import EXTENSION  # noqa: PLC0415
-
-    table = dimension()
-    table["annotations"]["acme:cost_center"] = "CC-1"
-    table["attributes"]["d_id"]["annotations"]["acme:sensitivity"] = "secret"
-    model = build(tmp_path, {"DimThing": table}, extensions=[EXTENSION])
-    found = [f for f in findings(model) if f.code == "V002"]
-    assert found
-    assert "Sensitivity" in found[0].message
-
-
-_MULTI_PROFILE = """
-    id: https://example.org/some_extension
-    name: some_extension
-    prefixes:
-      linkml: https://w3id.org/linkml/
-      some_extension: https://example.org/some_extension/
-    default_prefix: some_extension
-    default_range: string
-    imports: [linkml:types]
-    enums:
-      Letter:
-        permissible_values:
-          A: {}
-          B: {}
-          C: {}
-    classes:
-      SomeColumnAnnotations:
-        annotations:
-          some_extension:applies_to: column
-        attributes:
-          multi_value_enum:
-            range: Letter
-            multivalued: true
-          single_value_enum:
-            range: Letter
-"""
-
-
-def _multi(tmp_path: pathlib.Path, tag: str, value: object) -> list[Issue]:
-    """Check one column annotated with ``some_extension:<tag>: value``."""
-    profile = tmp_path / "some_extension.yaml"
-    profile.write_text(
-        textwrap.dedent(_MULTI_PROFILE).strip(), encoding="utf-8"
-    )
-    ext = _bare(
-        "some_extension", "some_extension", profile=profile, rule_tag="SOME"
-    )
-    table = dimension()
-    table["attributes"]["d_id"]["annotations"][f"some_extension:{tag}"] = value
-    model = build(tmp_path, {"DimThing": table}, extensions=[ext])
-    return [f for f in findings(model) if f.code in {"V002", "V007"}]
-
-
-def test_v002_reads_each_value_of_a_multivalued_enum(
-    tmp_path: pathlib.Path,
-) -> None:
-    """`multi_value_enum: [A, B]` is two values of `Letter`, each legal.
-
-    V002 read the list as one value, its text `"['A', 'B']"`, which no enum
-    has, so every multivalued enum annotation was an error however right.
-    """
-    assert _multi(tmp_path, "multi_value_enum", ["A", "B"]) == []
-    # A scalar where a list is allowed is one value of it, as everywhere.
-    assert _multi(tmp_path, "multi_value_enum", "C") == []
-
-
-def test_v002_reports_each_bad_value_of_a_multivalued_enum(
-    tmp_path: pathlib.Path,
-) -> None:
-    """One finding per value outside the enum, naming that value."""
-    found = _multi(tmp_path, "multi_value_enum", ["A", "X", "B", "Y"])
-    assert [f.code for f in found] == ["V002", "V002"]
-    assert [f.message for f in found] == [
-        f"some_extension:multi_value_enum[{i}] is {bad!r}, which is not a "
-        "value of Letter; expected one of A, B, C"
-        for i, bad in ((1, "X"), (3, "Y"))
-    ]
-
-
-def test_v002_reports_a_list_where_one_enum_value_is_declared(
-    tmp_path: pathlib.Path,
-) -> None:
-    """The shape is wrong, not the values: one finding that says so.
-
-    V002 reported `"['A', 'B']"` as a bad value, which names no mistake
-    anybody made. Still V002's rather than V007's, which stands aside for
-    every enum, and for `varda:role` on V101's and V102's word.
-    """
-    found = _multi(tmp_path, "single_value_enum", ["A", "B"])
-    assert [(f.code, f.message) for f in found] == [
-        (
-            "V002",
-            "some_extension:single_value_enum is a list; it takes one Letter",
-        )
-    ]
-
-
 def test_extension_severity_default_applies(tmp_path: pathlib.Path) -> None:
-    """Acme raises V705 from warning to error."""
+    """Acme raises V707 from warning to error."""
     from acme_ext import EXTENSION  # noqa: PLC0415
 
-    table = dimension(annotations={"varda:role": "BRIDGE"})
-    table["annotations"]["acme:cost_center"] = "CC-1"
-    table["attributes"]["amount"] = {
-        "range": "decimal",
-        "annotations": {
-            "varda:role": "MEASURE",
-            "varda:additivity": "ADDITIVE",
-        },
-    }
-    model = build(tmp_path, {"BridgeX": table}, extensions=[EXTENSION])
-    found = [f for f in findings(model) if f.code == "V705"]
-    assert found
-    assert found[0].severity == "error"
+    fact = _decimal_measure()
+    model = build(
+        tmp_path,
+        {"FctX": fact, "DimThing": dimension()},
+        extensions=[EXTENSION],
+    )
+    [found] = [f for f in findings(model) if f.code == "V707"]
+    assert found.severity == "error"
 
 
 # ---------------------------------------------------------------------------
@@ -2784,73 +1870,12 @@ def test_nothing_is_written_outside_the_output_directory(
 
 
 def test_registries_share_nothing() -> None:
-    """A registry sees its own extensions, whatever was built before it.
-
-    When the registry was module state, a shape looked up before an
-    extension was active stayed cached afterwards, and V004 quietly stopped
-    checking that extension's structured annotations. Two registries now
-    have nothing in common to go stale.
-    """
+    """A registry sees its own extensions, whatever was built before it."""
     from acme_ext import EXTENSION  # noqa: PLC0415
 
-    assert vocabulary().shape("acme", "AcmeTableAnnotations") is None
-    shape = vocabulary(EXTENSION).shape("acme", "AcmeTableAnnotations")
-    assert shape == {
-        "cost_center": "string",
-        "retention_days": "integer",
-        "strict_hierarchies": "boolean",
-    }
-    assert vocabulary().shape("acme", "AcmeTableAnnotations") is None
-
-
-def test_profile_prefix_must_match(tmp_path: pathlib.Path) -> None:
-    profile = tmp_path / "p.yaml"
-    profile.write_text(
-        textwrap.dedent("""
-            id: https://example.org/p
-            name: p
-            prefixes:
-              linkml: https://w3id.org/linkml/
-              other: https://example.org/other/
-            default_prefix: other
-            imports:
-              - linkml:types
-        """).strip(),
-        encoding="utf-8",
-    )
-    with pytest.raises(ExtensionError, match="default_prefix"):
-        activate(_bare("a", "mine", profile=profile))
-
-
-def test_extension_may_not_redeclare_a_varda_enum(
-    tmp_path: pathlib.Path,
-) -> None:
-    """The design's central prohibition, enforced mechanically.
-
-    An extension redeclaring `Additivity` is not extending the vocabulary, it
-    is forking it — and the fork is invisible, because both schemas parse.
-    """
-    profile = tmp_path / "p.yaml"
-    profile.write_text(
-        textwrap.dedent("""
-            id: https://example.org/p
-            name: p
-            prefixes:
-              linkml: https://w3id.org/linkml/
-              mine: https://example.org/mine/
-            default_prefix: mine
-            imports:
-              - linkml:types
-            enums:
-              Additivity:
-                permissible_values:
-                  whenever_you_like:
-                    description: no
-        """).strip(),
-        encoding="utf-8",
-    )
-    with pytest.raises(ExtensionError, match="never redefine"):
-        activate(_bare("a", "mine", profile=profile))
+    assert vocabulary().declared("table") == frozenset()
+    assert "acme:retention_days" in vocabulary(EXTENSION).declared("table")
+    assert vocabulary().declared("table") == frozenset()
 
 
 def test_severity_disagreement_is_refused() -> None:
@@ -2862,22 +1887,22 @@ def test_severity_disagreement_is_refused() -> None:
     """
     with pytest.raises(ExtensionError, match="Nothing here can adjudicate"):
         activate(
-            _bare("group", "grp", severity_defaults={"V705": "error"}),
-            _bare("team", "tm", severity_defaults={"V705": "info"}),
+            _bare("group", "grp", severity_defaults={"V707": "error"}),
+            _bare("team", "tm", severity_defaults={"V707": "info"}),
         )
 
 
 def test_agreeing_severity_defaults_are_fine() -> None:
     agreed = activate(
-        _bare("group", "grp", severity_defaults={"V705": "error"}),
-        _bare("team", "tm", severity_defaults={"V705": "error"}),
+        _bare("group", "grp", severity_defaults={"V707": "error"}),
+        _bare("team", "tm", severity_defaults={"V707": "error"}),
     )
-    assert agreed.severities["V705"] == "error"
+    assert agreed.severities["V707"] == "error"
 
 
 def test_unknown_severity_is_refused() -> None:
     with pytest.raises(ExtensionError, match="not one of"):
-        activate(_bare("a", "one", severity_defaults={"V705": "loud"}))
+        activate(_bare("a", "one", severity_defaults={"V707": "loud"}))
 
 
 # ---------------------------------------------------------------------------
@@ -3089,32 +2114,20 @@ def test_generate_writes_declared_artifacts(tmp_path: pathlib.Path) -> None:
 
 
 def _nonconforming(tmp_path: pathlib.Path) -> pathlib.Path:
-    """Write a model with one error and one warning, and return its path."""
-    table = dimension()
-    table["attributes"]["extra_key"] = {
-        "range": "integer",
-        "annotations": {"varda:role": "SURROGATE_KEY"},  # V301: two of them
-    }
-    del table["annotations"]["varda:scd"]  # V502: a warning
-    path = tmp_path / "bad.yaml"
-    path.write_text(
-        yaml.safe_dump(
-            {
-                "id": "https://example.org/t",
-                "name": "t",
-                "default_prefix": "t",
-                "default_range": "string",
-                "imports": ["linkml:types"],
-                "prefixes": {
-                    "linkml": "https://w3id.org/linkml/",
-                    "varda": "https://w3id.org/varda/",
-                },
-                "classes": {"DimThing": table},
-            }
-        ),
-        encoding="utf-8",
-    )
-    return path
+    """Copy the retail project with an error and a warning in it."""
+    root = configured(tmp_path, "")
+    date = root / "tables" / "date.yaml"
+    text = date.read_text(encoding="utf-8")
+    path = "path: fiscal_year > fiscal_quarter > calendar_date"
+    assert path in text
+    # V603: a hierarchy of one level.
+    date.write_text(text.replace(path, "path: fiscal_year"), encoding="utf-8")
+    sale = root / "tables" / "sale.yaml"
+    text = sale.read_text(encoding="utf-8")
+    assert "decimal(18,4)" in text
+    # V707: a decimal measure with no digits.
+    sale.write_text(text.replace("decimal(18,4)", "decimal"), encoding="utf-8")
+    return root
 
 
 def test_generate_refuses_a_nonconforming_model(
@@ -3160,15 +2173,15 @@ def test_generate_exempt_unblocks_one_rule(tmp_path: pathlib.Path) -> None:
     out = tmp_path / "out"
     args = ["generate", str(_nonconforming(tmp_path)), "--out", str(out)]
     assert cli.main(args) == 1
-    assert cli.main([*args, "--exempt", "V301"]) == 0
+    assert cli.main([*args, "--exempt", "V603"]) == 0
 
 
 def test_generate_strict_stops_on_warnings(tmp_path: pathlib.Path) -> None:
     """`--strict` means the same thing here as it does in `check`."""
     out = tmp_path / "out"
     args = ["generate", str(_nonconforming(tmp_path)), "--out", str(out)]
-    assert cli.main([*args, "--exempt", "V301"]) == 0
-    assert cli.main([*args, "--exempt", "V301", "--strict"]) == 1
+    assert cli.main([*args, "--exempt", "V603"]) == 0
+    assert cli.main([*args, "--exempt", "V603", "--strict"]) == 1
 
 
 def test_generate_fails_closed(tmp_path: pathlib.Path) -> None:
@@ -3188,7 +2201,7 @@ def test_generate_fails_closed(tmp_path: pathlib.Path) -> None:
     out = tmp_path / "out"
     code = cli.main(
         ["generate", str(RETAIL), "--out", str(out)],
-        registry=Registry.of(_bare("a", "one", generators=(gen,))),
+        extensions=[_bare("a", "one", generators=(gen,))],
     )
     assert code == 1
     assert not out.exists()
@@ -3202,7 +2215,7 @@ def test_generate_rejects_an_undeclared_path(tmp_path: pathlib.Path) -> None:
     out = tmp_path / "out"
     code = cli.main(
         ["generate", str(RETAIL), "--out", str(out)],
-        registry=Registry.of(_bare("a", "one", generators=(gen,))),
+        extensions=[_bare("a", "one", generators=(gen,))],
     )
     assert code == 1
     assert not out.exists()
@@ -3319,15 +2332,15 @@ def test_verify_reports_a_file_no_longer_generated(
         return {"kept.txt": "a\n"}
 
     gen = Generator(name="zzz", artifacts=("kept.txt", "gone.txt"), run=one)
-    registry = Registry.of(_bare("a", "one", generators=(gen,)))
+    extensions = [_bare("a", "one", generators=(gen,))]
     out = tmp_path / "out"
     args = ["verify", str(RETAIL), "--out", str(out), "--only", "zzz"]
     out.mkdir()
     (out / "kept.txt").write_text("a\n", encoding="utf-8")
-    assert cli.main(args, registry=registry) == 0
+    assert cli.main(args, extensions=extensions) == 0
     (out / "gone.txt").write_text("b\n", encoding="utf-8")
     capsys.readouterr()
-    assert cli.main(args, registry=registry) == 1
+    assert cli.main(args, extensions=extensions) == 1
     assert "gone.txt is no longer generated; delete it" in (
         capsys.readouterr().out
     )
@@ -3358,49 +2371,6 @@ def test_the_library_compares_what_the_command_line_does(
 
 def test_check_passes_on_the_example() -> None:
     assert cli.main(["check", str(RETAIL)]) == 0
-
-
-def test_check_fails_on_errors(tmp_path: pathlib.Path) -> None:
-    path = tmp_path / "bad.yaml"
-    path.write_text(
-        yaml.safe_dump(
-            {
-                "id": "https://example.org/t",
-                "name": "t",
-                "default_prefix": "t",
-                "default_range": "string",
-                "imports": ["linkml:types"],
-                "prefixes": {"linkml": "https://w3id.org/linkml/"},
-                "classes": {"DimThing": {"annotations": {"varda:role": "x"}}},
-            }
-        ),
-        encoding="utf-8",
-    )
-    assert cli.main(["check", str(path)]) == 1
-
-
-def test_check_strict_fails_on_warnings(tmp_path: pathlib.Path) -> None:
-    path = tmp_path / "warn.yaml"
-    path.write_text(
-        yaml.safe_dump(
-            {
-                "id": "https://example.org/t",
-                "name": "t",
-                "default_prefix": "t",
-                "default_range": "string",
-                "imports": ["linkml:types"],
-                "prefixes": {"linkml": "https://w3id.org/linkml/"},
-                "classes": {
-                    "DimThing": dimension(
-                        annotations={"varda:role": "DIMENSION"}
-                    )
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    assert cli.main(["check", str(path)]) == 0
-    assert cli.main(["check", str(path), "--strict"]) == 1
 
 
 def test_check_strict_fails_on_a_stale_exemption() -> None:
@@ -3436,219 +2406,67 @@ def test_rules_command_lists_every_rule(
 ) -> None:
     assert cli.main(["rules"]) == 0
     out = capsys.readouterr().out
-    assert "V001" in out
-    assert f"{len(Registry.of().rules)} rules" in out
+    assert "P001" in out  # what is wrong with a file
+    assert "V204" in out  # and with the model it describes
+    files = project.checks.EXTENSION.rules
+    assert files is not None
+    both = [*Registry.of().rules, *files.rules]
+    assert f"{len(both)} rules" in out
 
 
 def test_ext_command_describes_varda(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert cli.main(["ext"]) == 0
+    from acme_ext import EXTENSION  # noqa: PLC0415
+
+    assert cli.main(["ext"], extensions=[EXTENSION]) == 0
     out = capsys.readouterr().out
     assert "varda" in out
-    assert "varda:grain" in out
-
-
-def test_importmap_command(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["importmap"]) == 0
-    assert "varda=" in capsys.readouterr().out
+    assert "    generators  sql, assertions" in out
+    assert "    table       cost_center, retention_days" in out
+    assert "    column      sensitivity" in out
 
 
 # ---------------------------------------------------------------------------
-# varda.toml — the extension route that needs no Python at all
+# The command line, on a project
 # ---------------------------------------------------------------------------
 
 
-def write_config(
-    tmp_path: pathlib.Path, body: str, profile: str | None = None
-) -> pathlib.Path:
-    """Write a varda.toml, and optionally a profile beside it."""
-    if profile is not None:
-        (tmp_path / "p.yaml").write_text(
-            textwrap.dedent(profile).strip(), encoding="utf-8"
-        )
-    path = tmp_path / "varda.toml"
-    path.write_text(textwrap.dedent(body).strip() + "\n", encoding="utf-8")
-    return path
-
-
-PROFILE_YAML = """
-    id: https://example.org/fin
-    name: fin
-    version: 2.0.0
-    prefixes:
-      linkml: https://w3id.org/linkml/
-      fin: https://example.org/fin/
-    default_prefix: fin
-    default_range: string
-    imports:
-      - linkml:types
-    enums:
-      Ledger:
-        permissible_values:
-          statutory: {}
-          management: {}
-    classes:
-      FinTableAnnotations:
-        annotations:
-          fin:applies_to: table
-        attributes:
-          ledger:
-            range: Ledger
-"""
-
-
-def test_toml_declares_an_extension_without_python(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+def test_a_projects_severity_beats_an_extensions(
+    tmp_path: pathlib.Path,
 ) -> None:
-    """The smallest useful extension is a YAML file and three lines of TOML.
-
-    An organization that only wants extra vocabulary should not have to
-    publish a package to get it, because requiring that is what pushes people
-    into using undeclared annotations instead.
-    """
-    path = write_config(
-        tmp_path,
-        """
-        [[extension]]
-        name = "fin"
-        prefix = "fin"
-        profile = "p.yaml"
-        """,
-        profile=PROFILE_YAML,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    found = Registry.discover(tmp_path).vocabulary
-    assert "fin" in found.prefixes
-    assert "fin:ledger" in found.declared("table")
-
-
-def test_toml_extension_vocabulary_is_enforced(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = write_config(
-        tmp_path,
-        """
-        [[extension]]
-        name = "fin"
-        prefix = "fin"
-        profile = "p.yaml"
-        """,
-        profile=PROFILE_YAML,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    model = build(
-        tmp_path,
-        {
-            "DimThing": dimension(
-                annotations={
-                    "varda:role": "DIMENSION",
-                    "varda:scd": "TYPE_1",
-                    "fin:ledger": "invented",
-                }
-            )
-        },
-        registry=Registry.discover(tmp_path),
-    )
-    found = [f for f in findings(model) if f.code == "V002"]
-    assert found
-    assert "Ledger" in found[0].message
-
-
-def test_toml_severity_beats_an_extension(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The repository's word is final.
+    """The project's word is final.
 
     An extension's `severity_defaults` is an opinion shipped by a party who
-    cannot see this codebase; `varda.toml` is written by people who can.
+    cannot see this project; its `varda.yaml` is written by people who can.
     """
     from acme_ext import EXTENSION  # noqa: PLC0415
 
-    path = write_config(
-        tmp_path,
-        """
-        [severity]
-        V705 = "info"
-        """,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    assert EXTENSION.severity_defaults["V705"] == "error"
-    configured = Registry.of(EXTENSION, config=Config.load(path))
-    assert configured.severities["V705"] == "info"
+    assert EXTENSION.severity_defaults["V707"] == "error"
+    root = configured(tmp_path, "rules: {severity: {V707: info}}")
+    assert load(root, EXTENSION).registry.severities["V707"] == "info"
 
 
-def test_toml_exemptions_are_read(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = write_config(
-        tmp_path,
-        """
-        exempt = ["V502", "V705"]
-        """,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    assert Registry.discover(tmp_path).exemptions == ("V502", "V705")
+def test_what_a_project_skips_is_read(tmp_path: pathlib.Path) -> None:
+    root = configured(tmp_path, "rules: {skip: [V307, V707]}")
+    assert load(root).registry.exemptions == ("V307", "V707")
 
 
-def test_toml_unknown_key_is_refused(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`exempts` for `exempt` suppresses nothing and reads like it does.
-
-    V001's argument one layer up. A misspelled annotation is a constraint
-    that silently never applies; a misspelled config key is a rule
-    suppressed nowhere, and the file is small enough that saying so costs
-    nothing.
-    """
-    path = write_config(
-        tmp_path,
-        """
-        exempts = ["V502"]
-        """,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    with pytest.raises(ExtensionError, match="unknown key"):
-        Registry.discover(tmp_path)
-
-
-def test_toml_unknown_severity_is_refused(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A typo here used to end the run in a KeyError traceback.
-
-    The config file has the final word over an extension's severity
-    defaults, and having the final word is not a reason to go unchecked:
-    the value reached `Finding.__str__`, which indexes a closed three-key
-    table.
-    """
-    path = write_config(
-        tmp_path,
-        """
-        [severity]
-        V101 = "eror"
-        """,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    with pytest.raises(ExtensionError, match="not one of"):
-        _ = Registry.discover(tmp_path).severities
-
-
-def test_toml_severity_for_a_retired_rule_is_reported(
+def test_an_unknown_severity_in_a_project_is_refused(
     tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Having the final word is not a reason to go unchecked."""
+    root = configured(tmp_path, "rules: {severity: {V603: eror}}")
+    with pytest.raises(ExtensionError, match="not one of"):
+        _ = load(root).registry.severities
+
+
+def test_a_severity_for_a_retired_rule_is_reported(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """An override nobody applies is the same silence as a stale exemption."""
-    path = write_config(
-        tmp_path,
-        """
-        [severity]
-        V999 = "error"
-        """,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    assert cli.main(["check", str(RETAIL)]) == 0
+    root = configured(tmp_path, "rules: {severity: {V999: error}}")
+    assert cli.main(["check", str(root)]) == 0
     assert "severity override names no registered rule" in (
         capsys.readouterr().err
     )
@@ -3696,7 +2514,7 @@ def test_an_entry_point_extension_becomes_active(
     from acme_ext import EXTENSION  # noqa: PLC0415
 
     _advertise(monkeypatch, _FakeEntryPoint("acme", EXTENSION))
-    found = Registry.discover()
+    found = load(RETAIL).registry
     assert "acme" in {e.prefix for e in found.extensions}
     assert "ACME101" in {r.code for r in found.rules}
     assert "acme:cost_center" in found.vocabulary.declared("table")
@@ -3714,7 +2532,9 @@ def test_an_entry_point_records_where_it_came_from(
     # the behavior being pinned here.
     plain = Extension(name="fin", prefix="fin")
     _advertise(monkeypatch, _FakeEntryPoint("finance", plain))
-    found = next(e for e in Registry.discover().extensions if e.prefix == "fin")
+    found = next(
+        e for e in load(RETAIL).registry.extensions if e.prefix == "fin"
+    )
     assert found.origin == "entry point finance"
 
 
@@ -3723,7 +2543,7 @@ def test_an_entry_point_that_is_not_an_extension_is_refused(
 ) -> None:
     _advertise(monkeypatch, _FakeEntryPoint("bogus", object()))
     with pytest.raises(ExtensionError, match="not an Extension"):
-        _ = Registry.discover().extensions
+        load(RETAIL)
 
 
 def test_an_entry_point_that_will_not_load_is_refused(
@@ -3737,137 +2557,51 @@ def test_an_entry_point_that_will_not_load_is_refused(
     boom = _FakeEntryPoint("broken", None, fails=ImportError("no module"))
     _advertise(monkeypatch, boom)
     with pytest.raises(ExtensionError, match="could not be loaded"):
-        _ = Registry.discover().extensions
+        load(RETAIL)
 
 
-def test_toml_extensions_import_a_module(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("named", ["acme_ext", "acme_ext:EXTENSION"])
+def test_a_project_names_the_extensions_it_uses(
+    tmp_path: pathlib.Path, named: str
 ) -> None:
-    """The same import, reached through the config file instead."""
-    path = write_config(
-        tmp_path,
-        """
-        extensions = ["acme_ext"]
-        """,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    active = {e.prefix for e in Registry.discover().extensions}
-    assert "acme" in active
+    """The same import, by a module's name; `:NAME` where it has several."""
+    model = load(configured(tmp_path, f"extensions: ['{named}']"))
+    assert "acme" in {e.prefix for e in model.registry.extensions}
 
 
-def test_toml_extensions_take_a_named_attribute(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("named", "said"),
+    [
+        ("no_such_extension_module", "cannot import"),
+        ("acme_ext:RULES", "does not name an Extension"),
+    ],
+)
+def test_an_extension_that_is_not_there_is_refused(
+    tmp_path: pathlib.Path, named: str, said: str
 ) -> None:
-    """`module:NAME` for a package exporting more than one."""
-    path = write_config(
-        tmp_path,
-        """
-        extensions = ["acme_ext:EXTENSION"]
-        """,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    assert "acme" in {e.prefix for e in Registry.discover().extensions}
+    root = configured(tmp_path, f"extensions: ['{named}']")
+    with pytest.raises(ExtensionError, match=said):
+        load(root)
 
 
-def test_toml_extensions_reject_a_missing_module(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+def test_a_project_is_found_from_a_folder_in_it(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    path = write_config(
-        tmp_path,
-        """
-        extensions = ["no_such_extension_module"]
-        """,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    with pytest.raises(ExtensionError, match="cannot import"):
-        _ = Registry.discover().extensions
-
-
-def test_toml_extensions_reject_a_name_that_is_not_an_extension(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = write_config(
-        tmp_path,
-        """
-        extensions = ["acme_ext:RULES"]
-        """,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    with pytest.raises(ExtensionError, match="does not name an Extension"):
-        _ = Registry.discover().extensions
-
-
-def test_toml_missing_profile_is_refused(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = write_config(
-        tmp_path,
-        """
-        [[extension]]
-        name = "fin"
-        prefix = "fin"
-        profile = "nowhere.yaml"
-        """,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    with pytest.raises(ExtensionError, match="does not exist"):
-        _ = Registry.discover().extensions
-
-
-def test_toml_incomplete_extension_is_refused(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = write_config(
-        tmp_path,
-        """
-        [[extension]]
-        name = "fin"
-        """,
-    )
-    monkeypatch.setenv("VARDA_CONFIG", str(path))
-    with pytest.raises(ExtensionError, match="missing prefix"):
-        _ = Registry.discover().extensions
-
-
-def test_config_is_found_by_searching_upward(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Running from a subdirectory must not change the answer.
-
-    A tool that behaves differently depending on which directory it was
-    invoked from is the single most common way two people on one repository
-    get different results.
-    """
-    monkeypatch.delenv("VARDA_CONFIG", raising=False)
-    write_config(tmp_path, 'exempt = ["V502"]')
-    deep = tmp_path / "a" / "b" / "c"
-    deep.mkdir(parents=True)
-    assert registry.find_config(deep) == tmp_path / "varda.toml"
+    """`varda rules` and `varda ext` are about the project one stands in."""
+    root = configured(tmp_path, "extensions: [acme_ext]")
+    monkeypatch.chdir(root / "tables")
+    assert cli.main(["rules"]) == 0
+    assert "ACME101" in capsys.readouterr().out
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["rules"]) == 0
+    assert "ACME101" not in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------
 # The namespace — the one identifier that can never change
 # ---------------------------------------------------------------------------
-
-
-def test_profile_namespace_is_pinned() -> None:
-    """The profile IRI is permanent, and this test says so out loud.
-
-    It is copied into the `prefixes:` block of every model anyone writes and
-    into every RDF graph generated from one, so changing it silently
-    invalidates every model in the wild. A w3id.org identifier is used
-    precisely so the redirect target can move without the identifier moving;
-    if a future change wants a different target, it belongs in the w3id
-    `.htaccess`, not here.
-
-    This assertion is not testing behaviour. It is a tripwire, so that
-    changing the namespace has to be deliberate.
-    """
-    view = SchemaView(str(PROFILE))
-    assert str(view.schema.id) == "https://w3id.org/varda"
-    assert view.schema.prefixes["varda"].prefix_reference == (
-        "https://w3id.org/varda/"
-    )
 
 
 def test_version_has_one_source() -> None:
@@ -3882,13 +2616,6 @@ def test_version_has_one_source() -> None:
     `pip show` and another in `varda check`.
     """
     assert importlib.metadata.version("varda") == __version__
-
-
-def test_example_declares_the_same_namespace() -> None:
-    """The shipped example must not drift from the profile it annotates."""
-    view = SchemaView(str(RETAIL))
-    declared = view.schema.prefixes["varda"].prefix_reference
-    assert str(declared) == "https://w3id.org/varda/"
 
 
 # ---------------------------------------------------------------------------
@@ -3949,19 +2676,6 @@ def test_v116_versioning_on_a_type_1_dimension(
     assert "V503" in codes(model)
 
 
-def test_v112_versioning_on_a_fact(tmp_path: pathlib.Path) -> None:
-    """A version period on a fact is caught by the role/table-kind rule."""
-    fct = _fact(
-        **{
-            "varda:grain": ["d_key"],
-            "varda:grain_statement": "one row per thing",
-        }
-    )
-    fct["attributes"]["vf"] = _col("VERSION_START")
-    model = build(tmp_path, {"FctX": fct, "DimThing": dimension()})
-    assert "V103" in codes(model)
-
-
 def test_v117_version_end_without_a_start(tmp_path: pathlib.Path) -> None:
     model = build(tmp_path, {"DimThing": versioned(vt=_col("VERSION_END"))})
     assert "V504" in codes(model)
@@ -3986,10 +2700,9 @@ def test_a_type_1_dimension_is_unique_on_its_natural_key(
 ) -> None:
     """Type 0 and type 1 keep one row per business entity.
 
-    V302 makes the natural key mandatory and calls it what a loader matches
-    on. Only type-2 dimensions used to get a constraint, so four of the five
-    dimensions in the shipped example carried an identity the database did
-    not enforce.
+    The natural key is what a loader matches on. Only type-2 dimensions used
+    to get a constraint, so four of the five dimensions in the shipped
+    example carried an identity the database did not enforce.
     """
     for scd in ("TYPE_0", "TYPE_1"):
         table = dimension()
@@ -4018,7 +2731,7 @@ def test_the_natural_key_constraint_rejects_a_repeated_load(
 def test_a_dimension_without_an_scd_gets_no_derived_key(
     tmp_path: pathlib.Path,
 ) -> None:
-    """Silence rather than a guess, and V502 already says why.
+    """Silence rather than a guess.
 
     Emitting the natural key alone on a table that turns out to version
     would reject the second version of every row — the constraint wrong in
@@ -4028,7 +2741,6 @@ def test_a_dimension_without_an_scd_gets_no_derived_key(
     del table["annotations"]["varda:scd"]
     model = build(tmp_path, {"DimThing": table})
     assert "UNIQUE" not in generate_sql(model)
-    assert "V502" in codes(model)
 
 
 def test_a_type_2_marked_only_current_is_reported(
@@ -4107,79 +2819,12 @@ def test_each_fact_about_a_table_is_its_own_item() -> None:
     Each fact a list item, and the list parted from what follows it.
     """
     page = generate_docs(load(RETAIL))
-    section = page.split("### FctSale\n", 1)[1].split("\n### ", 1)[0]
+    section = page.split("### Sale\n", 1)[1].split("\n### ", 1)[0]
     facts = [line for line in section.splitlines() if "**" in line]
     assert facts
     assert all(line.startswith("- **") for line in facts), facts
     assert "\n\n- **Physical name:** `fct_sale`\n- **Grain:** " in section
     assert "\n\n| Column |" in section
-
-
-def test_v114_rejects_a_repeated_grain_column(
-    tmp_path: pathlib.Path,
-) -> None:
-    fct = _fact(
-        **{
-            "varda:grain": ["d_key", "d_key"],
-            "varda:grain_statement": "one row per thing",
-        }
-    )
-    model = build(tmp_path, {"FctX": fct, "DimThing": dimension()})
-    assert "V203" in codes(model)
-
-
-def test_grain_is_checked_off_facts_too(tmp_path: pathlib.Path) -> None:
-    """A grain on a bridge is validated, because it is also generated.
-
-    `gen_sql` emits a UNIQUE for any table declaring a grain, so validating
-    only facts left the one place fan-out actually happens unchecked — and
-    `examples/retail.yaml` puts a grain on its bridge.
-    """
-    bridge = {
-        "annotations": {
-            "varda:role": "BRIDGE",
-            "varda:grain": ["d_key", "nonesuch"],
-            "varda:grain_statement": "one row per thing per other",
-        },
-        "attributes": {
-            "d_key": {
-                "range": "integer",
-                "annotations": {
-                    "varda:role": "FOREIGN_KEY",
-                    "varda:references": "DimThing",
-                },
-            },
-            "w": {
-                "range": "decimal",
-                "unit": {"symbol": "ratio"},
-                "annotations": {
-                    "varda:role": "MEASURE",
-                    "varda:additivity": "NON_ADDITIVE",
-                },
-            },
-        },
-    }
-    model = build(tmp_path, {"BridgeX": bridge, "DimThing": dimension()})
-    assert "V203" in codes(model)
-
-
-def test_v120_scd_on_a_fact(tmp_path: pathlib.Path) -> None:
-    fct = _fact(
-        **{
-            "varda:grain": ["d_key"],
-            "varda:grain_statement": "one row per thing",
-            "varda:scd": "TYPE_2",
-        }
-    )
-    model = build(tmp_path, {"FctX": fct, "DimThing": dimension()})
-    assert "V104" in codes(model)
-
-
-def test_v120_fact_type_on_a_dimension(tmp_path: pathlib.Path) -> None:
-    table = dimension()
-    table["annotations"]["varda:fact_type"] = "TRANSACTION"
-    model = build(tmp_path, {"DimThing": table})
-    assert "V104" in codes(model)
 
 
 # ---------------------------------------------------------------------------
@@ -4236,11 +2881,6 @@ def test_a_column_may_sit_in_two_hierarchies(tmp_path: pathlib.Path) -> None:
     assert [h.name for h in found.hierarchies] == ["geography", "sales"]
 
 
-def test_v121_level_is_not_a_column(tmp_path: pathlib.Path) -> None:
-    model = build(tmp_path, {"DimThing": _geo("country", "nosuch")})
-    assert "V601" in codes(model)
-
-
 def test_v122_level_appears_twice(tmp_path: pathlib.Path) -> None:
     model = build(tmp_path, {"DimThing": _geo("country", "region", "region")})
     assert "V602" in codes(model)
@@ -4249,24 +2889,6 @@ def test_v122_level_appears_twice(tmp_path: pathlib.Path) -> None:
 def test_v123_one_level_is_not_a_hierarchy(tmp_path: pathlib.Path) -> None:
     model = build(tmp_path, {"DimThing": _geo("country")})
     assert "V603" in codes(model)
-
-
-def test_v124_two_hierarchies_share_a_name(tmp_path: pathlib.Path) -> None:
-    table = _geo("country", "region")
-    table["annotations"]["varda:hierarchies"].append(
-        {"name": "geography", "levels": ["country", "city"]}
-    )
-    model = build(tmp_path, {"DimThing": table})
-    assert "V604" in codes(model)
-
-
-def test_v124_a_hierarchy_without_a_name(tmp_path: pathlib.Path) -> None:
-    table = _geo("country", "region")
-    table["annotations"]["varda:hierarchies"] = [
-        {"levels": ["country", "region"]}
-    ]
-    model = build(tmp_path, {"DimThing": table})
-    assert "V604" in codes(model)
 
 
 @pytest.mark.parametrize(
@@ -4365,27 +2987,9 @@ def test_v125_a_bare_foreign_key_is_not_a_level(
     found = [f for f in findings(model) if f.code == "V605"]
     assert found
     # The message has to carry the fix, since the right answer is one dot away.
-    assert "country_key.<column of DimCountry>" in found[0].message
-
-
-@pytest.mark.parametrize(
-    ("level", "fragment"),
-    [
-        ("nosuch.country_name", "not a column of DimCity"),
-        ("d_key.country_name", "which is a SURROGATE_KEY"),
-        ("country_key.nosuch", "not a column of DimCountry"),
-    ],
-)
-def test_v121_a_reference_level_that_does_not_resolve(
-    tmp_path: pathlib.Path, level: str, fragment: str
-) -> None:
-    """Each way a reference can fail names the half that is wrong."""
-    model = build(
-        tmp_path, _snowflake([level, "state_key.state_name", "city_name"])
+    assert "country_key.name, with an attribute of DimCountry" in (
+        found[0].message
     )
-    found = [f for f in findings(model) if f.code == "V601"]
-    assert found
-    assert fragment in found[0].message
 
 
 def test_a_hierarchy_can_say_what_it_is_for(tmp_path: pathlib.Path) -> None:
@@ -4541,64 +3145,6 @@ def _keyed(key: str) -> dict[str, Any]:
     return table
 
 
-@pytest.mark.parametrize(
-    ("key", "fragment"),
-    [
-        ("nosuch", "not a column of DimThing"),
-        ("floor_m2", "is a MEASURE and identifies no member"),
-    ],
-)
-def test_v127_a_key_that_identifies_nothing(
-    tmp_path: pathlib.Path, key: str, fragment: str
-) -> None:
-    model = build(tmp_path, {"DimThing": _keyed(key)})
-    found = [f for f in findings(model) if f.code == "V607"]
-    assert found
-    assert fragment in found[0].message
-
-
-def test_a_reference_level_is_keyed_in_the_table_it_names(
-    tmp_path: pathlib.Path,
-) -> None:
-    """`column` and `key` describe one level, so they resolve together.
-
-    A level written `country_key.country_name` is named by DimCountry, so a
-    key declared for it is a column of DimCountry. Looking in the near table
-    reported `country_code` missing from DimCity, where it was never meant
-    to be.
-    """
-    classes = _snowflake(
-        [
-            {"column": "country_key.country_name", "key": "country_code"},
-            "city_name",
-        ]
-    )
-    # Only DimCountry has it, so resolving in DimCity cannot pass by luck.
-    classes["DimCountry"]["attributes"]["country_code"] = {
-        "annotations": {"varda:role": "ATTRIBUTE"}
-    }
-    model = build(tmp_path, classes)
-    assert "V607" not in codes(model)
-
-
-def test_a_missing_reference_key_names_the_far_table(
-    tmp_path: pathlib.Path,
-) -> None:
-    """The message sends a reader to the table the key belongs in."""
-    model = build(
-        tmp_path,
-        _snowflake(
-            [
-                {"column": "country_key.country_name", "key": "nonsense"},
-                "city_name",
-            ]
-        ),
-    )
-    found = [f for f in findings(model) if f.code == "V607"]
-    assert found
-    assert "not a column of DimCountry" in found[0].message
-
-
 # ---------------------------------------------------------------------------
 # Bridges, and the annotations that carry structure
 # ---------------------------------------------------------------------------
@@ -4647,51 +3193,6 @@ def test_v133_accepts_a_single_group_key(tmp_path: pathlib.Path) -> None:
     }
     model = build(tmp_path, {"BridgeGroup": bridge, "DimThing": dimension()})
     assert "V405" not in codes(model)
-
-
-def test_v134_a_typo_in_a_structured_annotation(
-    tmp_path: pathlib.Path,
-) -> None:
-    """`levles` was reported as a hierarchy with zero levels."""
-    table = dimension()
-    table["attributes"]["cat"] = {"annotations": {"varda:role": "ATTRIBUTE"}}
-    table["annotations"]["varda:hierarchies"] = [
-        {"name": "h", "levles": ["cat", "d_id"]}
-    ]
-    model = build(tmp_path, {"DimThing": table})
-    found = [f for f in findings(model) if f.code == "V004"]
-    assert found
-    assert "'levles'" in found[0].message
-    assert "levels" in found[0].message
-
-
-def test_v134_reaches_a_typo_inside_a_level(
-    tmp_path: pathlib.Path,
-) -> None:
-    """`colunm` was reported as ``level '' is not a column``."""
-    table = dimension()
-    table["attributes"]["cat"] = {"annotations": {"varda:role": "ATTRIBUTE"}}
-    table["annotations"]["varda:hierarchies"] = [
-        {"name": "h", "levels": [{"colunm": "cat", "key": "d_id"}, "d_id"]}
-    ]
-    model = build(tmp_path, {"DimThing": table})
-    found = [f for f in findings(model) if f.code == "V004"]
-    assert found
-    assert "varda:hierarchies.levels" in found[0].message
-    assert "'colunm'" in found[0].message
-
-
-def test_v134_is_silent_on_a_well_formed_hierarchy(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A bare string level is not a mapping and has no fields to check."""
-    table = dimension()
-    table["attributes"]["cat"] = {"annotations": {"varda:role": "ATTRIBUTE"}}
-    table["annotations"]["varda:hierarchies"] = [
-        {"name": "h", "description": "why", "levels": ["cat", "d_id"]}
-    ]
-    model = build(tmp_path, {"DimThing": table})
-    assert "V004" not in codes(model)
 
 
 # ---------------------------------------------------------------------------
@@ -4982,16 +3483,6 @@ def test_unique_keys_are_inherited(tmp_path: pathlib.Path) -> None:
     assert table is not None
     assert [u.name for u in table.unique_keys] == ["by_source_ref"]
     assert 'UNIQUE ("source_ref")' in generate_sql(model)
-
-
-def test_v128_unique_key_names_nothing(tmp_path: pathlib.Path) -> None:
-    """LinkML accepts a key over a misspelled slot without complaint."""
-    table = dimension()
-    table["unique_keys"] = {"k": {"unique_key_slots": ["d_idd"]}}
-    model = build(tmp_path, {"DimThing": table})
-    found = [f for f in findings(model) if f.code == "V303"]
-    assert found
-    assert "d_idd" in found[0].message
 
 
 def test_v129_business_key_without_a_version(tmp_path: pathlib.Path) -> None:
@@ -5382,65 +3873,7 @@ def test_a_uuid_column_executes(tmp_path: pathlib.Path) -> None:
     assert kept == ("UUID", value)
 
 
-def test_uuid_is_the_profiles_and_not_the_generators(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A range naming nothing is not a LinkML schema any more.
-
-    Mapping `uuid` by name inside the generator would have worked and would
-    have made every model using it unreadable to every other LinkML tool.
-    Declaring it in the profile keeps the premise: a Varda model is an
-    ordinary LinkML schema.
-    """
-    model = _uuid_key(tmp_path)
-    assert "uuid" in model.declared_types
-    column = next(
-        c for t in model.tables for c in t.columns if c.range == "uuid"
-    )
-    assert column.type_chain == ("uuid", "string")
-    assert "V804" not in codes(model)
-
-
-def test_uuid_without_the_import_is_reported(tmp_path: pathlib.Path) -> None:
-    """And reported by `check`, not by a crash three commands later."""
-    table = dimension()
-    table["attributes"]["d_id"] = {
-        "range": "uuid",
-        "annotations": {"varda:role": "NATURAL_KEY"},
-    }
-    model = build(tmp_path, {"DimThing": table})
-    found = [f for f in findings(model) if f.code == "V804"]
-    assert len(found) == 1
-    assert "imports: - varda" in found[0].message
-
-
 # --- V804 — a range that names nothing ---------------------------------------
-
-
-def test_v804_a_range_naming_nothing(tmp_path: pathlib.Path) -> None:
-    """The failure this closes: clean check, then a GenerationError."""
-    table = dimension()
-    table["attributes"]["d_id"]["range"] = "intger"
-    model = build(tmp_path, {"DimThing": table})
-    assert "V804" in codes(model)
-    with pytest.raises(GenerationError):
-        generate_sql(model)
-
-
-def test_v804_a_range_naming_a_class(tmp_path: pathlib.Path) -> None:
-    table = dimension()
-    table["attributes"]["d_id"]["range"] = "DimOther"
-    model = build(tmp_path, {"DimThing": table, "DimOther": dimension()})
-    found = [f for f in findings(model) if f.code == "V804"]
-    assert len(found) == 1
-    assert "names a class" in found[0].message
-
-
-def test_v804_leaves_the_examples_alone() -> None:
-    """Every range a shipped model uses resolves."""
-    for path in (RETAIL, SNOWFLAKE):
-        model = load(path)
-        assert "V804" not in codes(model)
 
 
 # --- types the schema declares for itself ------------------------------------
@@ -5496,10 +3929,8 @@ def _declared_type(tmp_path: pathlib.Path, **facets: Any) -> Model:
 def test_a_declared_type_generates(tmp_path: pathlib.Path) -> None:
     """Clean check and then a GenerationError is the worst pair of answers.
 
-    V804 closed the case where a range names nothing. A range naming a type
-    the schema declares reached the same place by a different road: LinkML
-    resolves it, `varda check --strict` reported nothing, and the generator
-    refused. The first answer is the one people trust.
+    A named type passed the check and the generator refused it. The first
+    answer is the one people trust.
     """
     model = _declared_type(tmp_path, precision=12, scale=2)
     assert not codes(model)
@@ -5600,7 +4031,7 @@ def test_precision_and_scale_reach_the_ddl(tmp_path: pathlib.Path) -> None:
         },
     )
     assert '"amount" NUMERIC(18, 2)' in generate_sql(model)
-    assert not {"V707", "V803"} & codes(model)
+    assert "V707" not in codes(model)
 
 
 def test_an_undeclared_column_is_unchanged(tmp_path: pathlib.Path) -> None:
@@ -5647,57 +4078,6 @@ def test_scale_survives_a_round_trip(tmp_path: pathlib.Path) -> None:
     assert kept[1] == (decimal.Decimal("0.123"),)
 
 
-def test_v803_a_facet_on_a_range_it_cannot_parameterize(
-    tmp_path: pathlib.Path,
-) -> None:
-    model = build(tmp_path, {"DimThing": _sized(range="date", max_length=10)})
-    found = [f for f in findings(model) if f.code == "V803"]
-    assert len(found) == 1
-    assert "parameterizes nothing" in found[0].message
-    assert "string" in found[0].message
-
-
-def test_v803_a_width_that_is_not_a_number(tmp_path: pathlib.Path) -> None:
-    model = build(tmp_path, {"DimThing": _sized(max_length="eighty")})
-    assert "V803" in codes(model)
-
-
-@pytest.mark.parametrize("width", [0, -1])
-def test_v803_a_width_of_nothing(tmp_path: pathlib.Path, width: int) -> None:
-    """Zero is the interesting one: `VARCHAR(0)` parses and holds nothing."""
-    model = build(tmp_path, {"DimThing": _sized(max_length=width)})
-    assert "V803" in codes(model)
-
-
-def test_v803_a_scale_with_no_precision(tmp_path: pathlib.Path) -> None:
-    """There is no `NUMERIC(, 2)`, so the half that is there is dropped."""
-    model = build(
-        tmp_path,
-        {"FctX": _decimal_measure(scale=2), "DimThing": dimension()},
-    )
-    found = [f for f in findings(model) if f.code == "V803"]
-    assert len(found) == 1
-    assert "no varda:precision" in found[0].message
-    assert '"amount" NUMERIC,' in generate_sql(model)
-
-
-def test_v803_a_scale_larger_than_its_precision(
-    tmp_path: pathlib.Path,
-) -> None:
-    """No database accepts it, so `--force` must not emit it either."""
-    model = build(
-        tmp_path,
-        {
-            "FctX": _decimal_measure(precision=4, scale=9),
-            "DimThing": dimension(),
-        },
-    )
-    assert "V803" in codes(model)
-    sql = generate_sql(model)
-    assert '"amount" NUMERIC(4)' in sql
-    duckdb.connect().execute(sql)
-
-
 def test_a_scale_of_zero_is_a_declaration(tmp_path: pathlib.Path) -> None:
     """`NUMERIC(18, 0)` is a whole number stored as a decimal, not a mistake.
 
@@ -5711,7 +4091,6 @@ def test_a_scale_of_zero_is_a_declaration(tmp_path: pathlib.Path) -> None:
             "DimThing": dimension(),
         },
     )
-    assert "V803" not in codes(model)
     assert '"amount" NUMERIC(18, 0)' in generate_sql(model)
 
 
@@ -5739,18 +4118,6 @@ def test_v707_leaves_a_float_measure_alone(tmp_path: pathlib.Path) -> None:
     fct["attributes"]["amount"]["range"] = "float"
     model = build(tmp_path, {"FctX": fct, "DimThing": dimension()})
     assert "V707" not in codes(model)
-
-
-def test_v126_hierarchy_on_a_fact(tmp_path: pathlib.Path) -> None:
-    fct = _fact(
-        **{
-            "varda:grain": ["d_key"],
-            "varda:grain_statement": "one row per thing",
-            "varda:hierarchies": [{"name": "nope", "levels": ["d_key", "m"]}],
-        }
-    )
-    model = build(tmp_path, {"FctX": fct, "DimThing": dimension()})
-    assert "V606" in codes(model)
 
 
 def test_a_malformed_hierarchy_does_not_raise(tmp_path: pathlib.Path) -> None:
@@ -6054,28 +4421,12 @@ def test_a_cycle_only_blocks_while_references_are_emitted(
 
 
 def test_the_level_reaches_the_generator_from_the_flag(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: pathlib.Path,
 ) -> None:
     """The flag, the context field and the generator, end to end."""
-    model_path = tmp_path / "m.yaml"
-    _star(tmp_path)
-    model_path.write_text(
-        (tmp_path / "t.yaml").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
     out = tmp_path / "out"
-    code = cli.main(
-        [
-            "generate",
-            str(model_path),
-            "--out",
-            str(out),
-            "--constraints",
-            "none",
-        ]
-    )
-    capsys.readouterr()
-    assert code == 0
+    args = ["generate", str(RETAIL), "--out", str(out)]
+    assert cli.main([*args, "--constraints", "none"]) == 0
     written = (out / "sql" / "mart.sql").read_text(encoding="utf-8")
     assert "-- Constraints: none" in written
     assert "FOREIGN KEY" not in written
@@ -6500,7 +4851,7 @@ def test_every_business_key_of_a_type_2_dimension_is_checked() -> None:
     business key, so the barcode and the supplier part are checked apart.
     """
     model = load(SNOWFLAKE)
-    product = model.table("DimProduct")
+    product = model.table("Product")
     assert product is not None
     keys = varda_claims.business_keys(product)
     assert [[c.name for c in key] for key in keys] == [
@@ -6567,11 +4918,11 @@ def test_varda_reads_its_examples_as_claiming_these() -> None:
     """
     retail = varda_claims.implied(load(RETAIL))
     assert [(type(c).__name__, str(c.subject)) for c in retail] == [
-        ("PeriodNonEmpty", "DimCustomer"),
+        ("PeriodNonEmpty", "Customer"),
         # Once by `customer_id`, once by `customer_durable_key`: two
         # identities of one customer, each with a history of its own.
         *(
-            (name, "DimCustomer")
+            (name, "Customer")
             for name in (
                 "PeriodsDisjoint",
                 "AtMostOneFlagged",
@@ -6580,26 +4931,25 @@ def test_varda_reads_its_examples_as_claiming_these() -> None:
             * 2
         ),
         # Strict, so each level is in one parent as well as in some parent.
-        *(("Requires", "DimDate.calendar"), ("Determines", "DimDate.calendar"))
-        * 2,
-        *(("Requires", "DimDate.fiscal"), ("Determines", "DimDate.fiscal")) * 2,
-        ("Requires", "DimProduct.merchandise"),
-        ("Requires", "DimProduct.merchandise"),
+        *(("Requires", "Date.calendar"), ("Determines", "Date.calendar")) * 2,
+        *(("Requires", "Date.fiscal"), ("Determines", "Date.fiscal")) * 2,
+        ("Requires", "Product.merchandise"),
+        ("Requires", "Product.merchandise"),
         # `geography` may skip a level, and says so.
     ]
     snowflake = varda_claims.implied(load(SNOWFLAKE))
     assert [(type(c).__name__, str(c.subject)) for c in snowflake] == [
-        ("Differs", "DimEmployee.reporting_line"),
-        ("AtMostOneFlagged", "DimProduct"),
-        ("FlaggedIsLatest", "DimProduct"),
-        ("AtMostOneFlagged", "DimProduct"),
-        ("FlaggedIsLatest", "DimProduct"),
+        ("Differs", "Employee.reporting_line"),
+        ("AtMostOneFlagged", "Product"),
+        ("FlaggedIsLatest", "Product"),
+        ("AtMostOneFlagged", "Product"),
+        ("FlaggedIsLatest", "Product"),
         # Type 2: complete, but no roll-up across versions.
-        ("Requires", "DimProduct.merchandise"),
+        ("Requires", "Product.merchandise"),
         # The closure's claims are about the bridge, and sit with it.
-        ("Reflexive", "BridgeReporting"),
-        ("Distance", "BridgeReporting"),
-        ("Determines", "DimCity.geography"),
+        ("Reflexive", "Reporting"),
+        ("Distance", "Reporting"),
+        ("Determines", "City.geography"),
     ]
 
 
@@ -6769,14 +5119,6 @@ def test_a_required_parent_needs_no_completeness_check(
     sql = generate_expectations(build(tmp_path, {"DimProduct": raw}))
     assert "every brand has a category" not in sql
     assert "every d_id has a brand" in sql
-
-
-def test_hierarchy_guarantees_are_true_or_false(tmp_path: pathlib.Path) -> None:
-    """Anything else is V007's, and reads as the default meanwhile."""
-    model = _products(tmp_path, strict="yes")
-    assert [f.code for f in findings(model)] == ["V007"]
-    hierarchy = model.table("DimProduct").hierarchies[0]  # type: ignore[union-attr]
-    assert hierarchy.strict is False
 
 
 def _placed(model: Model) -> list[ext_module.Claim]:
@@ -6969,78 +5311,21 @@ def test_a_tree_and_its_closure_are_checked_against_the_data(
 
 
 @pytest.mark.parametrize(
-    ("chart", "closure", "messages"),
-    [
-        (
-            {"parent": None},
-            {},
-            [
-                (
-                    "a PARENT_CHILD hierarchy with no parent; it says which "
-                    "column holds the tree"
-                )
-            ],
-        ),
-        (
-            {},
-            {"ancestor": None},
-            [
-                (
-                    "a BRIDGED hierarchy with no ancestor; it says which "
-                    "column holds the tree"
-                )
-            ],
-        ),
-        (
-            {"levels": ["d_id", "d_key"]},
-            {"strict": True},
-            [
-                "levels on a PARENT_CHILD hierarchy, which uses parent",
-                (
-                    "strict on a BRIDGED hierarchy, which uses ancestor, "
-                    "bridge, depth, descendant"
-                ),
-            ],
-        ),
-    ],
-)
-def test_v608_a_hierarchy_carries_what_its_kind_uses(
-    tmp_path: pathlib.Path,
-    chart: dict[str, Any],
-    closure: dict[str, Any],
-    messages: list[str],
-) -> None:
-    """And a tree has no levels for V603 to count."""
-    model = _org(tmp_path, chart=chart, closure=closure)
-    assert _said(model, "V608") == messages
-    assert "V603" not in codes(model)
-
-
-def test_v608_a_path_of_levels_carrying_a_trees_field(
-    tmp_path: pathlib.Path,
-) -> None:
-    model = _products(tmp_path, parent="d_key")
-    assert _said(model, "V608") == [
-        "parent on a LEVELS hierarchy, which uses complete, levels, strict"
-    ]
-
-
-@pytest.mark.parametrize(
     ("parent", "message"),
     [
         ("nobody", "parent names 'nobody', which is not a column there"),
         (
             "d_id",
             (
-                "parent names 'd_id', a NATURAL_KEY; it must be a FOREIGN_KEY "
-                "into DimStaff"
+                "parent names 'd_id', which references nothing; it has to "
+                "reference DimStaff"
             ),
         ),
         (
             "other_key",
             (
-                "parent names 'other_key', which references DimThing; it must "
-                "reference DimStaff, the table the hierarchy is on"
+                "parent names 'other_key', which references DimThing; it has "
+                "to reference DimStaff, the table the hierarchy is on"
             ),
         ),
     ],
@@ -7063,22 +5348,22 @@ def test_v609_a_parent_that_names_no_row_of_its_table(
         (
             {"bridge": "DimThing"},
             {},
-            ["bridge names 'DimThing', a DIMENSION; it must be a BRIDGE"],
+            ["flattened_in names 'DimThing', which is no bridge"],
         ),
         (
             {"ancestor": "thing_key"},
             {"thing_key": _fk("DimThing")},
             [
                 (
-                    "ancestor names 'thing_key', which references DimThing; it "
-                    "must reference DimStaff, the table the hierarchy is on"
+                    "from names 'thing_key', which references DimThing; it has "
+                    "to reference DimStaff, the table the hierarchy is on"
                 )
             ],
         ),
         (
             {"ancestor": "down_key"},
             {},
-            ["ancestor and descendant name one column; they are two"],
+            ["from and to name one column; they are two"],
         ),
         (
             {"depth": "steps"},
@@ -7095,7 +5380,7 @@ def test_v609_a_parent_that_names_no_row_of_its_table(
             },
             [
                 (
-                    "depth names 'depth', whose range is 'string'; a depth "
+                    "depth names 'depth', which is string; a depth "
                     "is a whole number of steps"
                 )
             ],
@@ -7112,28 +5397,6 @@ def test_v610_a_bridge_that_cannot_hold_the_tree(
         tmp_path, closure=closure, bridged=bridged, DimThing=dimension()
     )
     assert _said(model, "V610") == messages
-
-
-def test_a_kind_that_is_not_one_is_reported_once(
-    tmp_path: pathlib.Path,
-) -> None:
-    """V007's alone: nothing else guesses what the path was meant to be.
-
-    A field of a structured annotation reached no rule before: `kind` was
-    the first enum-ranged one.
-    """
-    model = _org(tmp_path, chart={"kind": "TREE"})
-    assert [(f.code, f.message) for f in findings(model)] == [
-        (
-            "V007",
-            (
-                "varda:hierarchies[0].kind is 'TREE', which is not a value of "
-                "HierarchyKind; expected one of LEVELS, PARENT_CHILD, BRIDGED"
-            ),
-        )
-    ]
-    chart, _ = model.table("DimStaff").hierarchies  # type: ignore[union-attr]
-    assert chart.kind is None
 
 
 def _claiming(*made: ext_module.Claim, name: str = "b") -> Extension:
@@ -7225,14 +5488,13 @@ def test_a_claim_about_another_models_table_is_refused(
     tmp_path: pathlib.Path,
 ) -> None:
     """A claim built from a different load names tables this one lacks."""
-    other = load(RETAIL)
-    customer = other.table("DimCustomer")
+    customer = load(RETAIL).table("Customer")
     assert customer is not None
     claim = ext_module.AtMostOneFlagged(
         customer, "x", (customer.columns[1],), customer.columns[-1]
     )
     model = build(
-        tmp_path, {"DimCustomer": dimension()}, extensions=[_claiming(claim)]
+        tmp_path, {"Customer": dimension()}, extensions=[_claiming(claim)]
     )
     with pytest.raises(
         ext_module.ClaimError, match="not a table of this model"
@@ -7266,197 +5528,6 @@ def test_an_extension_lists_that_it_claims(
         "claims      rendered in sql/expectations.sql"
         in capsys.readouterr().out
     )
-
-
-# ---------------------------------------------------------------------------
-# Interop — the claim that a Varda model is an ordinary LinkML schema
-# ---------------------------------------------------------------------------
-
-# The premise of the package, stated in `SPEC.md` §1 and in the profile's own
-# description: a model carrying Varda annotations is a legal LinkML schema
-# that every other LinkML tool reads, ignoring what it does not understand.
-#
-# It was argued for three releases and never run. It was false. `imports:
-# - varda` reached a profile declaring four annotation classes and five
-# enums, and a LinkML import is a union — so `gen-erdiagram` drew
-# `TableAnnotations` as a table, `gen-pydantic` emitted a model for `Level`,
-# and `gen-owl` wrote an `owl:Class` for each. These tests run the real
-# generators, because reading the claim is what let it go wrong.
-
-#: Every name the profile declares. None may appear in output generated from
-#: a domain model: they are vocabulary a validator reads, not data a model
-#: holds.
-VOCABULARY = (
-    "TableAnnotations",
-    "ColumnAnnotations",
-    "Hierarchy",
-    "Level",
-    "TableRole",
-    "ColumnRole",
-    "Additivity",
-    "SlowlyChangingType",
-    "SemiAdditiveAggregate",
-    "ReferencedKey",
-    "FactType",
-)
-
-
-def _generated(generator: Any, model: pathlib.Path) -> str:
-    """Run one stock LinkML generator over a model, through the import map.
-
-    Warnings are captured rather than filtered. `OwlSchemaGenerator`
-    announces two defaults that will change, through a helper that calls
-    `warnings.filterwarnings("default", ...)` itself — which re-arms the
-    filter as it emits and defeats a `filterwarnings` mark. What is asserted
-    below is which names appear, and no OWL axiom default can move that.
-    """
-    with warnings.catch_warnings(record=True):
-        warnings.simplefilter("ignore")
-        instance = generator(str(model), importmap=Registry.of().importmap)
-        return str(instance.serialize())
-
-
-@pytest.mark.parametrize("model", [RETAIL, SNOWFLAKE])
-@pytest.mark.parametrize(
-    "generator",
-    [
-        pytest.param("erdiagramgen.ERDiagramGenerator", id="gen-erdiagram"),
-        pytest.param("jsonschemagen.JsonSchemaGenerator", id="gen-json-schema"),
-        pytest.param("pydanticgen.PydanticGenerator", id="gen-pydantic"),
-        pytest.param("owlgen.OwlSchemaGenerator", id="gen-owl"),
-    ],
-)
-def test_no_stock_generator_emits_varda_vocabulary(
-    generator: str, model: pathlib.Path
-) -> None:
-    """The claim, executed against the four generators the README names.
-
-    Both examples, because they differ in the way that matters: `retail.yaml`
-    imports the profile for `uuid` and `snowflake.yaml` does not, and the
-    polluted one was the one following the documentation.
-    """
-    module, _, name = generator.partition(".")
-    imported = importlib.import_module(f"linkml.generators.{module}")
-    out = _generated(getattr(imported, name), model)
-    found = [word for word in VOCABULARY if word in out]
-    assert not found, f"{generator} emitted {found} from {model.name}"
-
-
-def test_a_generator_sees_exactly_the_tables_the_model_declares() -> None:
-    """Counted rather than pattern-matched, so a rename cannot hide a leak.
-
-    `VOCABULARY` above is a list of names and goes stale the moment the
-    profile grows one. This says the stronger thing: what a stock tool sees
-    is the model's own classes and nothing whatsoever besides.
-    """
-    model = load(RETAIL)
-    assert model.declared_classes == {t.name for t in model.tables}
-
-
-def test_the_types_schema_declares_only_types() -> None:
-    """The regression guard, on the file that ships.
-
-    A class or an enum here is not vocabulary a model gains. It is output a
-    model did not ask for, in every generator that walks the class list.
-    """
-    view = SchemaView(str(TYPES))
-    assert not view.schema.classes
-    assert not view.schema.enums
-    assert sorted(view.schema.types) == ["uuid"]
-
-
-def test_the_profile_is_not_importable_and_the_types_schema_is() -> None:
-    """The map is what a model imports, so it carries the importable one."""
-    core = registry.varda_extension()
-    assert core.profile == PROFILE
-    assert core.types == TYPES
-    assert Registry.of().importmap["varda"] == str(TYPES.with_suffix(""))
-
-
-def test_a_types_schema_declaring_a_class_is_refused(
-    tmp_path: pathlib.Path,
-) -> None:
-    """Caught at load, where the message can name the file and the class."""
-    schema = tmp_path / "acme_types.yaml"
-    schema.write_text(
-        yaml.safe_dump(
-            {
-                "id": "https://example.org/acme/types",
-                "name": "acme_types",
-                "prefixes": {"acme": "https://example.org/acme/"},
-                "default_prefix": "acme",
-                "default_range": "string",
-                "classes": {"Leaks": {"attributes": {"x": {}}}},
-            }
-        ),
-        encoding="utf-8",
-    )
-    ext = Extension(name="acme", prefix="acme", types=schema)
-    with pytest.raises(ExtensionError, match="may declare types only"):
-        Registry.of(ext)
-
-
-def test_an_extension_declaring_no_types_is_not_in_the_map(
-    tmp_path: pathlib.Path,
-) -> None:
-    """An extension that only adds annotations has nothing a model imports.
-
-    Being in the map is what let Varda's own profile pollute every model
-    that followed the documentation, so the map now carries only what is
-    meant to be imported.
-    """
-    profile = tmp_path / "acme.yaml"
-    profile.write_text(
-        yaml.safe_dump(
-            {
-                "id": "https://example.org/acme",
-                "name": "acme",
-                "prefixes": {"acme": "https://example.org/acme/"},
-                "default_prefix": "acme",
-                "default_range": "string",
-                "classes": {
-                    "AcmeTableAnnotations": {
-                        "annotations": {"acme:applies_to": "table"},
-                        "attributes": {"owner": {"range": "string"}},
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    ext = Extension(name="acme", prefix="acme", profile=profile)
-    assert vocabulary(ext).declared("table") >= {"acme:owner"}
-    assert "acme" not in Registry.of(ext).importmap
-
-
-def test_the_import_map_is_json_a_generator_can_read(
-    capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path
-) -> None:
-    """`--json` exists so the map can be handed to the tools it is for.
-
-    LinkML's generators all take `--importmap FILE` and read JSON. Printing
-    `prefix=path` is legible and is not that, so a user following the docs
-    had to reformat it by hand.
-    """
-    assert cli.main(["importmap", "--json"]) == 0
-    written = tmp_path / "im.json"
-    written.write_text(capsys.readouterr().out, encoding="utf-8")
-    loaded = json.loads(written.read_text(encoding="utf-8"))
-    assert loaded == Registry.of().importmap
-    imported = importlib.import_module("linkml.generators.erdiagramgen")
-    out = imported.ERDiagramGenerator(str(RETAIL), importmap=loaded).serialize()
-    assert "DimCustomer" in out
-
-
-def test_uuid_still_resolves_through_the_import() -> None:
-    """The one thing the import is for still works.
-
-    Splitting the profile would be no fix at all if it took `range: uuid`
-    with it: the type is why the import exists.
-    """
-    model = load(RETAIL)
-    assert "uuid" in model.declared_types
-    assert "UUID" in generate_sql(model)
 
 
 # ---------------------------------------------------------------------------
@@ -8045,46 +6116,26 @@ def test_info_names_what_the_database_holds(tmp_path: pathlib.Path) -> None:
     assert table.c["balance"].info["semi_additive_over"] == ["snapshot_day"]
 
 
-_GOV_PROFILE = """
-    id: https://example.org/gov
-    name: gov
-    prefixes:
-      linkml: https://w3id.org/linkml/
-      gov: https://example.org/gov/
-    default_prefix: gov
-    default_range: string
-    imports: [linkml:types]
-    classes:
-      GovTableAnnotations:
-        annotations:
-          gov:applies_to: table
-        attributes:
-          source: {}
-          reviewed_on: {range: date}
-          stewards: {multivalued: true}
-      GovColumnAnnotations:
-        annotations:
-          gov:applies_to: column
-        attributes:
-          classification: {}
+_GOV_FIELDS = """
+table:
+  source: {}
+  reviewed_on: {type: date}
+  stewards: {many: true}
+column:
+  classification: {}
 """
 
-_UNIT_PROFILE = """
-    id: https://example.org/unit
-    name: unit
-    prefixes:
-      linkml: https://w3id.org/linkml/
-      unit: https://example.org/unit/
-    default_prefix: unit
-    default_range: string
-    imports: [linkml:types]
-    classes:
-      UnitColumnAnnotations:
-        annotations:
-          unit:applies_to: column
-        attributes:
-          system: {}
+_ISO_FIELDS = """
+column:
+  system: {}
 """
+
+
+def _fielded(tmp_path: pathlib.Path, prefix: str, fields: str) -> Extension:
+    """Build an extension that brings these fields."""
+    path = tmp_path / f"{prefix}.yaml"
+    path.write_text(fields, encoding="utf-8")
+    return _bare(prefix, prefix, fields=path)
 
 
 def _governed(tmp_path: pathlib.Path) -> Any:
@@ -8095,26 +6146,28 @@ def _governed(tmp_path: pathlib.Path) -> Any:
 
 def _governed_model(tmp_path: pathlib.Path) -> Model:
     """Load a dimension that two extensions annotate, and one nobody owns."""
-    exts = []
-    for prefix, profile in (("gov", _GOV_PROFILE), ("unit", _UNIT_PROFILE)):
-        path = tmp_path / f"{prefix}.yaml"
-        path.write_text(textwrap.dedent(profile).strip(), encoding="utf-8")
-        exts.append(_bare(prefix, prefix, profile=path))
     table = dimension()
     table["annotations"].update(
         {
             "gov:source": "crm.customers",
             "gov:reviewed_on": dt.date(2026, 11, 30),
             "gov:stewards": ["ana", "bo"],
-            # A prefix nothing installed owns: V003's warning, not contract.
+            # Nobody declares it, so it is not published either.
             "elsewhere:note": "not ours to publish",
         }
     )
     table["attributes"]["d_id"]["unit"] = {"symbol": "EUR"}
     d_id = table["attributes"]["d_id"]["annotations"]
     d_id["gov:classification"] = "internal"
-    d_id["unit:system"] = "ISO 4217"
-    return build(tmp_path, {"DimThing": table}, extensions=exts)
+    d_id["iso:system"] = "ISO 4217"
+    return build(
+        tmp_path,
+        {"DimThing": table},
+        extensions=[
+            _fielded(tmp_path, "gov", _GOV_FIELDS),
+            _fielded(tmp_path, "iso", _ISO_FIELDS),
+        ],
+    )
 
 
 def test_an_extensions_annotations_reach_info(tmp_path: pathlib.Path) -> None:
@@ -8162,7 +6215,7 @@ def test_the_docs_page_shows_an_extensions_annotations(
         "\n| Column |"
     ) in page
     [row] = [line for line in page.splitlines() if line.startswith("| `d_id`")]
-    assert "`gov:classification` internal; `unit:system` ISO 4217" in row
+    assert "`gov:classification` internal; `iso:system` ISO 4217" in row
     assert "elsewhere" not in page
     assert "varda:" not in page
 
@@ -8174,8 +6227,6 @@ def test_an_extensions_value_is_written_for_a_reader(
 
     A pipe in a value would end its cell early, as in a description.
     """
-    path = tmp_path / "gov.yaml"
-    path.write_text(textwrap.dedent(_GOV_PROFILE).strip(), encoding="utf-8")
     table = dimension()
     table["annotations"].update(
         {"gov:source": "crm | legacy", "gov:stewards": ["ana"]}
@@ -8183,7 +6234,7 @@ def test_an_extensions_value_is_written_for_a_reader(
     model = build(
         tmp_path,
         {"DimThing": table},
-        extensions=[_bare("gov", "gov", profile=path)],
+        extensions=[_fielded(tmp_path, "gov", _GOV_FIELDS)],
     )
     page = generate_docs(model)
     assert "| `gov:source` | crm \\| legacy |" in page
@@ -8207,14 +6258,10 @@ def test_a_value_with_no_literal_is_refused() -> None:
 def test_an_extensions_prefix_cannot_take_a_varda_key(
     tmp_path: pathlib.Path,
 ) -> None:
-    """`unit` is a legal prefix, and Varda's `unit` is a key consumers read.
-
-    At the top level, the prefix would overwrite it. Nested, it cannot:
-    Varda owns the top level, and each prefix one mapping under it.
-    """
-    column = _governed(tmp_path).metadata.tables["mart.dim_thing"].c["d_id"]
-    assert column.info["unit"] == "EUR"
-    assert column.info["extensions"]["unit"] == {"system": "ISO 4217"}
+    """`unit` is a legal prefix, and a field of a measure already."""
+    said = "unit is one of varda's own fields"
+    with pytest.raises(ExtensionError, match=said):
+        Registry.of(_fielded(tmp_path, "unit", _ISO_FIELDS))
 
 
 def test_the_info_contract_is_written_down() -> None:
@@ -8393,7 +6440,7 @@ def test_a_long_string_in_info_is_wrapped_and_kept(
         + "x" * 70
         + "  with two spaces\n"
     )
-    schema = yaml.safe_load(RETAIL.read_text(encoding="utf-8"))
+    schema = yaml.safe_load(LINKML_RETAIL.read_text(encoding="utf-8"))
     bridge = schema["classes"]["BridgeCustomerSegment"]["annotations"]
     bridge["varda:grain_statement"] = statement
     path = tmp_path / "retail.yaml"
@@ -8426,7 +6473,8 @@ def test_the_module_imports_nothing_of_vardas() -> None:
     """
     loaded = load(RETAIL)
     source = gen_sqlalchemy.generate(loaded)
-    assert "varda" not in source.replace("Generated by varda", "")
+    code = source.split('"""', 2)[2]
+    assert "varda" not in code
     imports = [
         ln for ln in source.splitlines() if ln.startswith(("import ", "from "))
     ]
@@ -8529,6 +6577,8 @@ def _unencoded(path: pathlib.Path) -> list[int]:
         ):
             continue
         name = getattr(node.func, "attr", None) or getattr(node.func, "id", "")
+        if ast.unparse(node.func) == "webbrowser.open":
+            continue
         mode = node.args[0] if node.args else None
         binary = (
             name == "open"
@@ -8564,7 +6614,7 @@ def test_every_text_call_names_its_encoding() -> None:
     faults = {
         str(path.relative_to(ROOT)): lines
         for folder in ("src/varda", "tests", "scripts")
-        for path in sorted((ROOT / folder).glob("*.py"))
+        for path in sorted((ROOT / folder).rglob("*.py"))
         if (lines := _unencoded(path))
     }
     assert not faults
@@ -8650,7 +6700,7 @@ def _exploding(tag: str = "BOOM") -> RuleSet:
 
 
 def test_a_rule_that_raises_names_itself_and_the_extension_that_shipped_it(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Flag a failing rule the way a failing generator is already flagged.
 
@@ -8659,12 +6709,8 @@ def test_a_rule_that_raises_names_itself_and_the_extension_that_shipped_it(
     through somebody else's code. The checking path had no such guard, and
     it is the path that runs on every pull request.
     """
-    model_path = tmp_path / "t.yaml"
-    build(tmp_path, {"DimThing": dimension()})
-    boom = Registry.of(
-        _bare("boom", "boom", rule_tag="BOOM", rules=_exploding())
-    )
-    assert cli.main(["check", str(model_path)], registry=boom) == 1
+    boom = _bare("boom", "boom", rule_tag="BOOM", rules=_exploding())
+    assert cli.main(["check", str(RETAIL)], extensions=[boom]) == 1
     err = capsys.readouterr().err
     assert "BOOM101" in err
     assert "boom" in err
@@ -8699,92 +6745,10 @@ def test_a_rule_that_raises_leaves_no_artifacts_behind(
     out = tmp_path / "out"
     code = cli.main(
         ["generate", str(RETAIL), "--out", str(out)],
-        registry=Registry.of(
-            _bare("boom", "boom", rule_tag="BOOM", rules=_exploding())
-        ),
+        extensions=[_bare("boom", "boom", rule_tag="BOOM", rules=_exploding())],
     )
     assert code == 1
     assert not out.exists()
-
-
-#: A model that breaks as much as one model can, so the walk below meets as
-#: many `Finding(...)` sites as possible. Not an example of anything.
-_EVERYTHING_WRONG: dict[str, Any] = {
-    "FctNoGrain": {
-        "annotations": {"varda:role": "FACT"},
-        "attributes": {
-            "d_key": {
-                "range": "integer",
-                "annotations": {
-                    "varda:role": "FOREIGN_KEY",
-                    "varda:references": "Nowhere",
-                },
-            },
-            "amount": {
-                "range": "decimal",
-                "annotations": {"varda:role": "MEASURE"},
-            },
-            "orphan": {},
-        },
-    },
-    "DimBad": {
-        "annotations": {
-            "varda:role": "DIMENSION",
-            "varda:scd": "TYPE_2",
-            "varda:hierarchies": [
-                {"name": "h", "levels": ["missing_level"]},
-            ],
-        },
-        "attributes": {
-            "d_key": {
-                "range": "integer",
-                "annotations": {"varda:role": "SURROGATE_KEY"},
-            },
-            "valid_to": {
-                "range": "datetime",
-                "annotations": {"varda:role": "VERSION_END"},
-            },
-        },
-        "unique_keys": {"nothing": {"unique_key_slots": ["not_a_column"]}},
-    },
-    "Dim_Bad": {
-        "annotations": {"varda:role": "DIMENSION"},
-        "attributes": {
-            "d_key": {
-                "range": "integer",
-                "annotations": {"varda:role": "SURROGATE_KEY"},
-            },
-            "nk": {"required": True, "annotations": {"varda:role": "NAT_KEY"}},
-        },
-    },
-}
-
-
-def test_every_finding_names_a_table_the_model_has(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A finding names its table, by object and in the text a reader sees.
-
-    The subject is an element now, so the engine reads its table directly
-    rather than out of a string. What a reader sees is still the text, and
-    it still leads with the table: a table is its own name, and a column, a
-    hierarchy and a unique key are all rendered `Table.thing`. Provoked
-    against a model that fails widely, so the sixty-odd `Finding(...)` sites
-    are covered by what they emit rather than by being listed here.
-    """
-    model = build(tmp_path, _EVERYTHING_WRONG)
-    found = findings(model)
-    unattributed = sorted(
-        f"{f.code}: {f.subject}"
-        for f in found
-        if isinstance(f.subject, Enumeration | PermissibleValue | Place)
-        or table_of(f.subject) not in model.tables
-        or str(f.subject).split(".", 1)[0] != table_of(f.subject).name
-    )
-    assert not unattributed
-    # A lower bound, so the model above cannot quietly stop provoking
-    # anything and leave the walk with nothing to walk.
-    assert len({f.code for f in found}) >= 15
 
 
 # ---------------------------------------------------------------------------
@@ -8816,7 +6780,6 @@ def test_a_column_naming_a_table_is_a_foreign_key_without_saying_so(
     key = table.column("d_key")
     assert key is not None
     assert key.role == "FOREIGN_KEY"
-    assert "V102" not in codes(bare)
     spelled = build(
         tmp_path,
         {
@@ -8827,44 +6790,6 @@ def test_a_column_naming_a_table_is_a_foreign_key_without_saying_so(
     assert codes(bare) == codes(spelled)
     assert generate_sql(bare) == generate_sql(spelled)
     assert "FOREIGN KEY" in generate_sql(bare)
-
-
-@pytest.mark.parametrize("role", ["ATTRIBUTE", "DEGENERATE_DIMENSION"])
-def test_only_a_foreign_key_references_a_table(
-    tmp_path: pathlib.Path, role: str
-) -> None:
-    """V410: half a foreign key used to pass.
-
-    The module's `info` said the column joins the table, the DDL declared
-    no key, and the assertions checked none, with nothing reported.
-    """
-    fact = _untyped_key(**{"varda:role": role})
-    fact["attributes"]["store"] = {
-        "range": "integer",
-        "annotations": {
-            "varda:role": "FOREIGN_KEY",
-            "varda:references": "DimShared",
-        },
-    }
-    model = build(tmp_path, {"DimShared": dimension(), "FctSale": fact})
-    found = [f for f in findings(model) if f.code == "V410"]
-    assert [str(f.subject) for f in found] == ["FctSale.d_key"]
-    assert found[0].message.startswith(
-        f"varda:references on a column whose role is {role}; only a "
-        "FOREIGN_KEY references"
-    )
-
-
-def test_a_column_with_neither_role_nor_target_still_needs_a_role(
-    tmp_path: pathlib.Path,
-) -> None:
-    """V102 is unchanged for every column that does not name a table."""
-    fact = _sale("DimShared")
-    del fact["attributes"]["order_id"]["annotations"]["varda:role"]
-    model = build(tmp_path, {"DimShared": dimension(), "FctSale": fact})
-    assert [str(f.subject) for f in findings(model) if f.code == "V102"] == [
-        "FctSale.order_id"
-    ]
 
 
 def _positions(**table: Any) -> dict[str, Any]:
@@ -8902,7 +6827,6 @@ def test_a_table_may_make_its_unclassified_measures_non_additive(
             ),
         },
     )
-    assert "V701" not in codes(model)
     table = model.table("FctSale")
     assert table is not None
     amount, ratio, count = (
@@ -8924,54 +6848,8 @@ def test_a_table_may_make_its_unclassified_measures_non_additive(
     assert created.c["ratio"].info["additivity"] == "NON_ADDITIVE"
 
 
-@pytest.mark.parametrize("default", ["ADDITIVE", "SEMI_ADDITIVE"])
-def test_a_default_that_would_let_a_measure_be_summed_is_refused(
-    tmp_path: pathlib.Path, default: str
-) -> None:
-    """V711, and not applied, so V701 still names each measure.
-
-    Under ADDITIVE a balance nobody classified is summed across time; under
-    SEMI_ADDITIVE a ratio across everything else.
-    """
-    model = build(
-        tmp_path,
-        {
-            "DimShared": dimension(),
-            "FctSale": _positions(**{"varda:default_additivity": default}),
-        },
-    )
-    said = sorted((f.code, str(f.subject)) for f in findings(model))
-    assert ("V711", "FctSale") in said
-    assert ("V701", "FctSale.amount") in said
-    assert ("V701", "FctSale.ratio") in said
-    table = model.table("FctSale")
-    assert table is not None
-    amount = table.column("amount")
-    assert amount is not None
-    assert amount.additivity is None
-
-
-def test_a_default_additivity_belongs_on_a_fact_or_bridge(
-    tmp_path: pathlib.Path,
-) -> None:
-    """V104, as `fact_type` on a dimension is; and V002 for a bad value."""
-    misplaced = dimension()
-    misplaced["annotations"]["varda:default_additivity"] = "NON_ADDITIVE"
-    model = build(tmp_path, {"DimThing": misplaced})
-    assert [f.code for f in findings(model)] == ["V104"]
-    bogus = build(
-        tmp_path,
-        {
-            "DimShared": dimension(),
-            "FctSale": _positions(**{"varda:default_additivity": "SUMMED"}),
-        },
-    )
-    assert "V002" in codes(bogus)
-    assert "V711" not in codes(bogus)
-
-
 # ---------------------------------------------------------------------------
-# Bounds — LinkML's minimum_value and maximum_value, on numbers
+# Bounds — a minimum and a maximum, on numbers
 # ---------------------------------------------------------------------------
 
 
@@ -9182,11 +7060,11 @@ def test_a_module_with_a_long_bound_is_already_formatted(
     [
         (
             {"maximum_value": "ten"},
-            "maximum_value is 'ten', which is not a number",
+            "maximum is 'ten', which is not a number",
         ),
         (
             {"minimum_value": 5, "maximum_value": 1},
-            "minimum_value 5 is above maximum_value 1; no value satisfies",
+            "the minimum, 5, is above the maximum, 1",
         ),
     ],
 )
@@ -9204,16 +7082,14 @@ def test_a_bound_that_cannot_be_checked_is_refused(
 def test_a_bound_on_anything_but_a_number_is_said_to_be_unchecked(
     tmp_path: pathlib.Path, rng: str
 ) -> None:
-    """V807: a warning, because LinkML allows it and Varda does not check it.
+    """V807: a warning, because a file can say it and Varda does not check it.
 
     Text orders by the database's collation; a date's literal is spelled
     differently on every engine. Neither reaches a file, and that is said.
     """
     model = _bounded(tmp_path, rng=rng, minimum_value="2000-01-01")
     [found] = [f for f in findings(model) if f.code == "V807"]
-    assert found.message.startswith(
-        f"minimum_value on a {rng} column appears in no generated file"
-    )
+    assert found.message == "only a number can have a minimum and a maximum"
     assert "2000-01-01" not in generate_sql(model, "mart", "duckdb")
 
 
@@ -9279,7 +7155,7 @@ def test_checks_as_the_level_has_them_change_nothing(
 ) -> None:
     """Spelled out, the level's own answer generates what it always did.
 
-    So a project that writes `checks` into `varda.toml` to be explicit
+    So a project that writes `checks` into `varda.yaml` to be explicit
     gets no diff, and no header line saying what the level already says.
     """
     model = _bounded(tmp_path, minimum_value=0)
@@ -9358,18 +7234,13 @@ def test_an_unknown_check_level_is_refused(tmp_path: pathlib.Path) -> None:
 
 
 def test_checks_are_an_option_and_a_flag(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """In `[options]`, so `generate` and `verify` share it; a flag overrides.
-
-    The retail example bounds `allocation_factor`, so the run shows it.
-    """
-    body = '[options]\nconstraints = "asserted"\nchecks = "enforced"\n'
-    monkeypatch.setenv("VARDA_CONFIG", str(write_config(tmp_path, body)))
+    root = configured(
+        tmp_path, "options: {constraints: asserted, checks: enforced}"
+    )
     out = tmp_path / "out"
-    args = [str(RETAIL), "--out", str(out), "--dialect", "duckdb"]
+    args = [str(root), "--out", str(out), "--dialect", "duckdb"]
     assert cli.main(["generate", *args]) == 0
     ddl = (out / "sql" / "mart.sql").read_text(encoding="utf-8")
     assert "-- Checks: enforced" in ddl
@@ -9381,7 +7252,7 @@ def test_checks_are_an_option_and_a_flag(
 
 
 # ---------------------------------------------------------------------------
-# Column order — as LinkML induces it, or by rank
+# Column order — as written, or by rank
 # ---------------------------------------------------------------------------
 
 
@@ -9578,6 +7449,15 @@ def test_an_imported_class_is_a_table_of_this_model(
     assert model.table("DimShared") is not None
 
 
+def _broken() -> dict[str, Any]:
+    """Build a dimension with one mistake: V603, a hierarchy of one level."""
+    table = dimension()
+    table["annotations"]["varda:hierarchies"] = [
+        {"name": "h", "description": "why", "levels": ["d_id"]}
+    ]
+    return table
+
+
 def test_a_finding_says_which_file_declared_the_subject(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -9586,11 +7466,11 @@ def test_a_finding_says_which_file_declared_the_subject(
     A shared schema's error failed every mart importing it, in a message
     naming a class that appears in none of the files the reader has open.
     """
-    broken = dimension()
-    del broken["attributes"]["d_id"]  # V302: no natural key
-    path = two_files(tmp_path, {"DimLocal": dimension()}, {"DimShared": broken})
-    found = [f for f in findings(_loaded(path)) if f.code == "V302"]
-    assert [str(f.subject) for f in found] == ["DimShared"]
+    path = two_files(
+        tmp_path, {"DimLocal": dimension()}, {"DimShared": _broken()}
+    )
+    found = [f for f in findings(_loaded(path)) if f.code == "V603"]
+    assert [str(f.subject) for f in found] == ["DimShared.h"]
     assert found[0].origin == "shared.yaml"
     assert "imported from shared.yaml" in str(found[0])
 
@@ -9603,10 +7483,8 @@ def test_a_finding_against_this_file_carries_no_origin(
     The common case, every transcript in the documentation, and the reason
     the origin is empty rather than always stated.
     """
-    broken = dimension()
-    del broken["attributes"]["d_id"]
-    model = build(tmp_path, {"DimThing": broken})
-    found = [f for f in findings(model) if f.code == "V302"]
+    model = build(tmp_path, {"DimThing": _broken()})
+    found = [f for f in findings(model) if f.code == "V603"]
     assert found
     assert all(f.origin == "" for f in found)
     assert "imported from" not in str(found[0])
@@ -9622,12 +7500,12 @@ def test_skipping_imported_findings_keeps_every_rule_looking_at_them(
     level reaching through a key into another schema are all faults of
     *this* model that only a rule seeing both files can find.
     """
-    broken = dimension()
-    del broken["attributes"]["d_id"]
-    path = two_files(tmp_path, {"DimLocal": dimension()}, {"DimShared": broken})
+    path = two_files(
+        tmp_path, {"DimLocal": dimension()}, {"DimShared": _broken()}
+    )
     model = _loaded(path)
 
-    assert "V302" in {f.code for f in findings(model)}
+    assert "V603" in {f.code for f in findings(model)}
     assert not findings(model, skip_imported=True)
     # Still two tables, and the generator still emits both.
     assert len(model.tables) == 2
@@ -9654,50 +7532,6 @@ def test_a_collision_with_an_imported_table_is_reported_against_this_one(
     assert "DimShared" in found[0].message
     assert found[0].origin == ""
     assert "V801" in {f.code for f in findings(model, skip_imported=True)}
-
-
-def test_the_summary_counts_what_it_did_not_report(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A silent skip is a check that quietly stopped applying.
-
-    Said only when something was skipped, so a model in one file prints the
-    line the documentation quotes.
-    """
-    broken = dimension()
-    del broken["attributes"]["d_id"]
-    path = two_files(tmp_path, {"DimLocal": dimension()}, {"DimShared": broken})
-
-    assert cli.main(["check", str(path)]) == 1
-    assert cli.main(["check", str(path), "--skip-imported"]) == 0
-    out = capsys.readouterr().out
-    assert "2 tables checked (1 imported, not reported)" in out
-
-
-def test_generate_takes_the_same_scope_as_check(
-    tmp_path: pathlib.Path,
-) -> None:
-    """`_blocking` promises the two commands cannot disagree.
-
-    A flag on one of them is exactly how they would, so it is on both — and
-    the imported tables are emitted either way, because a fact referencing
-    a dimension the file never creates is DDL that does not run.
-    """
-    broken = dimension()
-    del broken["attributes"]["d_id"]
-    path = two_files(tmp_path, {"DimLocal": dimension()}, {"DimShared": broken})
-    out = tmp_path / "out"
-
-    assert cli.main(["generate", str(path), "--out", str(out)]) == 1
-    assert not out.exists()
-
-    assert (
-        cli.main(["generate", str(path), "--out", str(out), "--skip-imported"])
-        == 0
-    )
-    emitted = (out / "sql" / "mart.sql").read_text(encoding="utf-8")
-    assert "dim_shared" in emitted
-    assert "dim_local" in emitted
 
 
 # ---------------------------------------------------------------------------
@@ -9865,138 +7699,6 @@ def test_imported_tables_may_be_in_the_default_schema(
     assert "dim_shared" not in ddl.split("-- d_key references")[0]
     script = generate_assertions(model, "mart", "")
     assert 'LEFT JOIN "dim_shared" AS "tgt"' in script
-
-
-def test_generate_and_verify_take_where_imported_tables_are(
-    tmp_path: pathlib.Path,
-) -> None:
-    """One flag, on both, so `verify` compares the run `generate` wrote."""
-    model = _conformed(tmp_path)
-    out = tmp_path / "out"
-    args = [str(model.source), "--out", str(out), "--imported-in", "core.main"]
-    assert cli.main(["generate", *args, "--only", "sql"]) == 0
-    ddl = (out / "sql" / "mart.sql").read_text(encoding="utf-8")
-    assert "-- Imported tables: core.main, not created" in ddl
-    assert cli.main(["verify", *args, "--only", "sql"]) == 0
-    assert cli.main(["verify", *args[:3], "--only", "sql"]) == 1
-
-
-# ---------------------------------------------------------------------------
-# [importmap] — schemas a model imports by name
-# ---------------------------------------------------------------------------
-
-
-def _package(root: pathlib.Path) -> None:
-    """Install a package shipping a shared schema, on ``root``."""
-    data = root / "core_models" / "linkml"
-    data.mkdir(parents=True)
-    (root / "core_models" / "__init__.py").write_text(
-        "raise RuntimeError('imported')\n", encoding="utf-8"
-    )
-    (data / "core.yaml").write_text(
-        _schema("core", {"DimShared": dimension()}, []), encoding="utf-8"
-    )
-
-
-def _importing(tmp_path: pathlib.Path, entry: str) -> pathlib.Path:
-    """Write a mart importing `core`, and a varda.toml naming it ``entry``."""
-    project = tmp_path / "mart"
-    project.mkdir()
-    (project / "varda.toml").write_text(
-        f'[importmap]\ncore = "{entry}"\n', encoding="utf-8"
-    )
-    path = project / "mart.yaml"
-    path.write_text(
-        _schema("mart", {"FctSale": _sale("DimShared")}, ["core"]),
-        encoding="utf-8",
-    )
-    return path
-
-
-def _with_config(path: pathlib.Path) -> Model:
-    """Load a model under Varda and the varda.toml beside it, nothing else."""
-    config = Config.load(path.parent / "varda.toml")
-    return api.load(path, Registry.of(config=config))
-
-
-def test_a_model_imports_a_schema_an_installed_package_ships(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Found where the package is, without running it.
-
-    Its `__init__` raises, so finding it by importing it would fail here.
-    The tables are the model's, reported as imported from the file.
-    """
-    site = tmp_path / "site"
-    _package(site)
-    monkeypatch.syspath_prepend(str(site))
-    path = _importing(tmp_path, "pkg:core_models/linkml/core")
-    model = _with_config(path)
-    shared = model.table("DimShared")
-    assert shared is not None
-    assert shared.origin == "core.yaml"
-    assert model.registry.importmap["core"] == str(
-        site / "core_models" / "linkml" / "core"
-    )
-
-
-def test_a_model_imports_a_schema_by_a_path_relative_to_the_config(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """With `.yaml` or without it, and `varda importmap` lists it."""
-    _package(tmp_path)
-    path = _importing(tmp_path, "../core_models/linkml/core.yaml")
-    assert _with_config(path).table("DimShared") is not None
-    config = str(path.parent / "varda.toml")
-    assert cli.main(["--config", config, "importmap", "--json"]) == 0
-    listed = json.loads(capsys.readouterr().out)
-    assert pathlib.Path(listed["core"]).parts[-3:] == (
-        "core_models",
-        "linkml",
-        "core",
-    )
-
-
-@pytest.mark.parametrize(
-    ("entry", "said"),
-    [
-        ("pkg:no_such_package_here/core", "which is not installed"),
-        ("pkg:json", "but no schema in it"),
-        ("pkg:json/core", "and there is no"),
-        ("../nowhere/core", "and there is no"),
-        ("/srv/models/core", "an absolute path"),
-        ("~/models/core", "an absolute path"),
-        ("C:/models/core", "an absolute path"),
-        ("//server/models/core", "an absolute path"),
-    ],
-)
-def test_an_importmap_entry_that_finds_nothing_is_refused(
-    tmp_path: pathlib.Path, entry: str, said: str
-) -> None:
-    """When the file is read, by every command, naming what is missing."""
-    path = _importing(tmp_path, entry)
-    with pytest.raises(ExtensionError, match=re.escape(said)):
-        _with_config(path)
-
-
-@pytest.mark.parametrize(
-    ("toml", "said"),
-    [
-        ('importmap = "core"', "names schemas a model may import"),
-        ('[importmap]\nvarda = "x"', "LinkML's or an extension's prefix"),
-        ('[importmap]\nlinkml = "x"', "LinkML's or an extension's prefix"),
-        ('[importmap]\n"a/b" = "x"', "is not a name a model can import"),
-        ("[importmap]\ncore = 1", "expected a path"),
-    ],
-)
-def test_an_importmap_that_names_nothing_importable_is_refused(
-    tmp_path: pathlib.Path, toml: str, said: str
-) -> None:
-    """A name taken, or one that is not one word, or no path at all."""
-    config = tmp_path / "varda.toml"
-    config.write_text(toml + "\n", encoding="utf-8")
-    with pytest.raises(ExtensionError, match=re.escape(said)):
-        Registry.of(config=Config.load(config))
 
 
 # ---------------------------------------------------------------------------
@@ -10236,8 +7938,6 @@ def test_a_curie_expands_through_the_prefixes_the_model_can_see(
     assert model.expand("https://example.org/x") == "https://example.org/x"
     assert model.expand("urn:isbn:0451450523") == "urn:isbn:0451450523"
     assert model.prefixes["xsd"] == "http://www.w3.org/2001/XMLSchema#"
-    assert model.declared_prefixes < frozenset(model.prefixes)
-    assert "xsd" not in model.declared_prefixes
     assert list(model.prefixes) == sorted(model.prefixes)
 
 
@@ -10266,7 +7966,6 @@ def test_an_enum_carries_what_its_values_mean(
     assert store.meaning is None
     assert channel.value("PHONE") is None
     assert model.enum("Nothing") is None
-    assert frozenset(e.name for e in model.enums) == model.declared_enums
 
 
 def test_the_linked_snapshot_holds_nothing_linkml_made(
@@ -10281,107 +7980,17 @@ def test_the_linked_snapshot_holds_nothing_linkml_made(
     assert not leaks, leaks[:5]
 
 
-def test_the_profile_says_what_its_own_values_mean() -> None:
-    """A `meaning` in the profile is answered as a full IRI.
-
-    The profile's prefixes are its own: a caller handed `time:hasBeginning`
-    would have nothing to expand it with, since a model need not declare
-    `time` to use `VERSION_START`.
-    """
-    declared = vocabulary()
-    assert declared.meaning("ColumnRole", "VERSION_START") == (
-        "http://www.w3.org/2006/time#hasBeginning"
-    )
-    assert declared.meaning("ColumnRole", "VERSION_END") == (
-        "http://www.w3.org/2006/time#hasEnd"
-    )
-    assert declared.meaning("ColumnRole", "MEASURE") is None
-    assert declared.meaning("ColumnRole", "NOT_A_ROLE") is None
-    assert declared.meaning("NotAnEnum", "MEASURE") is None
-
-
-def test_a_value_outside_its_enum_is_reported_once(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A misspelled value is wrong, not missing.
-
-    The typed field is `None` for both, so a rule asking whether an
-    annotation is absent reads the annotation rather than the field. Asked
-    of the field, `scd: TYPE_9` would be reported by V002 as a bad value
-    and by V502 as no value at all — two findings, one of them false.
-    """
-    misspelled = dimension(
-        annotations={"varda:role": "DIMENSION", "varda:scd": "TYPE_9"}
-    )
-    misspelled["attributes"]["amount"] = {
-        "range": "integer",
-        "annotations": {
-            "varda:role": "MEASURE",
-            "varda:additivity": "SOMETIMES",
-        },
-    }
-    fact = {
-        "annotations": {"varda:role": "FCT"},
-        "attributes": {"x": {"annotations": {"varda:role": "ATTRIBUTE"}}},
-    }
-    model = build(tmp_path, {"DimThing": misspelled, "FctThing": fact})
-    fired = codes(model)
-    assert "V002" in fired
-    assert {"V101", "V502", "V701"}.isdisjoint(fired)
-    dim = model.table("DimThing")
-    assert dim is not None
-    assert dim.scd is None
-    assert dim.annotations["varda:scd"] == "TYPE_9"
-
-
-def test_config_is_found_from_the_model_not_the_working_directory(
+def test_the_settings_are_the_projects_not_the_working_folders(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """`varda check ../other/model.yaml` applies the model's own config.
-
-    Searched from the working directory, it applied this directory's
-    extensions and exemptions to another directory's model — the behaviour
-    `find_config` names as the most common way a tool differs between two
-    people on one repository.
-    """
-    monkeypatch.delenv("VARDA_CONFIG", raising=False)
-    home = tmp_path / "mart"
-    home.mkdir()
-    write_config(home, 'exempt = ["V502"]')
-    build(
-        home, {"DimThing": dimension(annotations={"varda:role": "DIMENSION"})}
-    )
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    monkeypatch.chdir(elsewhere)
-    assert cli.main(["check", str(home / "t.yaml")]) == 0
-    assert "V502" not in capsys.readouterr().out
-
-
-def test_config_can_be_named_outright(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """`--config` replaces the search.
-
-    A file that is not there is a usage error, rather than a silently empty
-    configuration that exempts nothing while the command line says it should.
-    """
-    monkeypatch.delenv("VARDA_CONFIG", raising=False)
-    model = tmp_path / "model"
-    model.mkdir()
-    build(
-        model, {"DimThing": dimension(annotations={"varda:role": "DIMENSION"})}
-    )
-    config = write_config(tmp_path, 'exempt = ["V502"]')
-    target = str(model / "t.yaml")
-    assert cli.main(["--config", str(config), "check", target]) == 0
-    assert "V502" not in capsys.readouterr().out
-    missing = str(tmp_path / "nowhere.toml")
-    assert cli.main(["--config", missing, "check", target]) == 2
+    """`varda check ../other` applies the other project's own settings."""
+    here = configured(tmp_path / "here", "rules: {skip: [V707]}")
+    other = _nonconforming(tmp_path)
+    monkeypatch.chdir(here)
+    assert cli.main(["check", str(other)]) == 1
+    assert "V707" in capsys.readouterr().out
 
 
 def test_the_library_refuses_a_model_that_does_not_conform(
@@ -10392,11 +8001,10 @@ def test_the_library_refuses_a_model_that_does_not_conform(
     A pre-commit hook or a notebook gets the same refusal, as an exception
     carrying what stopped it, and the same way past it.
     """
-    model = build(tmp_path, {"DimThing": {"annotations": {"varda:role": "X"}}})
+    model = load(_nonconforming(tmp_path))
     with pytest.raises(api.NonconformingError) as refused:
         api.generate(model)
-    assert refused.value.blocking
-    assert {i.code for i in refused.value.blocking} >= {"V002"}
+    assert [i.code for i in refused.value.blocking] == ["V603"]
 
     generation = api.generate(model, only=["docs"], force=True)
     assert generation.forced_past == refused.value.blocking
@@ -10417,37 +8025,12 @@ def test_the_library_generates_what_the_command_line_does(
         assert lib == (tmp_path / "cli" / rel).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize(
-    ("enum", "declared"),
-    [
-        (varda_snapshot.TableRole, "TableRole"),
-        (varda_snapshot.ColumnRole, "ColumnRole"),
-        (varda_snapshot.Additivity, "Additivity"),
-        (varda_snapshot.SlowlyChangingType, "SlowlyChangingType"),
-        (varda_snapshot.SemiAdditiveAggregate, "SemiAdditiveAggregate"),
-        (varda_snapshot.ReferencedKey, "ReferencedKey"),
-        (varda_snapshot.FactType, "FactType"),
-        (varda_snapshot.UnboundReason, "UnboundReason"),
-    ],
-)
-def test_the_closed_vocabularies_are_the_profiles(
-    enum: type[enum_module.StrEnum], declared: str
-) -> None:
-    """Two lists of one vocabulary are two answers to one question.
-
-    The profile is what `check` enforces and the enum is what generators
-    dispatch on; a value added to one and not the other is a value checked
-    and never generated, or generated and never checked.
-    """
-    assert tuple(m.value for m in enum) == vocabulary().permitted(declared)
-
-
 def test_no_generator_resolves_a_reference_itself() -> None:
     """What a half-broken model looks like is decided in one module.
 
     Before `analysis.reference`, each generator resolved a foreign key's
     target and guarded against it being absent on its own — two with a
-    comment saying V403 had reported it, one without. A generator reading
+    comment saying a rule had reported it, one without. A generator reading
     `Ref.target` is the start of that again.
     """
     source = ROOT / "src" / "varda"
@@ -10504,23 +8087,23 @@ def _per_table(*, claim: str = "per/", name: str = "per") -> Generator:
     return Generator(name=name, artifacts=(claim,), run=run)
 
 
-def _producing(*paths: str, claim: str = "per/") -> Registry:
-    """Build a registry whose one extra generator produces exactly ``paths``."""
+def _producing(*paths: str, claim: str = "per/") -> list[Extension]:
+    """Build an extension whose one generator produces exactly ``paths``."""
 
     def run(_ctx: Context) -> dict[str, str]:
         return dict.fromkeys(paths, "x\n")
 
     gen = Generator(name="zzz", artifacts=(claim,), run=run)
-    return Registry.of(_bare("a", "one", generators=(gen,)))
+    return [_bare("a", "one", generators=(gen,))]
 
 
 def test_a_directory_claim_covers_what_the_model_names(
     tmp_path: pathlib.Path,
 ) -> None:
     out = tmp_path / "out"
-    registry = Registry.of(_bare("a", "one", generators=(_per_table(),)))
+    extensions = [_bare("a", "one", generators=(_per_table(),))]
     args = ["generate", str(RETAIL), "--out", str(out), "--only", "per"]
-    assert cli.main(args, registry=registry) == 0
+    assert cli.main(args, extensions=extensions) == 0
     written = sorted(p.name for p in (out / "per").iterdir())
     assert written == sorted(f"{t.physical}.md" for t in load(RETAIL).tables)
 
@@ -10586,9 +8169,9 @@ def test_a_produced_path_leaving_its_directory_is_refused(
     the model, so it is checked again when it is produced.
     """
     out = tmp_path / "out"
-    registry = _producing("per/../../escaped.md")
+    extensions = _producing("per/../../escaped.md")
     args = ["generate", str(RETAIL), "--out", str(out), "--only", "zzz"]
-    assert cli.main(args, registry=registry) == 1
+    assert cli.main(args, extensions=extensions) == 1
     assert not (tmp_path / "escaped.md").exists()
     assert not out.exists()
 
@@ -10605,15 +8188,15 @@ def test_a_produced_path_spelled_more_than_one_way_is_refused(
 
 def test_two_produced_paths_differing_only_in_case_are_refused() -> None:
     """Two tables that fold to one name would be one file on a Mac."""
-    registry = _producing("per/dim_a.md", "per/DIM_A.md")
+    extensions = _producing("per/dim_a.md", "per/DIM_A.md")
     with pytest.raises(api.GeneratorFailedError, match="differ only in case"):
-        api.generate(api.load(RETAIL, registry), only=["zzz"])
+        api.generate(api.load(RETAIL, extensions), only=["zzz"])
 
 
 def test_a_path_outside_the_claim_is_still_undeclared() -> None:
-    registry = _producing("per/a.md", "elsewhere/b.md")
+    extensions = _producing("per/a.md", "elsewhere/b.md")
     with pytest.raises(api.GeneratorFailedError, match="undeclared"):
-        api.generate(api.load(RETAIL, registry), only=["zzz"])
+        api.generate(api.load(RETAIL, extensions), only=["zzz"])
 
 
 def test_verify_reports_a_file_left_in_an_owned_directory(
@@ -10627,15 +8210,15 @@ def test_verify_reports_a_file_left_in_an_owned_directory(
     one. Nested folders are searched too, since the claim is the subtree.
     """
     out = tmp_path / "out"
-    registry = Registry.of(_bare("a", "one", generators=(_per_table(),)))
+    extensions = [_bare("a", "one", generators=(_per_table(),))]
     base = [str(RETAIL), "--out", str(out), "--only", "per"]
-    assert cli.main(["generate", *base], registry=registry) == 0
-    assert cli.main(["verify", *base], registry=registry) == 0
+    assert cli.main(["generate", *base], extensions=extensions) == 0
+    assert cli.main(["verify", *base], extensions=extensions) == 0
     (out / "per" / "fct_returns.md").write_text("gone\n", encoding="utf-8")
     (out / "per" / "old").mkdir()
     (out / "per" / "old" / "x.md").write_text("gone\n", encoding="utf-8")
     capsys.readouterr()
-    assert cli.main(["verify", *base], registry=registry) == 1
+    assert cli.main(["verify", *base], extensions=extensions) == 1
     said = capsys.readouterr().out
     # The path is printed the platform's way, the one its user would delete.
     for left in (out / "per" / "fct_returns.md", out / "per" / "old" / "x.md"):
@@ -10647,13 +8230,13 @@ def test_verify_leaves_files_beside_an_owned_directory_alone(
 ) -> None:
     """Only the claimed directory is the generator's to judge."""
     out = tmp_path / "out"
-    registry = Registry.of(_bare("a", "one", generators=(_per_table(),)))
+    extensions = [_bare("a", "one", generators=(_per_table(),))]
     base = [str(RETAIL), "--out", str(out), "--only", "per"]
-    assert cli.main(["generate", *base], registry=registry) == 0
+    assert cli.main(["generate", *base], extensions=extensions) == 0
     (out / "notes.md").write_text("mine\n", encoding="utf-8")
     (out / "perhaps").mkdir()
     (out / "perhaps" / "x.md").write_text("mine\n", encoding="utf-8")
-    assert cli.main(["verify", *base], registry=registry) == 0
+    assert cli.main(["verify", *base], extensions=extensions) == 0
 
 
 def test_a_directory_claim_reads_as_declared() -> None:
@@ -10666,15 +8249,15 @@ def test_a_directory_claim_reads_as_declared() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Output — where varda.toml puts each artifact
+# Output — where varda.yaml puts each artifact
 # ---------------------------------------------------------------------------
 
 #: A project's own layout: the module inside a package, the model's page in
 #: a docs site, everything else under `--out`.
 MOVED = """
-[output]
-sqlalchemy = "src/warehouse/tables.py"
-docs = "site/reference/model.md"
+output:
+  sqlalchemy: src/warehouse/tables.py
+  docs: site/reference/model.md
 """
 
 
@@ -10683,18 +8266,18 @@ def test_output_moves_an_artifact_where_its_reader_looks(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Relative to varda.toml, so `verify` finds it wherever it is run from.
+    """Relative to varda.yaml, so `verify` finds it wherever it is run from.
 
     One `generate` and one `verify` for every file, wherever each goes, and
     a file somebody writes beside a moved one is not Varda's to judge.
     """
-    monkeypatch.setenv("VARDA_CONFIG", str(write_config(tmp_path, MOVED)))
+    root = configured(tmp_path, MOVED)
     out = tmp_path / "out"
-    args = [str(RETAIL), "--out", str(out)]
+    args = [str(root), "--out", str(out)]
     assert cli.main(["generate", *args]) == 0
-    module = tmp_path / "src" / "warehouse" / "tables.py"
+    module = root / "src" / "warehouse" / "tables.py"
     assert "metadata = sa.MetaData(" in module.read_text(encoding="utf-8")
-    assert (tmp_path / "site" / "reference" / "model.md").is_file()
+    assert (root / "site" / "reference" / "model.md").is_file()
     assert not (out / "python").exists()
     assert not (out / "docs").exists()
     assert (out / "sql" / "mart.sql").is_file()
@@ -10711,17 +8294,15 @@ def test_output_moves_an_artifact_where_its_reader_looks(
 
 def test_output_moves_a_claimed_directory_whole(tmp_path: pathlib.Path) -> None:
     """A file per table, all of them moved, and one left over still found."""
-    config = Config.load(write_config(tmp_path, '[output]\nper = "pages/"'))
-    registry = Registry.of(
-        _bare("a", "one", generators=(_per_table(),)), config=config
-    )
-    generation = api.generate(api.load(RETAIL, registry), only=["per"])
+    root = configured(tmp_path, "output: {per: pages/}")
+    extension = _bare("a", "one", generators=(_per_table(),))
+    generation = api.generate(load(root, extension), only=["per"])
     out = tmp_path / "out"
     written = api.write(generation, out)
     assert written
-    assert all(p.parent == tmp_path / "pages" for p in written)
+    assert all(p.parent == root / "pages" for p in written)
     assert api.compare(generation, out).clean
-    (tmp_path / "pages" / "stray.md").write_text("x\n", encoding="utf-8")
+    (root / "pages" / "stray.md").write_text("x\n", encoding="utf-8")
     assert api.compare(generation, out).extra == ("per/stray.md",)
 
 
@@ -10734,44 +8315,42 @@ def _two_files() -> Generator:
     return Generator(name="two", artifacts=("two/a.txt", "two/b.txt"), run=run)
 
 
-def _moving(tmp_path: pathlib.Path, body: str) -> Registry:
-    """Build a registry under a varda.toml with this `[output]`."""
-    config = Config.load(write_config(tmp_path, f"[output]\n{body}"))
+def _moving(tmp_path: pathlib.Path, body: str) -> Model:
+    """Load a project with this `output:`, and two generators to move."""
+    root = configured(tmp_path, f"output: {{{body}}}")
     extension = _bare("a", "one", generators=(_per_table(), _two_files()))
-    return Registry.of(extension, config=config)
+    return load(root, extension)
 
 
 def test_output_moves_each_file_of_a_generator_that_writes_several(
     tmp_path: pathlib.Path,
 ) -> None:
-    """A table of its own, naming each file, because a path names one."""
-    registry = _moving(
-        tmp_path, '[output.two]\n"two/b.txt" = "elsewhere/b.txt"'
-    )
-    generation = api.generate(api.load(RETAIL, registry), only=["two"])
+    """Each file by its name, because a path names one."""
+    model = _moving(tmp_path, "two: {two/b.txt: elsewhere/b.txt}")
+    generation = api.generate(model, only=["two"])
     out = tmp_path / "out"
     assert api.write(generation, out) == [
         out / "two" / "a.txt",
-        tmp_path / "elsewhere" / "b.txt",
+        tmp_path / "retail" / "elsewhere" / "b.txt",
     ]
 
 
 @pytest.mark.parametrize(
     ("body", "said"),
     [
-        ('nope = "x.py"', "'nope' is no generator; registered:"),
-        ('two = "x.txt"', "name where each goes in [output.two]"),
-        ('[output.two]\n"c.txt" = "x.txt"', "two declares no 'c.txt'"),
-        ('[output.per]\n"per/x.md" = "x.md"', "move the directory instead"),
-        ('sqlalchemy = "../x.py"', "leaves the directory varda.toml"),
-        ('sqlalchemy = "/x.py"', "leaves the directory varda.toml"),
-        ('sqlalchemy = "a//x.py"', "not spelled one way only"),
-        ('sqlalchemy = "lib/"', "a directory moves to a directory"),
-        ('per = "pages"', "a directory moves to a directory"),
-        ("sqlalchemy = 3", "expected a path or a table"),
-        ('[output.two]\n"two/a.txt" = 3', "expected a path"),
-        ('sqlalchemy = "lib/x.py"\ndocs = "LIB/X.py"', "onto one another"),
-        ('sqlalchemy = "pages/x.py"\nper = "pages/"', "onto one another"),
+        ("nope: x.py", "'nope' is no generator; registered:"),
+        ("two: x.txt", "name where each goes in output: two:"),
+        ("two: {c.txt: x.txt}", "two declares no 'c.txt'"),
+        ("per: {per/x.md: x.md}", "move the directory instead"),
+        ("sqlalchemy: ../x.py", "leaves the directory varda.yaml"),
+        ("sqlalchemy: /x.py", "leaves the directory varda.yaml"),
+        ("sqlalchemy: a//x.py", "not spelled one way only"),
+        ("sqlalchemy: lib/", "a directory moves to a directory"),
+        ("per: pages", "a directory moves to a directory"),
+        ("sqlalchemy: 3", "expected a path"),
+        ("two: {two/a.txt: 3}", "expected a path"),
+        ("sqlalchemy: lib/x.py, docs: LIB/X.py", "onto one another"),
+        ("sqlalchemy: pages/x.py, per: pages/", "onto one another"),
     ],
 )
 def test_output_refuses_a_move_that_cannot_work(
@@ -10782,66 +8361,55 @@ def test_output_refuses_a_move_that_cannot_work(
         _moving(tmp_path, body)
 
 
-def test_output_must_be_a_table(tmp_path: pathlib.Path) -> None:
-    config = Config.load(write_config(tmp_path, 'output = "elsewhere"'))
+def test_output_names_a_generator_each(tmp_path: pathlib.Path) -> None:
     with pytest.raises(ExtensionError, match="each generator's output goes"):
-        Registry.of(config=config)
+        Registry.of(config=config(tmp_path, "output: elsewhere"))
 
 
 def test_output_refuses_a_move_onto_a_file_left_under_out(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Refused once `--out` is known, and nothing is written.
 
     A file left under `--out` is only placed then, so this is the one move
     load cannot refuse. It stops the run as a failing generator does.
     """
-    body = '[output]\nsqlalchemy = "out/sql/mart.sql"'
-    monkeypatch.setenv("VARDA_CONFIG", str(write_config(tmp_path, body)))
-    out = tmp_path / "out"
-    assert cli.main(["generate", str(RETAIL), "--out", str(out)]) == 2
+    root = configured(tmp_path, "output: {sqlalchemy: out/sql/mart.sql}")
+    out = root / "out"
+    assert cli.main(["generate", str(root), "--out", str(out)]) == 2
     err = capsys.readouterr().err
     assert "'python/mart.py' and 'sql/mart.sql' would both be written" in err
     assert "nothing was written" in err
     assert not out.exists()
-    assert cli.main(["verify", str(RETAIL), "--out", str(out)]) == 2
+    assert cli.main(["verify", str(root), "--out", str(out)]) == 2
 
 
 def test_output_refuses_a_move_into_a_directory_claimed_under_out(
     tmp_path: pathlib.Path,
 ) -> None:
     """`verify` would call the moved file left over, so it is not allowed."""
-    body = '[output]\nsqlalchemy = "out/per/mart.py"'
-    config = Config.load(write_config(tmp_path, body))
-    registry = Registry.of(
-        _bare("a", "one", generators=(_per_table(),)), config=config
-    )
-    generation = api.generate(
-        api.load(RETAIL, registry), only=["per", "sqlalchemy"]
-    )
+    root = configured(tmp_path, "output: {sqlalchemy: out/per/mart.py}")
+    extension = _bare("a", "one", generators=(_per_table(),))
+    generation = api.generate(load(root, extension), only=["per", "sqlalchemy"])
     with pytest.raises(api.PlacementError, match="inside directory 'per/'"):
-        api.write(generation, tmp_path / "out")
+        api.write(generation, root / "out")
 
 
 # ---------------------------------------------------------------------------
-# [options] — the run's options, in the file both commands read
+# options: — the run's options, in the file both commands read
 # ---------------------------------------------------------------------------
 
 OPTIONS = """
-    [options]
-    schema = ""
-    constraints = "asserted"
-    surrogate-keys = "sequence"
-    enums = "native"
+options:
+  schema: ""
+  constraints: asserted
+  surrogate-keys: sequence
+  enums: native
 """
 
 
-def test_options_in_the_config_are_the_run_generate_and_verify_share(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+def test_options_in_the_project_are_the_run_generate_and_verify_share(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Set once, so a `verify` with no flags compares the run written.
 
@@ -10849,9 +8417,8 @@ def test_options_in_the_config_are_the_run_generate_and_verify_share(
     and one forgotten showed only as "differs". A flag still overrides the
     file, so a one-off run needs no edit to it.
     """
-    monkeypatch.setenv("VARDA_CONFIG", str(write_config(tmp_path, OPTIONS)))
     out = tmp_path / "out"
-    args = [str(RETAIL), "--out", str(out)]
+    args = [str(configured(tmp_path, OPTIONS)), "--out", str(out)]
     assert cli.main(["generate", *args]) == 0
     ddl = (out / "sql" / "mart.sql").read_text(encoding="utf-8")
     assert "-- Constraints: asserted" in ddl
@@ -10876,8 +8443,7 @@ def test_the_library_reads_the_options_the_cli_does(
     Otherwise a script and the command line would generate two runs from
     one project. Options given are taken whole, as they were before.
     """
-    config = Config.load(write_config(tmp_path, OPTIONS))
-    model = api.load(RETAIL, Registry.of(config=config))
+    model = load(configured(tmp_path, OPTIONS))
     assert model.registry.options == Options(
         schema="",
         constraints="asserted",
@@ -10894,25 +8460,23 @@ def test_the_library_reads_the_options_the_cli_does(
 def test_options_may_say_where_imported_tables_are(
     tmp_path: pathlib.Path,
 ) -> None:
-    """`imported-in = ""` is the default schema, and absent is not given."""
-    config = Config.load(
-        write_config(tmp_path, '[options]\nimported-in = ""\n')
-    )
-    assert Registry.of(config=config).options.imported == ""
+    """`imported-in: ""` is the default schema, and absent is not given."""
+    said = config(tmp_path, 'options: {imported-in: ""}')
+    assert Registry.of(config=said).options.imported == ""
     assert Registry.of().options.imported is None
 
 
 @pytest.mark.parametrize(
     ("body", "said"),
     [
-        ('options = "asserted"', "sets the options generate and verify share"),
+        ("asserted", "sets the options generate and verify share"),
         (
-            '[options]\nsurrogate_keys = "sequence"',
+            "{surrogate_keys: sequence}",
             "'surrogate_keys' is no option; expected one of schema",
         ),
-        ('[options]\nout = "build"', "'out' is no option"),
-        ('[options]\nstrict = "true"', "'strict' is no option"),
-        ("[options]\nschema = false", "schema is False; expected a string"),
+        ("{out: build}", "'out' is no option"),
+        ("{strict: 'true'}", "'strict' is no option"),
+        ("{schema: false}", "schema is False; expected a string"),
     ],
 )
 def test_options_that_set_nothing_are_refused(
@@ -10923,13 +8487,12 @@ def test_options_that_set_nothing_are_refused(
     Only the options that change what is written: `--out`, `--strict` and
     the rest decide where it goes or whether it is allowed, and stay flags.
     """
-    config = Config.load(write_config(tmp_path, body))
     with pytest.raises(ExtensionError, match=re.escape(said)):
-        Registry.of(config=config)
+        load(configured(tmp_path, f"options: {body}"))
 
 
 # ---------------------------------------------------------------------------
-# Settings — what a generator reads from varda.toml
+# Settings — what a generator reads from varda.yaml
 # ---------------------------------------------------------------------------
 
 
@@ -10950,93 +8513,62 @@ def _greeter(name: str = "greet", **settings: type) -> Generator:
 
 def _configured(
     tmp_path: pathlib.Path, body: str, *generators: Generator
-) -> Registry:
-    """Build a registry under a varda.toml holding ``body``."""
-    config = Config.load(write_config(tmp_path, body))
-    return Registry.of(
-        _bare("a", "one", generators=generators or (_greeter(),)),
-        config=config,
-    )
+) -> Model:
+    """Load a project with these `generators:` settings."""
+    extension = _bare("a", "one", generators=generators or (_greeter(),))
+    return load(configured(tmp_path, f"generators: {body}"), extension)
 
 
-def _settings_written(registry: Registry, name: str = "greet") -> str:
-    generation = api.generate(api.load(RETAIL, registry), only=[name])
+def _settings_written(model: Model, name: str = "greet") -> str:
+    generation = api.generate(model, only=[name])
     return generation.artifacts[f"{name}/settings.txt"]
 
 
 def test_a_generator_reads_its_own_settings(tmp_path: pathlib.Path) -> None:
-    registry = _configured(
-        tmp_path,
-        """
-        [generator.greet]
-        greeting = "hello"
-        """,
-    )
-    assert _settings_written(registry) == "greeting='hello'\n"
+    model = _configured(tmp_path, "{greet: {greeting: hello}}")
+    assert _settings_written(model) == "greeting='hello'\n"
 
 
 def test_settings_are_empty_when_the_file_gives_none(
     tmp_path: pathlib.Path,
 ) -> None:
-    registry = _configured(tmp_path, "")
-    assert _settings_written(registry) == ""
+    assert _settings_written(_configured(tmp_path, "{}")) == ""
     assert Context(model=load(RETAIL)).settings == {}
 
 
 def test_a_generator_sees_no_other_generators_settings(
     tmp_path: pathlib.Path,
 ) -> None:
-    """Each gets its own context; one generator's table is not a channel."""
-    registry = _configured(
+    """Each gets its own context; one's settings are not a channel."""
+    model = _configured(
         tmp_path,
-        """
-        [generator.greet]
-        greeting = "hello"
-        """,
+        "{greet: {greeting: hello}}",
         _greeter(),
         _greeter("other", greeting=str),
     )
-    assert _settings_written(registry, "other") == ""
+    assert _settings_written(model, "other") == ""
 
 
 def test_settings_cannot_be_changed_by_the_generator_reading_them(
     tmp_path: pathlib.Path,
 ) -> None:
-    registry = _configured(
-        tmp_path,
-        """
-        [generator.greet]
-        greeting = "hello"
-        """,
-    )
-    settings = registry.settings("greet")
+    model = _configured(tmp_path, "{greet: {greeting: hello}}")
+    settings = model.registry.settings("greet")
     with pytest.raises(TypeError):
         settings["greeting"] = "changed"  # type: ignore[index]
 
 
-def test_a_table_naming_no_generator_is_refused(tmp_path: pathlib.Path) -> None:
-    """`[generator.greeet]` configures nothing and reads as if it did."""
-    with pytest.raises(ExtensionError, match="names no registered generator"):
-        _configured(
-            tmp_path,
-            """
-            [generator.greeet]
-            greeting = "hello"
-            """,
-        )
+def test_settings_for_no_generator_are_refused(tmp_path: pathlib.Path) -> None:
+    """`greeet:` configures nothing and reads as if it did."""
+    with pytest.raises(ExtensionError, match="no registered generator"):
+        _configured(tmp_path, "{greeet: {greeting: hello}}")
 
 
 def test_an_undeclared_setting_is_refused(tmp_path: pathlib.Path) -> None:
-    """V001's argument, one table down: a typo here does nothing, silently."""
+    """A typo here would do nothing, silently."""
     with pytest.raises(ExtensionError, match="unknown key 'greating'") as err:
-        _configured(
-            tmp_path,
-            """
-            [generator.greet]
-            greating = "hello"
-            """,
-        )
-    assert "varda.toml" in str(err.value)
+        _configured(tmp_path, "{greet: {greating: hello}}")
+    assert "varda.yaml" in str(err.value)
 
 
 @pytest.mark.parametrize(
@@ -11048,35 +8580,23 @@ def test_a_setting_of_the_wrong_type_is_refused(
 ) -> None:
     """A boolean is never a number here, although Python counts it as one."""
     with pytest.raises(ExtensionError, match="expected a"):
-        _configured(
-            tmp_path,
-            f"""
-            [generator.greet]
-            n = {value}
-            """,
-            _greeter(n=kind),
-        )
+        _configured(tmp_path, f"{{greet: {{n: {value}}}}}", _greeter(n=kind))
 
 
 def test_a_whole_number_is_a_float_setting(tmp_path: pathlib.Path) -> None:
-    """TOML writes `2` and `2.0` apart, and a person means one thing by both."""
-    registry = _configured(
-        tmp_path,
-        """
-        [generator.greet]
-        n = 2
-        """,
-        _greeter(n=float),
-    )
-    assert registry.settings("greet") == {"n": 2.0}
-    assert isinstance(registry.settings("greet")["n"], float)
+    """YAML reads `2` and `2.0` apart, and a person means one thing by both."""
+    model = _configured(tmp_path, "{greet: {n: 2}}", _greeter(n=float))
+    assert model.registry.settings("greet") == {"n": 2.0}
+    assert isinstance(model.registry.settings("greet")["n"], float)
 
 
-def test_a_generator_table_that_is_not_a_table_is_refused(
+def test_settings_that_are_no_settings_are_refused(
     tmp_path: pathlib.Path,
 ) -> None:
-    with pytest.raises(ExtensionError, match="one table per generator"):
-        _configured(tmp_path, "generator = 3")
+    with pytest.raises(ExtensionError, match="a generator and its settings"):
+        _configured(tmp_path, "3")
+    with pytest.raises(ExtensionError, match="names settings and values"):
+        _configured(tmp_path, "{greet: hello}")
 
 
 def test_a_setting_of_a_type_toml_cannot_give_is_refused() -> None:
@@ -11092,16 +8612,14 @@ def test_generate_and_verify_read_the_same_settings(
     Changing the file is drift like changing the model is: the committed
     output no longer matches what the repository says to produce.
     """
-    out = tmp_path / "out"
-    config = tmp_path / "cfg"
-    config.mkdir()
-    base = [str(RETAIL), "--out", str(out), "--only", "greet"]
-    before = _configured(config, '[generator.greet]\ngreeting = "hello"\n')
-    assert cli.main(["generate", *base], registry=before) == 0
-    assert cli.main(["verify", *base], registry=before) == 0
-    after = _configured(config, '[generator.greet]\ngreeting = "bye"\n')
+    extensions = [_bare("a", "one", generators=(_greeter(),))]
+    root = configured(tmp_path, "generators: {greet: {greeting: hello}}")
+    base = [str(root), "--out", str(tmp_path / "out"), "--only", "greet"]
+    assert cli.main(["generate", *base], extensions=extensions) == 0
+    assert cli.main(["verify", *base], extensions=extensions) == 0
+    configured(tmp_path, "generators: {greet: {greeting: bye}}")
     capsys.readouterr()
-    assert cli.main(["verify", *base], registry=after) == 1
+    assert cli.main(["verify", *base], extensions=extensions) == 1
     assert "settings.txt differs" in capsys.readouterr().out
 
 
@@ -11153,7 +8671,7 @@ def _mode(model: Model) -> Column:
 
 
 def test_an_enum_range_is_a_column_of_its_codes(tmp_path: pathlib.Path) -> None:
-    """V804 used to refuse it, which left a code list nothing could check.
+    """A column of a code list holds its codes and nothing else.
 
     Stored as text as wide as its longest code, with a `CHECK` that the
     database enforces: a value outside the list is refused on the write.
@@ -11234,16 +8752,6 @@ def test_a_declared_width_may_be_wider_but_not_narrower(
     assert "at least 4" in found[0].message
 
 
-def test_an_enum_with_no_values_is_still_refused(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A column needs codes to hold; an empty enum lists none."""
-    model = coded(tmp_path, values=())
-    found = [f for f in findings(model) if f.code == "V804"]
-    assert len(found) == 1
-    assert "no permissible values" in found[0].message
-
-
 def test_the_sqlalchemy_module_checks_the_codes(tmp_path: pathlib.Path) -> None:
     """An expression rather than SQL text, so each engine quotes it itself."""
     model = coded(tmp_path)
@@ -11268,46 +8776,6 @@ def test_the_sqlalchemy_module_checks_the_codes(tmp_path: pathlib.Path) -> None:
 # Annotations on an enum and its values
 # ---------------------------------------------------------------------------
 
-_SOURCE_PROFILE = """
-    id: https://example.org/src
-    name: src
-    prefixes:
-      linkml: https://w3id.org/linkml/
-      src: https://example.org/src/
-    default_prefix: src
-    default_range: string
-    imports: [linkml:types]
-    classes:
-      SrcEnumAnnotations:
-        annotations:
-          src:applies_to: enum
-        attributes:
-          system:
-            required: true
-      SrcValueAnnotations:
-        annotations:
-          src:applies_to: permissible_value
-        attributes:
-          source_value:
-            multivalued: true
-          rank:
-            range: integer
-          kind:
-            range: ValueKind
-    enums:
-      ValueKind:
-        permissible_values:
-          PRIMARY: {}
-          LEGACY: {}
-"""
-
-
-def _source(tmp_path: pathlib.Path) -> Extension:
-    """Build an extension whose profile annotates enums and their values."""
-    path = tmp_path / "src.yaml"
-    path.write_text(textwrap.dedent(_SOURCE_PROFILE).strip(), encoding="utf-8")
-    return _bare("src", "src", profile=path)
-
 
 def _sourced(
     tmp_path: pathlib.Path,
@@ -11329,7 +8797,7 @@ def _sourced(
     for code, tagged in values.items():
         declared["permissible_values"][code] = {"annotations": tagged}
     path.write_text(yaml.safe_dump(schema), encoding="utf-8")
-    return load(path, _source(tmp_path))
+    return load(path)
 
 
 def test_an_enum_and_its_values_carry_their_annotations(
@@ -11356,137 +8824,6 @@ def test_an_enum_and_its_values_carry_their_annotations(
     assert str(road) == "TransportMode.ROAD"
     assert _mode(model).enum is enum
     assert codes(model) == set()
-
-
-def test_annotations_on_an_enum_are_checked_as_a_tables_are(
-    tmp_path: pathlib.Path,
-) -> None:
-    """Each rule a table's annotations meet, met by an enum's and a value's.
-
-    `varda:max_length: oops` on a value used to pass with no finding at all.
-    """
-    model = _sourced(
-        tmp_path,
-        {"src:sytem": "erp"},
-        {
-            "ROAD": {"src:rank": "first", "varda:max_length": "oops"},
-            "SEA": {"src:kind": "BOGUS"},
-            "AIR": {"src:rank": [1, 2]},
-        },
-    )
-    said = sorted((f.code, str(f.subject), f.message) for f in findings(model))
-    assert said == [
-        (
-            "V001",
-            "TransportMode",
-            (
-                "unknown enum annotation 'src:sytem'; declare it in src.yaml "
-                "or fix the typo"
-            ),
-        ),
-        (
-            "V001",
-            "TransportMode.ROAD",
-            (
-                "unknown permissible value annotation 'varda:max_length'; "
-                "declare it in varda.yaml or fix the typo"
-            ),
-        ),
-        (
-            "V002",
-            "TransportMode.SEA",
-            (
-                "src:kind is 'BOGUS', which is not a value of ValueKind; "
-                "expected one of PRIMARY, LEGACY"
-            ),
-        ),
-        (
-            "V006",
-            "TransportMode",
-            "no src:system; src.yaml requires it on every enum",
-        ),
-        (
-            "V007",
-            "TransportMode.AIR",
-            "src:rank is a list; it takes one integer",
-        ),
-        (
-            "V007",
-            "TransportMode.ROAD",
-            "src:rank is 'first', which is not a whole number",
-        ),
-    ]
-
-
-def test_an_enum_names_the_class_that_governs_it(
-    tmp_path: pathlib.Path,
-) -> None:
-    """LinkML's `instantiates`, read off an enum and checked as a table's."""
-    right = _sourced(
-        tmp_path,
-        {"src:system": "erp"},
-        {},
-        instantiates=["src:SrcEnumAnnotations"],
-    )
-    assert codes(right) == set()
-    wrong = _sourced(
-        tmp_path,
-        {"src:system": "erp"},
-        {},
-        instantiates=["src:SrcValueAnnotations"],
-    )
-    [found] = findings(wrong)
-    assert found.code == "V005"
-    assert "governs a permissible value and this is an enum" in found.message
-
-
-def test_an_imported_enums_findings_name_its_file(
-    tmp_path: pathlib.Path,
-) -> None:
-    """As an imported table's do, and `--skip-imported` leaves them out."""
-    codes_file = tmp_path / "codes.yaml"
-    codes_file.write_text(
-        yaml.safe_dump(
-            {
-                "id": "https://example.org/codes",
-                "name": "codes",
-                "prefixes": {"linkml": "https://w3id.org/linkml/"},
-                "imports": ["linkml:types"],
-                "enums": {
-                    "Mode": {
-                        "permissible_values": {
-                            "SEA": {"annotations": {"varda:nonsense": 1}}
-                        }
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    table = dimension()
-    table["attributes"]["mode"] = {
-        "range": "Mode",
-        "annotations": {"varda:role": "ATTRIBUTE"},
-    }
-    model = build(tmp_path, {"DimShipment": table}, imports=["codes"])
-    enum = model.enum("Mode")
-    assert enum is not None
-    assert enum.origin == "codes.yaml"
-    [found] = findings(model)
-    assert (found.code, str(found.subject)) == ("V001", "Mode.SEA")
-    assert found.origin == "codes.yaml"
-    assert findings(model, skip_imported=True) == []
-
-
-def test_ext_command_lists_enum_annotations(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Each target the profile annotates, the long one under a short label."""
-    registry = Registry.of(_source(tmp_path))
-    assert cli.main(["ext", "src"], registry=registry) == 0
-    out = capsys.readouterr().out
-    assert "    enum        src:system" in out
-    assert "    enum value  src:kind, src:rank, src:source_value" in out
 
 
 # ---------------------------------------------------------------------------
@@ -11777,15 +9114,13 @@ def test_a_module_with_code_lists_is_already_formatted(
 
 def test_the_cli_asks_for_native_enums(tmp_path: pathlib.Path) -> None:
     """One flag, read by every generator that stores or compares codes."""
-    model = coded(tmp_path)
-    assert model.source is not None
     out = tmp_path / "out"
-    args = ["generate", str(model.source), "--out", str(out)]
+    args = ["generate", str(EXAMPLES / "logistics"), "--out", str(out)]
     assert cli.main([*args, "--enums", "native", "--dialect", "duckdb"]) == 0
     sql = (out / "sql" / "mart.sql").read_text(encoding="utf-8")
     module = (out / "python" / "mart.py").read_text(encoding="utf-8")
-    assert 'CREATE TYPE "mart"."transport_mode" AS ENUM (' in sql
-    assert "transport_mode = sa.Enum(" in module
+    assert 'CREATE TYPE "mart"."transport_mode_code" AS ENUM (' in sql
+    assert "transport_mode_code = sa.Enum(" in module
     assert cli.main([*args, "--enums", "domain"]) != 0
 
 
@@ -11957,6 +9292,7 @@ def test_the_cli_takes_an_empty_schema(tmp_path: pathlib.Path) -> None:
 
 ACME = "https://example.org/acme/def/"
 CODES = f"{ACME}transport-codes"
+DIGEST = "meaning/acme-1.4.0.digest.json"
 
 
 def _term(name: str, *broader: str, **extra: Any) -> dict[str, Any]:
@@ -12016,10 +9352,10 @@ def _entities() -> list[dict[str, Any]]:
 def pinned(
     tmp_path: pathlib.Path,
     entities: Sequence[dict[str, Any]] | None = None,
-    enums: str = 'TransportModeCode = "acme:transport-mode"\n',
     groups: Sequence[dict[str, Any]] = (),
-) -> pathlib.Path:
-    """Write a digest and a `varda.toml` pinning it; return the file."""
+    **settings: Any,
+) -> Config:
+    """Write a digest, and return the settings that pin it."""
     digest = {
         "format": "ontology-digest/1",
         "ontology": {
@@ -12034,135 +9370,63 @@ def pinned(
         **({"groups": list(groups)} if groups else {}),
     }
     (tmp_path / "meaning").mkdir(exist_ok=True)
-    (tmp_path / "meaning" / "acme-1.4.0.digest.json").write_text(
-        json.dumps(digest), encoding="utf-8"
-    )
-    config = tmp_path / "varda.toml"
-    config.write_text(
-        "# The ontology this package is bound to.\n"
-        "[bind]\n"
-        'ontologies = { acme = "meaning/acme-1.4.0.digest.json" }\n'
-        + (f"\n[bind.enums]\n{enums}" if enums else ""),
-        encoding="utf-8",
-    )
-    return config
+    (tmp_path / DIGEST).write_text(json.dumps(digest), encoding="utf-8")
+    bind = {"ontologies": {"acme": DIGEST}, **settings}
+    return Config(tmp_path / "varda.yaml", {"bind": bind})
 
 
-def _bind(config: pathlib.Path, *args: str) -> int:
-    return cli.main(["--config", str(config), "bind", "enums", *args])
+def _codes(
+    tmp_path: pathlib.Path,
+    config: Config,
+    term: str = "acme:transport-mode",
+    name: str = "TransportModeCode",
+) -> bind_module.Resolved:
+    """Write a term's code list as an enum of `codes.yaml`, to import."""
+    settings = bind_module.Settings.read(config)
+    assert settings is not None
+    found = bind_module.resolve(
+        bind_module.digests(settings), bind_module.CodeList(name, term)
+    )
+    enum = {
+        "enum_uri": term,
+        "permissible_values": {
+            c.code: {
+                "title": c.name,
+                "meaning": c.term.replace(ACME, "acme:"),
+            }
+            for c in found.codes
+        },
+    }
+    schema = {
+        "id": "https://example.org/codes",
+        "name": "codes",
+        "prefixes": {"acme": ACME},
+        "enums": {name: enum},
+    }
+    path = tmp_path / "codes.yaml"
+    path.write_text(yaml.safe_dump(schema, sort_keys=False), encoding="utf-8")
+    return found
 
 
 def test_a_code_list_is_the_codes_below_a_term(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: pathlib.Path,
 ) -> None:
     """A code list is the codes of the terms below a term.
 
     Every coded term below it at any depth, drafts included, sorted by
     code; a retired term left out and said so; a term with no code skipped.
-    Each value means its term, so the meaning travels with the code into
-    every generator that reads the enum.
     """
-    config = pinned(tmp_path)
-    assert _bind(config) == 0
-    out = capsys.readouterr().out
-    assert (
-        "TransportModeCode: 4 codes below acme:transport-mode "
-        "(RAIL, ROAD, SEA, SSS)"
-    ) in out
-    assert "left out PIPE: acme:pipeline-transport is deprecated" in out
-    written = (tmp_path / "codes.yaml").read_text(encoding="utf-8")
-    assert written.startswith("# Written by `varda bind enums`")
-    assert "    # From acme 1.4.0, in code system acme:transport-codes.\n" in (
-        written
-    )
-    view = SchemaView(str(tmp_path / "codes.yaml"))
-    enum = view.get_enum("TransportModeCode")
-    assert str(enum.enum_uri) == "acme:transport-mode"
-    assert enum.title == "Transport mode"
-    assert list(enum.permissible_values) == ["RAIL", "ROAD", "SEA", "SSS"]
-    road = enum.permissible_values["ROAD"]
-    assert str(road.meaning) == "acme:road-transport"
-    assert road.title == "Road transport"
-    assert road.description == "What road-transport means."
-    assert set(view.schema.prefixes) == {"acme"}
-
-    capsys.readouterr()
-    assert _bind(config) == 0
-    assert "is up to date" in capsys.readouterr().out
-
-
-def test_a_generated_code_list_is_a_column_type(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A generated code list is a column type like any enum.
-
-    The model imports the file and ranges a column on the enum; from there
-    the database refuses a code the ontology does not have.
-    """
-    config = pinned(tmp_path)
-    assert _bind(config) == 0
-    table = dimension()
-    table["attributes"]["mode"] = {
-        "range": "TransportModeCode",
-        "annotations": {"varda:role": "ATTRIBUTE"},
-    }
-    model = build(tmp_path, {"DimShipment": table}, imports=["codes"])
-    column = model.tables[0].column("mode")
-    assert column is not None
-    assert column.enum is not None
-    assert column.enum.codes == ("RAIL", "ROAD", "SEA", "SSS")
-    assert column.enum.value("SEA") is not None
-    assert not codes(model)
-    con = duckdb.connect()
-    con.execute(generate_sql(model, dialect_name="duckdb"))
-    insert = "INSERT INTO mart.dim_shipment (d_key, d_id, mode) VALUES "
-    con.execute(insert + "(1, 'a', 'SSS')")
-    with pytest.raises(duckdb.ConstraintException):
-        con.execute(insert + "(2, 'b', 'PIPE')")
-
-
-def test_naming_a_term_adds_it_to_bind_enums(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Naming a term adds one line to ``[bind.enums]``.
-
-    At the end of the table, with the file's comments kept, and the name
-    made from the term's name unless one is given.
-    """
-    entities = [
-        *_entities(),
-        _term("warehouse"),
-        _term("cold-store", "warehouse", notations=_coded("COLD", f"{ACME}wh")),
+    found = _codes(tmp_path, pinned(tmp_path))
+    assert [(c.code, c.term.removeprefix(ACME)) for c in found.codes] == [
+        ("RAIL", "rail-transport"),
+        ("ROAD", "road-transport"),
+        ("SEA", "sea-transport"),
+        ("SSS", "short-sea"),
     ]
-    config = pinned(tmp_path, entities)
-    assert _bind(config, "acme:warehouse") == 0
-    assert "added WarehouseCode to [bind.enums]" in capsys.readouterr().out
-    assert config.read_text(encoding="utf-8").endswith(
-        "[bind.enums]\n"
-        'TransportModeCode = "acme:transport-mode"\n'
-        'WarehouseCode = "acme:warehouse"\n'
-    )
-    assert config.read_text(encoding="utf-8").startswith("# The ontology")
-    view = SchemaView(str(tmp_path / "codes.yaml"))
-    assert set(view.all_enums()) == {"TransportModeCode", "WarehouseCode"}
-
-    # Listed already, under its own name or another: refused, nothing written.
-    before = config.read_text(encoding="utf-8")
-    assert _bind(config, "acme:warehouse", "--name", "Depot") == 1
-    assert "already lists acme:warehouse as WarehouseCode" in (
-        capsys.readouterr().err
-    )
-    assert config.read_text(encoding="utf-8") == before
-
-
-def test_a_config_with_no_code_lists_gets_the_table(
-    tmp_path: pathlib.Path,
-) -> None:
-    config = pinned(tmp_path, enums="")
-    assert _bind(config, "acme:transport-mode", "--name", "Mode") == 0
-    assert config.read_text(encoding="utf-8").endswith(
-        '\n[bind.enums]\nMode = "acme:transport-mode"\n'
-    )
+    assert [(c.code, c.status) for c in found.retired] == [
+        ("PIPE", "deprecated")
+    ]
+    assert found.system == CODES
 
 
 @pytest.mark.parametrize(
@@ -12185,31 +9449,18 @@ def test_a_config_with_no_code_lists_gets_the_table(
     ],
 )
 def test_a_term_that_gives_no_code_list_is_refused(
-    tmp_path: pathlib.Path,
-    capsys: pytest.CaptureFixture[str],
-    term: str,
-    expected: str,
+    tmp_path: pathlib.Path, term: str, expected: str
 ) -> None:
-    """A term that gives no code list is refused, and nothing written.
-
-    Said in the ontology's words. The term is resolved before the config
-    file is touched.
-    """
-    config = pinned(tmp_path, enums="")
-    before = config.read_text(encoding="utf-8")
-    assert _bind(config, term, "--name", "Mode") == 1
-    assert expected in capsys.readouterr().err
-    assert config.read_text(encoding="utf-8") == before
-    assert not (tmp_path / "codes.yaml").exists()
+    """Said in the vocabulary's words."""
+    with pytest.raises(bind_module.BindError, match=re.escape(expected)):
+        _codes(tmp_path, pinned(tmp_path), term)
 
 
-def test_codes_in_two_systems_need_one_chosen(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Codes in two systems need one chosen.
+def test_codes_in_two_systems_need_one_chosen(tmp_path: pathlib.Path) -> None:
+    """The vocabulary may give a term a code in each of several systems.
 
-    The ontology may give a term a code in each of several systems — the
-    warehouse system's and a customs authority's. A list holds one.
+    The warehouse system's, say, and a customs authority's. A list holds
+    one, and a list that is there says which by the codes it has.
     """
     entities = [
         *_entities(),
@@ -12219,134 +9470,68 @@ def test_codes_in_two_systems_need_one_chosen(
             notations=[*_coded("AIR"), *_coded("4", f"{ACME}customs")],
         ),
     ]
-    config = pinned(tmp_path, entities)
-    assert _bind(config) == 1
-    err = capsys.readouterr().err
-    assert "have codes in 2 systems (acme:customs, acme:transport-codes)" in err
-    pinned(
-        tmp_path,
-        entities,
-        'TransportModeCode = { term = "acme:transport-mode", '
-        'system = "acme:customs" }\n',
-    )
-    assert _bind(config) == 0
-    view = SchemaView(str(tmp_path / "codes.yaml"))
-    # A code that YAML would read as a number is quoted, and stays text.
-    assert list(view.get_enum("TransportModeCode").permissible_values) == ["4"]
+    settings = bind_module.Settings.read(pinned(tmp_path, entities))
+    assert settings is not None
+    found = bind_module.digests(settings)
+    wanted = bind_module.CodeList("Mode", "acme:transport-mode")
+    with pytest.raises(bind_module.BindError, match="have codes in 2 systems"):
+        bind_module.resolve(found, wanted)
+    customs = dataclasses.replace(wanted, system="acme:customs")
+    codes = bind_module.resolve(found, customs).codes
+    assert [c.code for c in codes] == ["4"]
+    known = bind_module.Pinned.load(settings)
+    assert known is not None
+    iri = f"{ACME}transport-mode"
+    assert known.code_system(iri, {"4"}) == f"{ACME}customs"
+    assert known.code_system(iri, {"ROAD", "4", "SEA"}) == CODES
+    assert known.code_system(iri, set()) is None
 
 
-def test_one_code_for_two_terms_is_refused(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_one_code_for_two_terms_is_refused(tmp_path: pathlib.Path) -> None:
     entities = [
         *_entities(),
         _term("truck", "road-transport", notations=_coded("ROAD")),
     ]
-    assert _bind(pinned(tmp_path, entities)) == 1
-    assert (
-        "ROAD is the code of both acme:road-transport and acme:truck"
-        in capsys.readouterr().err
-    )
-
-
-@pytest.mark.parametrize("code", ["01", "NO", "N/A: none", "#1", "- x", "a b"])
-def test_a_code_reads_back_as_itself(tmp_path: pathlib.Path, code: str) -> None:
-    """Written by hand rather than dumped, so each scalar is checked."""
-    entities = [
-        _term("transport-mode"),
-        _term("odd", "transport-mode", notations=_coded(code)),
-    ]
-    assert _bind(pinned(tmp_path, entities)) == 0
-    view = SchemaView(str(tmp_path / "codes.yaml"))
-    assert list(view.get_enum("TransportModeCode").permissible_values) == [code]
-
-
-def test_verify_fails_when_the_digest_moves_on(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """``verify`` fails when the digest moves on and the codes do not.
-
-    The file is generated, so it is held to the digest the way the DDL is
-    held to the model: a new ontology release pinned without the code
-    lists written again fails the build, and running the command fixes it.
-    """
-    config = pinned(tmp_path)
-    assert _bind(config) == 0
-    build(tmp_path, {"DimShipment": dimension()})
-    args = ["--config", str(config)]
-    gen = [str(tmp_path / "t.yaml"), "--out", str(tmp_path / "out")]
-    assert cli.main([*args, "generate", *gen]) == 0
-    assert cli.main([*args, "verify", *gen]) == 0
-    pinned(
-        tmp_path,
-        [*_entities(), _term("air", "transport-mode", notations=_coded("AIR"))],
-    )
-    capsys.readouterr()
-    assert cli.main([*args, "verify", *gen]) == 1
-    assert "codes.yaml is not what the pinned digests give" in (
-        capsys.readouterr().out
-    )
-    assert _bind(config) == 0
-    assert cli.main([*args, "verify", *gen]) == 0
+    said = "ROAD is the code of both acme:road-transport and acme:truck"
+    with pytest.raises(bind_module.BindError, match=said):
+        _codes(tmp_path, pinned(tmp_path, entities))
 
 
 @pytest.mark.parametrize(
-    ("bind", "expected"),
+    ("said", "expected"),
     [
-        ('ontology = "x"\n', "[bind] has unknown key(s) 'ontology'"),
-        ('ontologies = "x"\n', "[bind] ontologies maps a name to a digest"),
-        (
-            'ontologies = { acme = "missing.json" }\n',
-            "no such digest: ",
-        ),
-        ("enums = { 9x = 'a' }\n", "'9x' is not an enum name"),
-        ("enums = { X = 3 }\n", "X names a term"),
+        ("{pinned: {acme: missing.json}}", "no such digest: "),
+        ("{pinned: {acme: 3}}", "pinned: under vocabulary: maps"),
+        ("{releases: {acme: 3}}", "releases: under vocabulary: maps"),
+        ("{language: 1}", "language: under vocabulary: is a language"),
     ],
 )
-def test_bind_settings_are_checked(
+def test_vocabulary_settings_are_checked(
     tmp_path: pathlib.Path,
     capsys: pytest.CaptureFixture[str],
-    bind: str,
+    said: str,
     expected: str,
 ) -> None:
-    config = tmp_path / "varda.toml"
-    config.write_text("[bind]\n" + bind.replace("9x", '"9x"'), encoding="utf-8")
-    if "enums" in bind:
-        config.write_text(
-            config.read_text(encoding="utf-8")
-            + 'ontologies = { a = "a.json" }\n',
-            encoding="utf-8",
-        )
-    assert _bind(config, "acme:x") == 1
+    """Checked at load, whatever the command: it would do nothing, quietly."""
+    root = configured(tmp_path, f"vocabulary: {said}")
+    assert cli.main(["check", str(root)]) == 1
     assert expected in capsys.readouterr().err
 
 
-def test_a_digest_of_another_format_is_refused(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_digest_of_another_format_is_refused(tmp_path: pathlib.Path) -> None:
     """A digest of another major version is refused.
 
     It may mean something else by the same field; reading it anyway would
     bind columns to the wrong thing.
     """
     config = pinned(tmp_path)
-    digest = tmp_path / "meaning" / "acme-1.4.0.digest.json"
+    digest = tmp_path / DIGEST
     raw = json.loads(digest.read_text(encoding="utf-8"))
     raw["format"] = "ontology-digest/2"
     digest.write_text(json.dumps(raw), encoding="utf-8")
-    assert _bind(config) == 1
-    assert "is not an ontology-digest/1 file (it says ontology-digest/2)" in (
-        capsys.readouterr().err
-    )
-
-
-def test_no_bind_table_is_a_usage_error(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    config = tmp_path / "varda.toml"
-    config.write_text("exempt = []\n", encoding="utf-8")
-    assert _bind(config) == 2
-    assert "no [bind] table in varda.toml" in capsys.readouterr().err
+    said = "is not an ontology-digest/1 file (it says ontology-digest/2)"
+    with pytest.raises(bind_module.BindError, match=re.escape(said)):
+        Registry.of(config=config)
 
 
 @pytest.mark.parametrize(
@@ -12366,228 +9551,6 @@ def test_an_enum_is_named_after_its_term(
 
 
 # --- what is not bound says why ----------------------------------------------
-
-
-def bound_model(
-    tmp_path: pathlib.Path,
-    classes: dict[str, Any],
-    bind: str | None = "",
-) -> Model:
-    """Load a model under a `varda.toml` with this `[bind]` table.
-
-    ``None`` writes no `[bind]` table at all.
-    """
-    config = tmp_path / "varda.toml"
-    config.write_text(
-        "" if bind is None else f"[bind]\n{bind}", encoding="utf-8"
-    )
-    registry = Registry.of(config=Config.load(config))
-    return build(tmp_path, classes, registry=registry)
-
-
-def _v909(model: Model) -> dict[str, str]:
-    return {
-        str(i.subject): i.message for i in findings(model) if i.code == "V909"
-    }
-
-
-def _shipment(**extra: Any) -> dict[str, Any]:
-    """Build a dimension with a code, a key and history, to bind."""
-    table = dimension(**extra)
-    table["annotations"]["varda:scd"] = "TYPE_2"
-    table["attributes"].update(
-        {
-            "durable_key": {
-                "range": "integer",
-                "required": True,
-                "annotations": {"varda:role": "DURABLE_KEY"},
-            },
-            "valid_from": {
-                "range": "datetime",
-                "required": True,
-                "annotations": {"varda:role": "VERSION_START"},
-            },
-            "valid_to": {
-                "range": "datetime",
-                "annotations": {"varda:role": "VERSION_END"},
-            },
-            "status": {"annotations": {"varda:role": "ATTRIBUTE"}},
-        }
-    )
-    return table
-
-
-def test_nothing_is_asked_of_a_model_with_no_bind_table(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A model that binds nothing meets nothing new."""
-    assert not _v909(bound_model(tmp_path, {"DimShipment": _shipment()}, None))
-
-
-def test_by_default_every_table_is_asked(tmp_path: pathlib.Path) -> None:
-    """By default every table is asked, and no column.
-
-    Binding starts table by table, and a first `[bind]` table is not met
-    with a finding on every column.
-    """
-    found = _v909(
-        bound_model(
-            tmp_path,
-            {
-                "DimShipment": _shipment(),
-                "DimCarrier": dimension(class_uri="acmeo:Carrier"),
-                "DimParty": dimension(exact_mappings=["acmeo:Party"]),
-                "DimCalendar": dimension(
-                    annotations={
-                        "varda:role": "DIMENSION",
-                        "varda:scd": "TYPE_1",
-                        "varda:unbound": "TECHNICAL",
-                    }
-                ),
-            },
-        )
-    )
-    assert found == {
-        "DimShipment": (
-            "bound to nothing: give it a class_uri or a mapping to what each "
-            "row is, or say why not with varda:unbound (TECHNICAL, PENDING, "
-            "EXTERNAL or OUT_OF_SCOPE)"
-        )
-    }
-
-
-def test_columns_are_asked_when_bind_says_so(tmp_path: pathlib.Path) -> None:
-    """Under `columns`, every column but a star's machinery is asked.
-
-    The keys the warehouse assigns and the columns that tell one version
-    from the next never mean a term. A natural key does, and is asked.
-    """
-    table = _shipment(class_uri="acmeo:Shipment")
-    attributes = table["attributes"]
-    attributes["tracking"] = {
-        "slot_uri": "acmeo:trackingNumber",
-        "annotations": {"varda:role": "ATTRIBUTE"},
-    }
-    attributes["weight"] = {
-        "range": "decimal",
-        "close_mappings": ["acmeo:grossWeight"],
-        "annotations": {"varda:role": "ATTRIBUTE"},
-    }
-    attributes["batch"] = {
-        "annotations": {"varda:role": "ATTRIBUTE", "varda:unbound": "PENDING"},
-    }
-    found = _v909(
-        bound_model(tmp_path, {"DimShipment": table}, 'require = "columns"\n')
-    )
-    assert set(found) == {"DimShipment.d_id", "DimShipment.status"}
-    assert found["DimShipment.status"].startswith(
-        "bound to nothing: give it a slot_uri or a mapping to what it holds"
-    )
-
-
-def test_a_column_of_codes_is_bound_through_them(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A column of codes from the ontology is bound through them.
-
-    What `varda bind enums` writes binds the column: the enum names its
-    term, and each code means one.
-    """
-    config = pinned(tmp_path)
-    assert _bind(config) == 0
-    text = config.read_text(encoding="utf-8")
-    config.write_text(
-        text.replace("[bind]\n", '[bind]\nrequire = "columns"\n'),
-        encoding="utf-8",
-    )
-    table = dimension(
-        class_uri="acmeo:Shipment",
-        annotations={
-            "varda:role": "DIMENSION",
-            "varda:scd": "TYPE_1",
-        },
-    )
-    table["attributes"]["d_id"]["slot_uri"] = "acmeo:shipmentNumber"
-    table["attributes"]["mode"] = {
-        "range": "TransportModeCode",
-        "annotations": {"varda:role": "ATTRIBUTE"},
-    }
-    registry = Registry.of(config=Config.load(config))
-    model = build(
-        tmp_path, {"DimShipment": table}, ["codes"], registry=registry
-    )
-    assert model.registry.bind is not None
-    assert model.registry.bind.require == "columns"
-    assert not _v909(model)
-
-
-def test_a_table_s_reason_covers_its_columns(tmp_path: pathlib.Path) -> None:
-    calendar = dimension(
-        annotations={
-            "varda:role": "DIMENSION",
-            "varda:scd": "TYPE_1",
-            "varda:unbound": "TECHNICAL",
-        }
-    )
-    model = bound_model(
-        tmp_path, {"DimCalendar": calendar}, 'require = "columns"\n'
-    )
-    assert model.tables[0].unbound == varda_snapshot.UnboundReason.TECHNICAL
-    assert not _v909(model)
-
-
-def test_bound_and_unbound_at_once_is_reported(tmp_path: pathlib.Path) -> None:
-    """Bound and marked unbound at once is reported.
-
-    At the tables level too: one of the two is out of date, and nobody
-    reading the model can tell which.
-    """
-    table = dimension(class_uri="acmeo:Shipment")
-    table["attributes"]["status"] = {
-        "slot_uri": "acmeo:status",
-        "annotations": {"varda:role": "ATTRIBUTE", "varda:unbound": "EXTERNAL"},
-    }
-    found = _v909(bound_model(tmp_path, {"DimShipment": table}))
-    assert found == {
-        "DimShipment.status": (
-            "bound to acmeo:status and marked varda:unbound EXTERNAL; "
-            "remove whichever is out of date"
-        )
-    }
-
-
-def test_require_off_asks_nothing(tmp_path: pathlib.Path) -> None:
-    model = bound_model(
-        tmp_path, {"DimShipment": _shipment()}, 'require = "off"\n'
-    )
-    assert not _v909(model)
-
-
-def test_an_unknown_reason_is_an_unknown_value(tmp_path: pathlib.Path) -> None:
-    """The reasons are the profile's enum, checked as every enum is."""
-    table = dimension()
-    table["attributes"]["d_id"]["annotations"]["varda:unbound"] = "LATER"
-    assert "V002" in codes(bound_model(tmp_path, {"DimShipment": table}))
-
-
-def test_a_bad_require_stops_every_command(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A `require` level that does not exist stops every command.
-
-    Checked when the registry is built, not when a rule happens to read it:
-    a misspelt level would otherwise be a rule silently doing nothing.
-    """
-    config = tmp_path / "varda.toml"
-    config.write_text('[bind]\nrequire = "all"\n', encoding="utf-8")
-    with pytest.raises(bind_module.BindError, match="require is one of"):
-        Registry.of(config=Config.load(config))
-    build(tmp_path, {"DimShipment": dimension()})
-    assert (
-        cli.main(["--config", str(config), "check", str(tmp_path / "t.yaml")])
-        == 1
-    )
-    assert "bind: " in capsys.readouterr().err
 
 
 # --- the bindings against the pinned ontology --------------------------------
@@ -12689,19 +9652,14 @@ def against(
     tmp_path: pathlib.Path,
     classes: dict[str, Any],
     *,
-    bind: str = "",
     imports: Sequence[str] = (),
     groups: Sequence[dict[str, Any]] = (),
+    **settings: Any,
 ) -> Model:
-    """Load a model under a `varda.toml` pinning :func:`_ontology`."""
-    config = pinned(tmp_path, _ontology(), groups=groups)
-    if bind:
-        text = config.read_text(encoding="utf-8")
-        config.write_text(
-            text.replace("[bind]\n", f"[bind]\n{bind}"), encoding="utf-8"
-        )
+    """Load a model under settings that pin :func:`_ontology`."""
+    config = pinned(tmp_path, _ontology(), groups, **settings)
     path = _bound_schema(tmp_path, classes, imports)
-    return api.load(path, Registry.of(config=Config.load(config)))
+    return read(path, Registry.of(config=config))
 
 
 def _bound_said(model: Model, *rules: str) -> dict[str, list[str]]:
@@ -12723,7 +9681,7 @@ def test_the_binding_rules_are_silent_with_no_digest(
 ) -> None:
     """A model binding to nothing pinned meets nothing new."""
     table = dimension(class_uri="acmeo:Nothing")
-    model = bound_model(tmp_path, {"DimParty": table}, "")
+    model = build(tmp_path, {"DimParty": table})
     assert model.registry.pinned is None
     assert not {c for c in codes(model) if c.startswith("V90")}
 
@@ -12732,7 +9690,7 @@ def test_an_iri_the_ontology_lacks_is_reported(tmp_path: pathlib.Path) -> None:
     """An IRI the ontology lacks is reported.
 
     With a guess from the name; a foreign vocabulary is pointed at
-    `[bind] standard`, and an undeclared prefix named.
+    `standard:`, and an undeclared prefix named.
     """
     table = dimension(class_uri="acmeo:Shipper")
     table["attributes"].update(
@@ -12744,38 +9702,26 @@ def test_an_iri_the_ontology_lacks_is_reported(tmp_path: pathlib.Path) -> None:
         }
     )
     said = _bound_said(against(tmp_path, {"DimShipper": table}), "V901")
+    foreign = (
+        "is in none of the vocabularies in use (acme 1.4.0); if it is from a "
+        "standard vocabulary, name that under vocabulary: standard: in "
+        "varda.yaml"
+    )
     assert said == {
         "DimShipper.tracking": [
             (
-                "slot_uri acmeo:trackingNumbr is not in the pinned ontology "
-                '(acme 1.4.0); did you mean "tracking number" '
-                "(acmeo:trackingNumber)?"
+                "acmeo:trackingNumbr is not in the vocabulary (acme 1.4.0); "
+                'did you mean "tracking number" (acmeo:trackingNumber)?'
             )
         ],
-        "DimShipper.label": [
-            (
-                "slot_uri rdfs:label is in none of the pinned digests (acme "
-                "1.4.0); if it is a standard vocabulary's, name that "
-                "vocabulary "
-                "under [bind] standard"
-            )
-        ],
-        "DimShipper.other": [
-            (
-                "slot_uri other:thing is in none of the pinned digests (acme "
-                "1.4.0); if it is a standard vocabulary's, name that "
-                "vocabulary "
-                "under [bind] standard"
-            )
-        ],
-        "DimShipper.typo": [
-            "slot_uri acmx:thing: the model declares no prefix acmx"
-        ],
+        "DimShipper.label": [f"rdfs:label {foreign}"],
+        "DimShipper.other": [f"other:thing {foreign}"],
+        "DimShipper.typo": ["acmx:thing: nothing says what acmx stands for"],
     }
     named = against(
         tmp_path,
         {"DimShipper": table},
-        bind='standard = ["rdfs", "https://example.org/other/"]\n',
+        standard=["rdfs", "https://example.org/other/"],
     )
     assert set(_bound_said(named, "V901")) == {
         "DimShipper.tracking",
@@ -12786,8 +9732,8 @@ def test_an_iri_the_ontology_lacks_is_reported(tmp_path: pathlib.Path) -> None:
 def test_a_standard_vocabulary_nobody_knows_is_refused(
     tmp_path: pathlib.Path,
 ) -> None:
-    with pytest.raises(bind_module.BindError, match="standard names 'nope'"):
-        against(tmp_path, {}, bind='standard = ["nope"]\n')
+    with pytest.raises(bind_module.BindError, match="standard: names 'nope'"):
+        against(tmp_path, {}, standard=["nope"])
 
 
 def test_a_binding_names_the_right_kind_of_thing(
@@ -12800,19 +9746,15 @@ def test_a_binding_names_the_right_kind_of_thing(
     assert said == {
         "DimShipment": [
             (
-                "class_uri acme:shipment is a term, not a class; the class "
-                "that "
-                'models it is "shipment" (acmeo:Shipment), or map the table to '
-                "the term with exact_mappings"
+                "acme:shipment is a term, not a kind of thing; the kind of "
+                'thing it names is "shipment" (acmeo:Shipment)'
             )
         ],
         "DimShipment.what": [
             (
-                "slot_uri acmeo:Party is a class, not a property; a column "
-                "holds "
-                "a property's values: name the property, or map the column to "
-                "it "
-                "with a mapping"
+                "acmeo:Party is a kind of thing, not a property; a dimension "
+                "needs a relation and a column a property, such as "
+                '"has carrier"'
             )
         ],
     }
@@ -12898,8 +9840,8 @@ def test_a_foreign_key_links_the_rows_it_joins(tmp_path: pathlib.Path) -> None:
         ],
         "FctShipment.noted_key": [
             (
-                '"note" (acmeo:note) is an annotation property; a foreign key '
-                "links rows, so it is bound to an object property"
+                '"note" (acmeo:note) is a remark; a dimension reference links '
+                "rows, so it means a relation"
             )
         ],
     }
@@ -12944,8 +9886,7 @@ def test_a_value_column_is_bound_to_a_property_of_values(
     A link is not a value, unless the column holds codes naming things; and
     a datatype property's range says what kind of value.
     """
-    config = pinned(tmp_path, _ontology())
-    assert _bind(config) == 0
+    _codes(tmp_path, pinned(tmp_path, _ontology()))
     model = against(
         tmp_path,
         {
@@ -12970,10 +9911,8 @@ def test_a_value_column_is_bound_to_a_property_of_values(
         "FctShipment.carrier_name": [
             (
                 '"has carrier" (acmeo:hasCarrier) links to things, and '
-                "carrier_name holds values: make it a foreign key to the "
-                "dimension of those things, a code list of them, or bind it to "
-                "a "
-                "datatype property"
+                "carrier_name holds values: reference the dimension of those "
+                "things, use a code list of them, or name a property"
             )
         ],
         "FctShipment.weight_text": [
@@ -12984,7 +9923,7 @@ def test_a_value_column_is_bound_to_a_property_of_values(
         ],
     }
     assert _bound_said(model, "V910")["FctShipment.carrier_name"] == [
-        "slot_uri acmeo:hasCarrier is still a draft in the ontology"
+        "acmeo:hasCarrier is still a draft in the vocabulary"
     ]
 
 
@@ -13002,113 +9941,21 @@ def test_a_retired_binding_names_what_replaced_it(
     assert said == {
         "DimShipper.old": [
             (
-                "slot_uri acmeo:consignmentNumber was renamed: write "
+                "acmeo:consignmentNumber was renamed: write "
                 "acmeo:trackingNumber, which means the same"
             )
         ],
         "DimShipper.code": [
             (
-                "slot_uri acmeo:shipperCode is withdrawn; use "
+                "acmeo:shipperCode is withdrawn; use "
                 "acmeo:hasShipper. "
                 "A shipper is a party, not a code."
             )
         ],
         "DimShipper.pipe": [
-            (
-                "related_mappings acme:pipeline-transport is deprecated; use "
-                "acme:road-transport"
-            )
+            ("acme:pipeline-transport is deprecated; use acme:road-transport")
         ],
     }
-
-
-def _retired_bindings(tmp_path: pathlib.Path) -> pathlib.Path:
-    """Write a model binding a renamed, a withdrawn and a deprecated IRI.
-
-    With a comment in it, which a fix must keep.
-    """
-    table = dimension(class_uri="acmeo:Shipper")
-    table["attributes"]["old"] = _attribute(slot_uri="acmeo:consignmentNumber")
-    table["attributes"]["code"] = _attribute(slot_uri="acmeo:shipperCode")
-    table["attributes"]["pipe"] = _attribute(
-        related_mappings=["acme:pipeline-transport"]
-    )
-    against(tmp_path, {"DimShipper": table})
-    path = tmp_path / "t.yaml"
-    path.write_text(
-        "# The shipper dimension, bound to the ontology.\n"
-        + path.read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-    return path
-
-
-def _fix(tmp_path: pathlib.Path, *args: str) -> int:
-    config = tmp_path / "varda.toml"
-    return cli.main(
-        [
-            "--config",
-            str(config),
-            "bind",
-            "fix",
-            str(tmp_path / "t.yaml"),
-            *args,
-        ]
-    )
-
-
-def test_fix_follows_a_rename_and_lists_the_rest(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A rename means the same, so it is written; the others are listed.
-
-    The file keeps its comment and layout: only the IRI changes. The
-    binding rule then has nothing to say about the renamed one.
-    """
-    path = _retired_bindings(tmp_path)
-    before = path.read_text(encoding="utf-8")
-    capsys.readouterr()
-    assert _fix(tmp_path) == 0
-    out = capsys.readouterr().out
-    assert (
-        "DimShipper.old: slot_uri acmeo:consignmentNumber -> "
-        "acmeo:trackingNumber (renamed)"
-    ) in out
-    assert (
-        "  DimShipper.code: slot_uri acmeo:shipperCode is withdrawn; use "
-        "acmeo:hasShipper (run with --replaced to write it)"
-    ) in out
-    after = path.read_text(encoding="utf-8")
-    assert after == before.replace(
-        "acmeo:consignmentNumber", "acmeo:trackingNumber"
-    )
-    assert after.startswith("# The shipper dimension")
-    model = api.load(
-        path, Registry.of(config=Config.load(tmp_path / "varda.toml"))
-    )
-    assert set(_bound_said(model, "V907")) == {
-        "DimShipper.code",
-        "DimShipper.pipe",
-    }
-
-
-def test_fix_follows_one_replacement_when_asked(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A deprecated term may not mean quite the same: asked, it is written."""
-    path = _retired_bindings(tmp_path)
-    assert _fix(tmp_path, "--dry-run") == 1, "something to write"
-    assert "consignmentNumber" in path.read_text(encoding="utf-8")
-    capsys.readouterr()
-    assert _fix(tmp_path, "--replaced") == 0
-    out = capsys.readouterr().out
-    assert "acmeo:shipperCode -> acmeo:hasShipper (replaced)" in out
-    assert "acme:pipeline-transport -> acme:road-transport (replaced)" in out
-    model = api.load(
-        path, Registry.of(config=Config.load(tmp_path / "varda.toml"))
-    )
-    assert _bound_said(model, "V907") == {}
-    assert _fix(tmp_path, "--dry-run") == 0, "nothing left"
 
 
 def test_fix_follows_a_chain_and_stops_at_a_choice() -> None:
@@ -13149,52 +9996,6 @@ def test_fix_follows_a_chain_and_stops_at_a_choice() -> None:
     )
 
 
-def test_fix_follows_a_renamed_code_list_term(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A code list's term renamed: `[bind.enums]` follows, and the lists too.
-
-    Without this the pull leaves `codes.yaml` as it was, and someone edits
-    `varda.toml` by hand.
-    """
-    entities = [
-        dict(e, broader=[f"{ACME}mode-of-transport"])
-        if e.get("broader") == [f"{ACME}transport-mode"]
-        else e
-        for e in _entities()
-        if e["iri"] != f"{ACME}transport-mode"
-    ]
-    entities += [
-        _term(
-            "transport-mode",
-            status="deprecated",
-            renamed=True,
-            replacedBy=[f"{ACME}mode-of-transport"],
-        ),
-        _term("mode-of-transport"),
-    ]
-    config = pinned(tmp_path, entities)
-    config.write_text(
-        config.read_text(encoding="utf-8")
-        + "# acme:transport-mode is where the codes came from\n",
-        encoding="utf-8",
-    )
-    build(tmp_path, {"DimShipment": dimension()})
-    capsys.readouterr()
-    assert _fix(tmp_path) == 0
-    out = capsys.readouterr().out
-    assert (
-        "[bind.enums] TransportModeCode: acme:transport-mode -> "
-        "acme:mode-of-transport (renamed)"
-    ) in out
-    text = config.read_text(encoding="utf-8")
-    assert 'TransportModeCode = "acme:mode-of-transport"' in text
-    assert "# acme:transport-mode is where" in text, "outside [bind.enums]"
-    assert "enum_uri: acme:mode-of-transport" in (
-        tmp_path / "codes.yaml"
-    ).read_text(encoding="utf-8")
-
-
 def _group(name: str, *members: str, ordered: bool = False) -> dict[str, Any]:
     """Build one group of terms of a digest."""
     return {
@@ -13226,7 +10027,7 @@ _GROUPS = [
 
 
 def test_a_code_list_is_the_codes_of_a_group(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: pathlib.Path,
 ) -> None:
     """A group of terms gives a code list of its members' codes.
 
@@ -13236,25 +10037,12 @@ def test_a_code_list_is_the_codes_of_a_group(
     and a member with no code is skipped. An unordered group's codes are
     sorted. The enum means the group, which V902 and V908 accept.
     """
-    config = pinned(
-        tmp_path,
-        enums='BookingModeCode = "acme:booking-modes"\n'
-        'PlainModeCode = "acme:plain-modes"\n',
-        groups=_GROUPS,
-    )
-    assert _bind(config) == 0
-    out = capsys.readouterr().out
-    assert (
-        "BookingModeCode: 3 codes in acme:booking-modes (SEA, ROAD, RAIL)"
-    ) in out
-    assert "left out PIPE: acme:pipeline-transport is deprecated" in out
-    assert "PlainModeCode: 2 codes in acme:plain-modes (ROAD, SEA)" in out
-    view = SchemaView(str(tmp_path / "codes.yaml"))
-    enum = view.get_enum("BookingModeCode")
-    assert str(enum.enum_uri) == "acme:booking-modes"
-    assert enum.title == "Booking modes"
-    assert enum.description == "What booking-modes is for."
-    assert list(enum.permissible_values) == ["SEA", "ROAD", "RAIL"]
+    config = pinned(tmp_path, groups=_GROUPS)
+    plain = _codes(tmp_path, config, "acme:plain-modes", "PlainModeCode")
+    assert [c.code for c in plain.codes] == ["ROAD", "SEA"]
+    found = _codes(tmp_path, config, "acme:booking-modes", "BookingModeCode")
+    assert [c.code for c in found.codes] == ["SEA", "ROAD", "RAIL"]
+    assert [c.code for c in found.retired] == ["PIPE"]
 
     fact = {
         "FctShipment": _shipments(
@@ -13286,23 +10074,18 @@ def test_a_code_list_is_the_codes_of_a_group(
 
 
 def test_a_group_with_no_coded_member_gives_no_code_list(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: pathlib.Path,
 ) -> None:
     """A group whose members have no live code is refused, as a term is."""
-    config = pinned(
-        tmp_path,
-        enums="",
-        groups=[_group("odd-modes", "multimodal", "pipeline-transport")],
-    )
-    assert _bind(config, "acme:odd-modes") == 1
-    assert "no member of acme:odd-modes has a code" in capsys.readouterr().err
-    assert "[bind.enums]" not in config.read_text(encoding="utf-8")
+    odd = _group("odd-modes", "multimodal", "pipeline-transport")
+    said = "no member of acme:odd-modes has a code"
+    with pytest.raises(bind_module.BindError, match=said):
+        _codes(tmp_path, pinned(tmp_path, groups=[odd]), "acme:odd-modes")
 
 
 def test_a_code_list_agrees_with_the_ontology(tmp_path: pathlib.Path) -> None:
     """A generated list agrees; a hand-written one is held to the same."""
-    config = pinned(tmp_path, _ontology())
-    assert _bind(config) == 0
+    _codes(tmp_path, pinned(tmp_path, _ontology()))
     fact = {
         "FctShipment": _shipments(
             mode=_attribute(
@@ -13317,7 +10100,7 @@ def test_a_code_list_agrees_with_the_ontology(tmp_path: pathlib.Path) -> None:
             (
                 "TransportModeCode: acme:rail-transport (the meaning of RAIL) "
                 "is "
-                "still a draft in the ontology"
+                "still a draft in the vocabulary"
             )
         ]
     }
@@ -13341,8 +10124,8 @@ def test_a_code_list_agrees_with_the_ontology(tmp_path: pathlib.Path) -> None:
             'not below "Transport mode" (acme:transport-mode)'
         ),
         (
-            "TransportModeCode: XX means no term; give it the meaning of the "
-            "term below acme:transport-mode it stands for"
+            "TransportModeCode: XX means no term; add means: with the term "
+            "below acme:transport-mode it stands for"
         ),
         (
             'TransportModeCode: no value for "Sea transport" '
@@ -13355,176 +10138,13 @@ def test_a_code_list_agrees_with_the_ontology(tmp_path: pathlib.Path) -> None:
     ]
 
 
-def test_a_pinned_digest_that_is_missing_stops_every_command(
-    tmp_path: pathlib.Path,
-) -> None:
-    config = tmp_path / "varda.toml"
-    config.write_text(
-        '[bind]\nontologies = { acme = "gone.json" }\n', encoding="utf-8"
-    )
-    with pytest.raises(bind_module.BindError, match="no such digest"):
-        Registry.of(config=Config.load(config))
-
-
 # --- pulling a release of the digest -----------------------------------------
-
-
-def _release(
-    tmp_path: pathlib.Path, version: str, entities: Sequence[dict[str, Any]]
-) -> pathlib.Path:
-    """Publish a digest as a release would, outside the package."""
-    folder = tmp_path / "releases"
-    folder.mkdir(exist_ok=True)
-    path = folder / f"acme-{version}-digest.json"
-    digest = {
-        "format": "ontology-digest/1",
-        "ontology": {
-            "title": "Acme",
-            "version": version,
-            "languages": ["en"],
-            "defaultLanguage": "en",
-            "prefixes": {"acme": ACME, "acmeo": ONT},
-            "modules": [],
-        },
-        "entities": list(entities),
-    }
-    path.write_text(json.dumps(digest, indent=1), encoding="utf-8")
-    return path
-
-
-def _next_release() -> list[dict[str, Any]]:
-    """Retire a coded term, rename a property, reword one, add a code."""
-    out = []
-    for original in _ontology():
-        entity = dict(original)
-        if entity["iri"] == f"{ACME}sea-transport":
-            entity.update(
-                status="deprecated", replacedBy=[f"{ACME}road-transport"]
-            )
-        if entity["iri"] == f"{ONT}trackingNumber":
-            entity.update(
-                status="deprecated",
-                renamed=True,
-                replacedBy=[f"{ONT}trackingCode"],
-            )
-        if entity["iri"] == f"{ONT}grossWeight":
-            entity["definition"] = {"en": "The weight with its packaging."}
-        if entity["iri"] != f"{ONT}partyName":
-            out.append(entity)
-    return [
-        *out,
-        _entity("trackingCode", "datatype", domain=[f"{ONT}Shipment"]),
-        _term("air", "transport-mode", notations=_coded("AIR")),
-    ]
-
-
-def _pull(config: pathlib.Path, *args: str) -> int:
-    return cli.main(["--config", str(config), "bind", "pull", *args])
-
-
-def test_a_first_pull_pins_the_digest(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A first pull pins the digest.
-
-    From a file: copied into `meaning/`, named for its version, and pinned
-    under `[bind]` with the file's comments kept.
-    """
-    config = tmp_path / "varda.toml"
-    config.write_text("# The package.\n[bind]\n", encoding="utf-8")
-    release = _release(tmp_path, "1.4.0", _ontology())
-    assert _pull(config, "acme", str(release)) == 0
-    out = capsys.readouterr().out
-    assert "pinned acme 1.4.0 as " in out
-    pinned_file = tmp_path / "meaning" / "acme-1.4.0.digest.json"
-    assert pinned_file.read_text(encoding="utf-8") == release.read_text(
-        encoding="utf-8"
-    )
-    assert config.read_text(encoding="utf-8") == (
-        "# The package.\n[bind]\n"
-        'ontologies = { acme = "meaning/acme-1.4.0.digest.json" }\n'
-    )
-    capsys.readouterr()
-    assert _pull(config, "acme", str(release)) == 0
-    assert "acme 1.4.0 is pinned already, unchanged" in capsys.readouterr().out
-
-
-def test_a_pull_by_version_moves_the_package_on(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A pull by version moves the package on to the release.
-
-    The digest, `varda.toml` and the code lists change together, and the
-    pull says what the release changes for the model; the model itself is
-    left for `varda check` to hold to the new release.
-    """
-    config = pinned(tmp_path, _ontology())
-    assert _bind(config) == 0
-    _release(tmp_path, "1.5.0", _next_release())
-    text = config.read_text(encoding="utf-8")
-    releases = (tmp_path / "releases").as_uri()
-    config.write_text(
-        text.replace(
-            "[bind]\n",
-            "[bind]\nreleases = { acme = "
-            f'"{releases}/acme-{{version}}-digest.json" }}\n',
-        ),
-        encoding="utf-8",
-    )
-    table = dimension(class_uri="acmeo:Shipment")
-    table["attributes"].update(
-        {
-            "tracking": _attribute(slot_uri="acmeo:trackingNumber"),
-            "weight": _attribute(range="decimal", slot_uri="acmeo:grossWeight"),
-            "name": _attribute(slot_uri="acmeo:partyName"),
-            "mode": _attribute(range="TransportModeCode"),
-        }
-    )
-    model = _bound_schema(tmp_path, {"DimShipment": table}, ["codes"])
-    capsys.readouterr()
-    assert _pull(config, "acme", "1.5.0", "--model", str(model)) == 0
-    out = capsys.readouterr().out
-    assert "(was 1.4.0)" in out
-    assert "removed " in out
-    assert "  2 added, 1 changed, 2 retired (1 renamed), 1 removed\n" in out
-    assert "  TransportModeCode: + AIR; - SEA\n" in out
-    assert (
-        "  DimShipment.tracking: slot_uri acmeo:trackingNumber was renamed "
-        "to acmeo:trackingCode\n"
-    ) in out
-    assert (
-        "  DimShipment.weight: slot_uri acmeo:grossWeight has a new "
-        "definition\n"
-    ) in out
-    assert (
-        "  DimShipment.name: slot_uri acmeo:partyName is no longer in the "
-        "ontology\n"
-    ) in out
-    assert sorted(p.name for p in (tmp_path / "meaning").iterdir()) == [
-        "acme-1.5.0.digest.json"
-    ]
-    assert 'acme = "meaning/acme-1.5.0.digest.json"' in config.read_text(
-        encoding="utf-8"
-    )
-    view = SchemaView(str(tmp_path / "codes.yaml"))
-    assert "SEA" not in view.get_enum("TransportModeCode").permissible_values
-    reloaded = api.load(model, Registry.of(config=Config.load(config)))
-    said = _bound_said(reloaded, "V907")
-    assert said["DimShipment.tracking"] == [
-        (
-            "slot_uri acmeo:trackingNumber was renamed: write "
-            "acmeo:trackingCode, which means the same"
-        )
-    ]
 
 
 def test_github_names_a_termloom_projects_releases() -> None:
     settings = bind_module.Settings(
-        where="varda.toml",
-        path=pathlib.Path("varda.toml"),
+        where="varda.yaml",
         ontologies={},
-        codes=pathlib.Path("codes.yaml"),
-        enums=(),
         releases={"acme": "github:acme/ontology"},
     )
     assert pin_module.where_from(settings, "acme", "1.5.0") == (
@@ -13536,96 +10156,41 @@ def test_github_names_a_termloom_projects_releases() -> None:
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        ("1.5.0", "gives no address for acme's releases"),
+        ("1.5.0", "doesn't say where the releases of acme are"),
         ("ftp://example.org/x.json", "only http, https and file addresses"),
         ("file:///nowhere/x.json", "could not fetch file:///nowhere/x.json"),
+        ("other.json", "(it says ontology-digest/2)"),
     ],
 )
 def test_a_pull_that_cannot_fetch_changes_nothing(
     tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     source: str,
     expected: str,
 ) -> None:
-    config = pinned(tmp_path)
-    before = config.read_text(encoding="utf-8")
-    assert _pull(config, "acme", source) == 1
+    root = tmp_path / "logistics"
+    shutil.copytree(EXAMPLES / "logistics", root)
+    before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "other.json").write_text(
+        '{"format": "ontology-digest/2"}', encoding="utf-8"
+    )
+    pull = ["bind", "pull", "acme", source, "--model", str(root)]
+    assert cli.main(pull) == 1
     assert expected in capsys.readouterr().err
-    assert config.read_text(encoding="utf-8") == before
+    after = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    assert after == before
 
 
-def test_a_pull_of_another_format_changes_nothing(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    config = pinned(tmp_path)
-    before = config.read_text(encoding="utf-8")
-    other = tmp_path / "other.json"
-    other.write_text('{"format": "ontology-digest/2"}', encoding="utf-8")
-    assert _pull(config, "acme", str(other)) == 1
-    assert "(it says ontology-digest/2)" in capsys.readouterr().err
-    assert config.read_text(encoding="utf-8") == before
-    assert sorted(p.name for p in (tmp_path / "meaning").iterdir()) == [
-        "acme-1.4.0.digest.json"
-    ]
-
-
-def test_a_code_list_whose_term_retired_stops_the_pull_short(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A code list whose term retired stops the pull short.
-
-    The digest is pinned, and the code lists are left as they were for
-    somebody to decide about: the pull cannot choose a new term.
-    """
-    config = pinned(tmp_path)
-    assert _bind(config) == 0
-    codes_before = (tmp_path / "codes.yaml").read_text(encoding="utf-8")
-    entities = [
-        {**e, "status": "deprecated"}
-        if e["iri"] == f"{ACME}transport-mode"
-        else e
-        for e in _entities()
-    ]
-    assert (
-        _pull(config, "acme", str(_release(tmp_path, "2.0.0", entities))) == 1
-    )
-    assert "TransportModeCode: acme:transport-mode is deprecated" in (
-        capsys.readouterr().err
-    )
-    assert "acme-2.0.0" in config.read_text(encoding="utf-8")
-    assert (tmp_path / "codes.yaml").read_text(encoding="utf-8") == codes_before
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        (
-            '[bind]\nontologies = { other = "o.json" }\n',
-            '[bind]\nontologies = { acme = "m/a.json", other = "o.json" }\n',
-        ),
-        (
-            "[bind]\nontologies = {}\n",
-            '[bind]\nontologies = { acme = "m/a.json" }\n',
-        ),
-        (
-            "exempt = []\n",
-            'exempt = []\n\n[bind]\nontologies = { acme = "m/a.json" }\n',
-        ),
-    ],
-)
-def test_a_new_pin_is_one_edit_to_the_file(text: str, expected: str) -> None:
-    assert pin_module._pinned_text(text, "acme", None, "m/a.json") == expected
-
-
-def test_pulling_needs_a_config_file(
+def test_pulling_needs_a_project(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("VARDA_CONFIG", raising=False)
     assert cli.main(["bind", "pull", "acme", "1.0"]) == 2
-    assert "no varda.toml" in capsys.readouterr().err
+    assert "there is no varda.yaml here" in capsys.readouterr().err
 
 
 # --- the binding manifest -----------------------------------------------------
@@ -13673,8 +10238,7 @@ def test_every_example_has_a_valid_manifest(example: pathlib.Path) -> None:
 
 def _documented(tmp_path: pathlib.Path) -> Model:
     """Load a bound shipment mart with every kind of thing to say."""
-    config = pinned(tmp_path, _ontology())
-    assert _bind(config) == 0
+    _codes(tmp_path, pinned(tmp_path, _ontology()))
     fact = _shipments(
         shipper_key=_key("DimParty", slot_uri="acmeo:hasShipper"),
         mode=_attribute(range="TransportModeCode", role="DEGENERATE_DIMENSION"),
@@ -13778,29 +10342,25 @@ def test_the_manifest_says_what_each_column_means(
     }
 
 
-def test_the_source_is_named_in_varda_toml(tmp_path: pathlib.Path) -> None:
-    """The source is named in `varda.toml`, where the package says so.
-
-    The LinkML schema's name and version otherwise; the package overrides
-    them when the schema is not where it is released.
-    """
-    config = tmp_path / "varda.toml"
-    config.write_text(
-        "[generator.bindings]\n"
-        'source = "logistics-mart"\n'
-        'version = "2.3.0"\n'
-        'repository = "https://example.org/logistics-mart"\n',
-        encoding="utf-8",
-    )
-    model = build(
-        tmp_path,
-        {"DimParty": dimension()},
-        registry=Registry.of(config=Config.load(config)),
+def test_the_source_is_named_in_the_settings(tmp_path: pathlib.Path) -> None:
+    """The project's name and version, unless the settings say otherwise."""
+    model = load(
+        configured(
+            tmp_path,
+            """
+            generators:
+              bindings:
+                source: logistics-mart
+                version: 2.3.0
+                repository: https://example.org/logistics-mart
+            """,
+        )
     )
     generation = api.generate(model, Options(), only=["bindings"])
     manifest = _valid_manifest(generation.artifacts["bindings.json"])
     assert manifest["source"] == {
         "name": "logistics-mart",
+        "title": "A retail star schema",
         "version": "2.3.0",
         "engine": "postgres",
         "schema": "mart",
@@ -13890,7 +10450,7 @@ def test_a_reworded_definition_rewrites_the_comments(
     `verify` fails until the file is regenerated.
     """
     _documented(tmp_path)
-    digest = tmp_path / "meaning" / "acme-1.4.0.digest.json"
+    digest = tmp_path / DIGEST
     data = json.loads(digest.read_text(encoding="utf-8"))
     for entity in data["entities"]:
         if entity["iri"] == f"{ONT}Shipment":
@@ -13898,17 +10458,8 @@ def test_a_reworded_definition_rewrites_the_comments(
                 "en": "Goods sent together",
                 "nl": "Goederen die samen gaan",
             }
-    digest.write_text(json.dumps(data), encoding="utf-8")
-    config = tmp_path / "varda.toml"
-    config.write_text(
-        config.read_text(encoding="utf-8").replace(
-            "[bind]\n", '[bind]\nlanguage = "nl"\n'
-        ),
-        encoding="utf-8",
-    )
-    model = api.load(
-        tmp_path / "t.yaml", Registry.of(config=Config.load(config))
-    )
+    config = pinned(tmp_path, data["entities"], language="nl")
+    model = read(tmp_path / "t.yaml", Registry.of(config=config))
     english = gen_comments.generate(model, language="en")
     assert (
         "Each row is shipment (acmeo:Shipment): Goods sent together." in english
@@ -14104,19 +10655,6 @@ def test_a_model_with_nothing_to_hold_says_so(tmp_path: pathlib.Path) -> None:
     assert "This model sets no comment and holds no retired code." in script
 
 
-def test_the_language_is_a_word_in_bind(tmp_path: pathlib.Path) -> None:
-    """`[bind] language` is a language tag; anything else stops the run."""
-    config = pinned(tmp_path)
-    config.write_text(
-        config.read_text(encoding="utf-8").replace(
-            "[bind]\n", "[bind]\nlanguage = 1\n"
-        ),
-        encoding="utf-8",
-    )
-    with pytest.raises(bind_module.BindError, match="language is a language"):
-        Registry.of(config=Config.load(config))
-
-
 def test_sql_server_keeps_its_comments_as_descriptions() -> None:
     """SQL Server has no `COMMENT ON`: a description replaces the last.
 
@@ -14187,7 +10725,7 @@ def _unbound_star() -> dict[str, Any]:
 
 
 def _proposed(plan: suggest_module.Plan) -> dict[str, str]:
-    return {s.where: s.said for s in plan.found}
+    return {s.where: s.means for s in plan.found}
 
 
 def test_suggest_proposes_by_join_by_name_and_with_a_reason(
@@ -14202,18 +10740,20 @@ def test_suggest_proposes_by_join_by_name_and_with_a_reason(
     not what the table is about; and a reason not to bind is respected.
     """
     model = against(tmp_path, _unbound_star())
-    plan = suggest_module.plan(model, model.registry.bind)
+    plan = suggest_module.plan(model)
     assert _proposed(plan) == {
-        "DimParty": "class_uri acmeo:Party",
-        "DimCarrier": "class_uri acmeo:Carrier",
-        "DimTransportModeType": "exact_mappings acme:transport-mode",
-        "FctShipment": "class_uri acmeo:Shipment",
-        "FctShipment.shipper_key": "slot_uri acmeo:hasShipper",
-        "FctShipment.carrier_key": "slot_uri acmeo:hasCarrier",
-        "FctShipment.tracking_number": "slot_uri acmeo:trackingNumber",
-        "FctShipment.gross_weight_kg": "slot_uri acmeo:grossWeight",
-        "FctShipment.total_gross_weight_kg": "close_mappings acmeo:grossWeight",
-        "FctShipment.party_name": "close_mappings acmeo:partyName",
+        "DimParty": "means: acmeo:Party",
+        "DimCarrier": "means: acmeo:Carrier",
+        "DimTransportModeType": "means: acme:transport-mode",
+        "FctShipment": "means: acmeo:Shipment",
+        "FctShipment.shipper_key": "means: acmeo:hasShipper",
+        "FctShipment.carrier_key": "means: acmeo:hasCarrier",
+        "FctShipment.tracking_number": "means: acmeo:trackingNumber",
+        "FctShipment.gross_weight_kg": "means: acmeo:grossWeight",
+        "FctShipment.total_gross_weight_kg": (
+            "means: {close: acmeo:grossWeight}"
+        ),
+        "FctShipment.party_name": "means: {close: acmeo:partyName}",
     }
     why = {s.where: s.why for s in plan.found}
     assert why["FctShipment.carrier_key"] == (
@@ -14258,12 +10798,12 @@ def test_suggest_finds_a_term_by_a_search_only_name(
         "FctPaletMovement": dimension(),
     }
     path = _bound_schema(tmp_path, classes, ())
-    model = api.load(path, Registry.of(config=Config.load(config)))
-    plan = suggest_module.plan(model, model.registry.bind)
+    model = read(path, Registry.of(config=config))
+    plan = suggest_module.plan(model)
     proposed = _proposed(plan)
-    assert proposed["DimPalet"] == "exact_mappings acme:pallet"
-    assert proposed["DimSkid"] == "exact_mappings acme:pallet"
-    assert proposed["FctPaletMovement"] == "close_mappings acme:pallet"
+    assert proposed["DimPalet"] == "means: acme:pallet"
+    assert proposed["DimSkid"] == "means: acme:pallet"
+    assert proposed["FctPaletMovement"] == "means: {close: acme:pallet}"
     why = {s.where: s.why for s in plan.found}
     assert why["DimPalet"] == (
         "its name is a search-only name of the term Pallet: palet"
@@ -14281,122 +10821,27 @@ def test_suggest_proposes_the_identifier_and_label_every_table_has(
     """A natural key is the row's identifier, a name its label.
 
     Only for a vocabulary the model may bind: one a digest holds, or one
-    `[bind] standard` names.
+    `standard:` names.
     """
     model = against(
         tmp_path,
         _unbound_star(),
-        bind='standard = ["rdfs", "http://purl.org/dc/terms/"]\n',
+        standard=["rdfs", "http://purl.org/dc/terms/"],
     )
-    found = _proposed(suggest_module.plan(model, model.registry.bind))
-    assert found["DimCarrier.carrier_name"] == "slot_uri rdfs:label"
+    found = _proposed(suggest_module.plan(model))
+    assert found["DimCarrier.carrier_name"] == "means: rdfs:label"
     assert (
-        found["DimParty.d_id"] == "slot_uri http://purl.org/dc/terms/identifier"
+        found["DimParty.d_id"] == "means: http://purl.org/dc/terms/identifier"
     )
-
-
-def _suggest(tmp_path: pathlib.Path, *args: str) -> int:
-    return cli.main(
-        [
-            "--config",
-            str(tmp_path / "varda.toml"),
-            "bind",
-            "suggest",
-            str(tmp_path / "t.yaml"),
-            *args,
-        ]
-    )
-
-
-def test_suggest_writes_only_what_is_accepted(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Nothing is written without asking; then a line per binding.
-
-    The file keeps its comment and layout, the binding goes after the
-    description, and `varda check` no longer asks for what was bound.
-    """
-    against(tmp_path, _unbound_star())
-    path = tmp_path / "t.yaml"
-    path.write_text(
-        "# The shipments, bound by proposal.\n"
-        + path.read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-    before = path.read_text(encoding="utf-8")
-    capsys.readouterr()
-    assert _suggest(tmp_path) == 0
-    out = capsys.readouterr().out
-    assert "FctShipment.carrier_key: slot_uri acmeo:hasCarrier  " in out
-    assert "write them with --apply" in out
-    assert path.read_text(encoding="utf-8") == before
-    assert _suggest(tmp_path, "--accept", "FctShipment.nothing") == 2
-    assert (
-        _suggest(
-            tmp_path,
-            "--accept",
-            "FctShipment",
-            "--accept",
-            "FctShipment.tracking_number",
-        )
-        == 0
-    )
-    assert "wrote" in capsys.readouterr().out
-    after = path.read_text(encoding="utf-8")
-    assert after.startswith("# The shipments, bound by proposal.")
-    assert (
-        "  FctShipment:\n    class_uri: acmeo:Shipment\n    annotations:\n"
-        in after
-    )
-    assert (
-        "      tracking_number:\n        slot_uri: acmeo:trackingNumber\n"
-        in after
-    )
-    assert [x for x in after.splitlines() if x not in before.splitlines()] == [
-        "    class_uri: acmeo:Shipment",
-        "        slot_uri: acmeo:trackingNumber",
-    ]
-    assert _suggest(tmp_path, "--apply") == 0
-    config = Config.load(tmp_path / "varda.toml")
-    model = api.load(path, Registry.of(config=config))
-    plan = suggest_module.plan(model, model.registry.bind)
-    assert plan.found == ()
-    assert yaml.safe_load(path.read_text(encoding="utf-8"))["classes"][
-        "FctShipment"
-    ]["attributes"]["total_gross_weight_kg"]["close_mappings"] == [
-        "acmeo:grossWeight"
-    ]
-
-
-def test_suggest_leaves_what_it_cannot_write_in_place() -> None:
-    """An inline mapping, or an element the file doesn't hold, is listed."""
-    proposal = suggest_module.Suggestion(
-        "T.c", "T", "c", "slot_uri", f"{ONT}x", "acmeo:x", "x", "because"
-    )
-    inline = "classes:\n  T:\n    attributes:\n      c: {range: string}\n"
-    text, written, left = suggest_module.apply(inline, [proposal])
-    assert (text, written, left) == (inline, (), (proposal,))
-    elsewhere = (
-        "classes:\n  U:\n    attributes:\n      c:\n        range: string\n"
-    )
-    assert suggest_module.apply(elsewhere, [proposal])[2] == (proposal,)
-    block = (
-        "classes:\n  T:  # the table\n    attributes:\n"
-        "      c:\n        range: string\n"
-    )
-    text, written, left = suggest_module.apply(block, [proposal])
-    assert written == (proposal,)
-    assert left == ()
-    assert text.splitlines()[4] == "        slot_uri: acmeo:x"
 
 
 def test_suggest_names_the_term_whose_codes_an_enum_holds(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: pathlib.Path,
 ) -> None:
     """An enum of a term's codes is its code list: drafts count, retired not."""
-    pinned(tmp_path, _ontology(), enums="")
     table = dimension()
     table["attributes"]["mode"] = _attribute(range="ModeCode")
+    table["attributes"]["other"] = _attribute(range="Other")
     path = _bound_schema(tmp_path, {"DimShipment": table})
     schema = yaml.safe_load(path.read_text(encoding="utf-8"))
     schema["enums"] = {
@@ -14404,19 +10849,16 @@ def test_suggest_names_the_term_whose_codes_an_enum_holds(
         "Other": {"permissible_values": {"ROAD": {}, "PIPE": {}}},
     }
     path.write_text(yaml.safe_dump(schema), encoding="utf-8")
-    table["attributes"]["other"] = _attribute(range="Other")
-    schema["classes"]["DimShipment"] = table
-    path.write_text(yaml.safe_dump(schema), encoding="utf-8")
-    capsys.readouterr()
-    assert _suggest(tmp_path) == 0
-    out = capsys.readouterr().out
+    config = pinned(tmp_path, _ontology())
+    model = read(path, Registry.of(config=config))
+    [found] = suggest_module.plan(model).code_lists  # Other's PIPE is retired
     assert (
-        "  ModeCode (DimShipment.mode): its values (RAIL, ROAD, SEA) are "
-        'codes of the terms below "Transport mode" (acme:transport-mode), '
-        "which has 4\n"
-        "    varda bind enums acme:transport-mode --name ModeCode\n"
-    ) in out
-    assert "Other (" not in out  # PIPE is retired
+        found.command == "varda bind enums acme:transport-mode --name ModeCode"
+    )
+    assert found.why == (
+        "its values (RAIL, ROAD, SEA) are codes of the terms below "
+        '"Transport mode" (acme:transport-mode), which has 4'
+    )
 
 
 def test_names_are_read_as_words() -> None:
@@ -14434,22 +10876,3 @@ def test_names_are_read_as_words() -> None:
     assert suggest_module.words("SKUCode") == ("sku", "code")
     assert suggest_module.words("Shipments") == ("shipment",)
     assert suggest_module.words("address") == ("address",)
-
-
-def test_suggest_puts_a_binding_after_the_description() -> None:
-    """Where a person would write it: below the title and description."""
-    proposal = suggest_module.Suggestion(
-        "T", "T", None, "class_uri", f"{ONT}T", "acmeo:T", "T", "because"
-    )
-    text = (
-        "classes:\n"
-        "  T:\n"
-        "    description: >-\n"
-        "      Two lines\n"
-        "      of it.\n"
-        "    attributes:\n"
-        "      c: {}\n"
-    )
-    edited, written, _ = suggest_module.apply(text, [proposal])
-    assert written == (proposal,)
-    assert edited.splitlines()[5] == "    class_uri: acmeo:T"

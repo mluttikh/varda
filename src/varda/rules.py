@@ -6,14 +6,12 @@ the data correct* — that is a data-quality concern this core does not address
 because these rules are meant to run in CI on every pull request, and a rule
 that produces an argument gets switched off.
 
-A code is public — "V703" is a thing an engineer searches for, puts in a
+A code is public — "V603" is a thing an engineer searches for, puts in a
 commit message and grants an exemption against — so renumbering one is a
 breaking change to the humans, and it is a change 0.x is still allowed to
 make. At 1.0 the numbers freeze; until then a band is worth more than the
 stability of any code inside it.
 
-    V0xx  the annotations themselves
-    V1xx  roles, and where each one is legal
     V2xx  grain
     V3xx  identity
     V4xx  references between tables
@@ -21,59 +19,46 @@ stability of any code inside it.
     V6xx  hierarchies
     V7xx  measures
     V8xx  physical naming and types
+    V9xx  what the model means, in the vocabulary
 
 A code names its concern, so `varda rules` comes out grouped and a new rule
-has an obvious home. That is the whole reason the bands exist: `V1xx` had
-grown to thirty-four rules across ten unrelated topics, and a family that
-covers everything tells a reader nothing.
+has an obvious home. What is wrong with a file itself is said by the `P`
+rules (:mod:`varda.project.checks`).
 """
 
 from __future__ import annotations
 
-import re
-from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from . import analysis, bind
 from .analysis import ONE_IDENTITY
 from .ext import Finding, RuleSet
 from .snapshot import (
-    FACET_MINIMUM,
-    FACETS,
     ORDERED_AGGREGATES,
     VERSIONING_ROLES,
-    Additivity,
     ColumnRole,
     HierarchyKind,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Mapping
 
     from .snapshot import (
         Column,
-        Element,
         Enumeration,
         Hierarchy,
-        Level,
         Model,
-        PermissibleValue,
         Ref,
         Table,
     )
-    from .vocabulary import Declared, Target, Vocabulary
-
-    #: What carries annotations: a table and its columns, an enum and its
-    #: values.
-    Annotated = Table | Column | Enumeration | PermissibleValue
 
 RULES = RuleSet(tag="V")
 
-#: Below this, a grain is a phrase rather than a claim about a row. Crude on
-#: purpose: it cannot tell a good grain from a bad one, and pretending
-#: otherwise would make V202 an argument instead of a check.
-GRAIN_MIN_WORDS = 4
+
+def _declares(element: Table | Column, name: str) -> bool:
+    """Flag whether an element says one thing at all, right or wrong."""
+    return f"varda:{name}" in element.annotations
+
 
 #: One level is a column, not a path: nothing rolls up into anything.
 HIERARCHY_MIN_LEVELS = 2
@@ -83,663 +68,11 @@ COLLIDING = 2
 
 
 # -------------------------------------------------------------------------
-# V0xx — the annotations themselves
-#
-# These are the rules that make the extension mechanism safe. Without
-# V001 a misspelled annotation is silently ignored, which means the
-# difference between "this constraint is not enforced" and "this
-# constraint is enforced" is a typo nobody can see.
-# -------------------------------------------------------------------------
-
-
-def _annotated(
-    model: Model,
-) -> Iterator[tuple[Element, Target, str, Any]]:
-    """Walk every annotation in the model once.
-
-    Yields ``(subject, target, tag, value)``. One shared walk rather than one
-    per rule, because the three V0xx rules all need the same traversal and
-    three copies of it is three places to forget a new kind of object —
-    which is what happened: an enum's annotations and its values' were read
-    by LinkML and checked by nothing, so `varda:max_length: oops` on a
-    value passed with no finding.
-    """
-    for subject, target in _subjects(model):
-        for tag, value in subject.annotations.items():
-            yield subject, target, tag, value
-
-
-def _shown(value: str | None) -> str:
-    """Quote a value from a closed vocabulary the way a message shows it."""
-    return "None" if value is None else repr(str(value))
-
-
-def _declares(element: Annotated, name: str) -> bool:
-    """Flag whether an element declares one Varda annotation at all.
-
-    Asked of the annotation rather than the typed field. A value outside its
-    enum leaves the field ``None``, and V002 reports it as the wrong value;
-    a rule asking whether the annotation is missing must not report it a
-    second time as absent.
-    """
-    return f"varda:{name}" in element.annotations
-
-
-def _instantiated(
-    model: Model,
-) -> Iterator[tuple[Element, Target, str]]:
-    """Walk every declared ``instantiates``, as ``(subject, target, curie)``.
-
-    Separate from :func:`_annotated` because this reads a LinkML metaslot
-    rather than an annotation, and an element may declare one without the
-    other.
-    """
-    for subject, target in _subjects(model):
-        for curie in subject.instantiates:
-            yield subject, target, curie
-
-
-@RULES.rule("V001", "error", "Annotations are declared in a profile")
-def v001(model: Model) -> Iterator[Finding]:
-    vocabulary = model.vocabulary
-    known = vocabulary.prefixes
-    for subject, target, tag, _ in _annotated(model):
-        prefix = tag.split(":", 1)[0] if ":" in tag else ""
-        if prefix not in known:
-            continue  # V003's business, not this rule's
-        if tag in vocabulary.declared(target):
-            continue
-        where = vocabulary.profile_filename(prefix)
-        yield Finding(
-            subject,
-            f"unknown {target.replace('_', ' ')} annotation {tag!r}; "
-            f"declare it in {where} or fix the typo",
-        )
-
-
-@RULES.rule("V005", "error", "A declared metaclass governs what declares it")
-def v005(model: Model) -> Iterator[Finding]:
-    """LinkML's ``instantiates``, checked against the profile it names.
-
-    A model may say which profile class governs an element — the standard
-    way to state a relationship Varda otherwise keeps to itself. Optional,
-    because it restates what the annotations already imply. Checked when
-    written, because a declaration nobody verifies is worth less than none:
-    the two failures are naming a class no active extension declares, and
-    naming the wrong one, and the second is the one that reads correctly.
-    """
-    for subject, target, curie in _instantiated(model):
-        governs = model.vocabulary.governs(curie)
-        if governs == target:
-            continue
-        if governs is None:
-            yield Finding(
-                subject,
-                f"instantiates {curie!r}, which no active profile declares "
-                f"as an annotation class",
-            )
-            continue
-        yield Finding(
-            subject,
-            f"instantiates {curie!r}, which governs {_a(governs)} and this "
-            f"is {_a(target)}",
-        )
-
-
-def _a(target: Target) -> str:
-    """Name a target with its article, as a message reads it."""
-    spoken = target.replace("_", " ")
-    return f"{'an' if spoken[0] in 'aeiou' else 'a'} {spoken}"
-
-
-@RULES.rule("V002", "error", "Annotation values come from the declared enum")
-def v002(model: Model) -> Iterator[Finding]:
-    """Flag an enum annotation's value that its enum does not declare.
-
-    A `multivalued` annotation's list is read value by value, each bad one
-    its own finding; a scalar where a list is allowed is one value of it. A
-    list where one value is declared is reported as a list, because its
-    text is not a value anybody wrote.
-    """
-    for subject, target, tag, value in _annotated(model):
-        enum = model.vocabulary.enum_of(target, tag)
-        if enum is None:
-            continue
-        if isinstance(value, list):
-            declared = model.vocabulary.declaration(target, tag)
-            if declared is None or not declared.multivalued:
-                yield Finding(subject, f"{tag} is a list; it takes one {enum}")
-                continue
-        allowed = model.vocabulary.permitted(enum)
-        items = value if isinstance(value, list) else [value]
-        for i, item in enumerate(items):
-            if str(item) in allowed:
-                continue
-            at = f"{tag}[{i}]" if isinstance(value, list) else tag
-            yield Finding(
-                subject,
-                f"{at} is {str(item)!r}, which is not a value of {enum}; "
-                f"expected one of {', '.join(allowed)}",
-            )
-
-
-@RULES.rule("V003", "warning", "Annotation prefixes belong to something")
-def v003(model: Model) -> Iterator[Finding]:
-    """Flag an annotation whose prefix names no active extension.
-
-    A warning rather than an error, and the distinction is the whole point of
-    the rule. A model annotated by a team whose extension is not installed
-    here is still a legal model — it is simply being read somewhere that
-    cannot interpret part of it. Erroring would make models unportable; saying
-    nothing would let a typo'd prefix hide a constraint that never applies.
-    """
-    known = model.vocabulary.prefixes
-    declared = model.declared_prefixes
-    seen: set[str] = set()
-    for subject, _, tag, _ in _annotated(model):
-        if ":" not in tag:
-            continue
-        prefix = tag.split(":", 1)[0]
-        if prefix in known or prefix in declared or prefix in seen:
-            continue
-        seen.add(prefix)
-        yield Finding(
-            subject,
-            f"prefix {prefix!r} names no installed extension; "
-            f"annotations under it are not being checked",
-        )
-
-
-@RULES.rule("V004", "error", "Structured annotations use declared fields")
-def v004(model: Model) -> Iterator[Finding]:
-    """Flag a field name inside a structured annotation that is not declared.
-
-    V001 catches a misspelled annotation *name*, and stops there. One level
-    down the same typo is just as silent and reads worse: `levles:` for
-    `levels:` was reported as a hierarchy with zero levels, and `colunm:` for
-    `column:` as ``level '' is not a column``. Neither message names the
-    mistake, and both describe a model nobody wrote.
-
-    Checked against the profile that declares the range, so an extension
-    introducing its own structured annotation is checked on the same terms as
-    `varda:hierarchies`.
-    """
-    for subject, target, tag, value in _annotated(model):
-        shape = model.vocabulary.shape_of(target, tag)
-        if shape is None:
-            continue  # a scalar or an enum; V002's business if anything
-        prefix = tag.split(":", 1)[0]
-        for path, unknown, expected in _stray_fields(
-            model.vocabulary, value, shape, prefix
-        ):
-            yield Finding(
-                subject,
-                f"{tag}{path} has no field {unknown!r}; "
-                f"expected one of {', '.join(expected)}",
-            )
-
-
-def _stray_fields(
-    vocabulary: Vocabulary,
-    value: Any,
-    shape: dict[str, str],
-    prefix: str,
-    path: str = "",
-) -> Iterator[tuple[str, str, list[str]]]:
-    """Walk a structured value, yielding every field its range does not name.
-
-    Recurses wherever a declared field's own range is structured, which is
-    how a typo inside a hierarchy's `levels` is reached.
-    """
-    entries = value if isinstance(value, list) else [value]
-    for entry in entries:
-        if not isinstance(entry, Mapping):
-            continue  # a bare level is a string, and legal
-        for key, nested in entry.items():
-            name = str(key)
-            if name not in shape:
-                yield path, name, sorted(shape)
-                continue
-            deeper = vocabulary.shape(prefix, shape[name])
-            if deeper:
-                yield from _stray_fields(
-                    vocabulary, nested, deeper, prefix, f"{path}.{name}"
-                )
-
-
-# --- what a profile declares about a value ---
-#
-# A profile declares each annotation as a LinkML attribute, with a range,
-# `required` and `multivalued`, and LinkML enforces none of it: an
-# annotation's value is opaque to the metamodel. V006 and V007 are those
-# three, enforced on every active profile's terms. For Varda's own
-# vocabulary they add little, because a rule written for the purpose
-# already reports most of it with a message that says why; for an
-# extension they are the whole of the check, since nothing else reads its
-# declarations at all.
-
-#: What a dedicated rule already reports, and is skipped here so that one
-#: mistake is one finding. Keyed as `"<target> <tag>"` for an annotation and
-#: `"<prefix>:<Class>.<field>"` for a field of a structured one; the value
-#: names the rule, and a test provokes each to hold the claim.
-REPORTED_ELSEWHERE: dict[str, str] = {
-    "table varda:role": "V101",
-    "column varda:role": "V102",
-    "column varda:max_length": "V803",
-    "column varda:precision": "V803",
-    "column varda:scale": "V803",
-    "varda:Hierarchy.name": "V604",
-}
-
-
-@dataclass(frozen=True)
-class _Fault:
-    """One way a value breaks its declaration, before it becomes a finding."""
-
-    #: `missing` for V006, `type` for V007.
-    kind: str
-    #: The key it would have in :data:`REPORTED_ELSEWHERE`.
-    key: str
-    message: str
-
-
-def _blank(value: Any) -> bool:
-    """Flag a value that says nothing: absent, empty, or only whitespace."""
-    if value is None:
-        return True
-    if isinstance(value, str):
-        return not value.strip()
-    if isinstance(value, list | Mapping):
-        return not value
-    return False
-
-
-def _faults(
-    model: Model,
-    subject: Annotated,
-    target: Target,
-) -> Iterator[_Fault]:
-    """Walk one element's annotations against what their profiles declare."""
-    vocabulary = model.vocabulary
-    annotations = subject.annotations
-    for tag in vocabulary.required(target):
-        if _blank(annotations.get(tag)):
-            yield _Fault(
-                "missing",
-                f"{target} {tag}",
-                f"no {tag}; {vocabulary.profile_filename(tag.split(':')[0])} "
-                f"requires it on every {target.replace('_', ' ')}",
-            )
-    for tag, value in annotations.items():
-        declared = vocabulary.declaration(target, tag)
-        if declared is None or _blank(value):
-            continue  # V001's if undeclared; V006's above if required
-        walk = _Walk(vocabulary, tag.split(":")[0])
-        yield from walk.value(declared, value, tag, f"{target} {tag}")
-
-
-@dataclass(frozen=True)
-class _Walk:
-    """One annotation's value, walked against its profile's declarations.
-
-    Every range a structured annotation reaches is declared in the profile
-    that declares the annotation, so the prefix is fixed for the walk.
-    """
-
-    vocabulary: Vocabulary
-    prefix: str
-
-    def value(
-        self, declared: Declared, value: Any, where: str, key: str
-    ) -> Iterator[_Fault]:
-        """Walk one value against its declaration, recursing into structure.
-
-        A scalar where several values are allowed is one of them — `grain:
-        order_id` is how a one-column grain is written — so only the
-        reverse, a list where one value is declared, is a fault.
-        """
-        if declared.kind == "enum":
-            # V002 reads an annotation's own value against its enum. A field
-            # of a structured one reaches no other rule, so it is read here.
-            if where != key.partition(" ")[2]:
-                yield from self.member(declared, value, where, key)
-            return
-        if isinstance(value, list) and not declared.multivalued:
-            yield _Fault(
-                "type",
-                key,
-                f"{where} is a list; it takes one {declared.range}",
-            )
-            return
-        items = value if isinstance(value, list) else [value]
-        for i, item in enumerate(items):
-            at = f"{where}[{i}]" if isinstance(value, list) else where
-            if declared.kind == "class":
-                yield from self.entry(declared, item, at)
-                continue
-            problem = _type_problem(declared, item)
-            if problem is not None:
-                yield _Fault("type", key, f"{at} {problem}")
-
-    def member(
-        self, declared: Declared, value: Any, where: str, key: str
-    ) -> Iterator[_Fault]:
-        """Read a structured field's value against the enum it ranges over."""
-        allowed = self.vocabulary.permitted(declared.range)
-        items = value if isinstance(value, list) else [value]
-        for item in items:
-            if str(item) in allowed:
-                continue
-            yield _Fault(
-                "type",
-                key,
-                f"{where} is {str(item)!r}, which is not a value of "
-                f"{declared.range}; expected one of {', '.join(allowed)}",
-            )
-
-    def entry(self, declared: Declared, item: Any, at: str) -> Iterator[_Fault]:
-        """Walk one entry of a structured annotation, field by field."""
-        cls = declared.range
-        fields = self.vocabulary.fields(self.prefix, cls)
-        if not isinstance(item, Mapping):
-            short = self.vocabulary.shorthand(self.prefix, cls)
-            if short is None:
-                yield _Fault(
-                    "type",
-                    f"{self.prefix}:{cls}",
-                    f"{at} is {item!r}; a {cls} is written as a mapping "
-                    f"of {', '.join(sorted(fields))}",
-                )
-                return
-            item = {short: item}
-        for name, field in fields.items():
-            nested = item.get(name)
-            key = f"{self.prefix}:{cls}.{name}"
-            if not _blank(nested):
-                yield from self.value(field, nested, f"{at}.{name}", key)
-            elif field.required:
-                yield _Fault(
-                    "missing",
-                    key,
-                    f"{at} has no {name!r}; every {cls} needs one",
-                )
-
-
-#: The `linkml:types` a value is checked against, and how each is read.
-#: Every other type — `string`, `date`, `uri` — takes any scalar, because
-#: what YAML made of `2024-01-01` or `yes` is the parser's reading and not
-#: something the model got wrong. Text is accepted where it spells the
-#: value, as V803 accepts it, since a schema that has been through a JSON
-#: round trip carries every annotation as a string.
-_WHOLE = re.compile(r"[+-]?\d+")
-_NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
-
-
-def _type_problem(declared: Declared, item: Any) -> str | None:
-    """Say what is wrong with one scalar for its declared type, if anything."""
-    if isinstance(item, Mapping):
-        return f"is a mapping; it takes a {declared.range}"
-    if isinstance(item, list):
-        return f"is a list inside a list; it takes a {declared.range}"
-    text = str(item).strip()
-    base = declared.base
-    if base == "integer":
-        if isinstance(item, bool) or not _WHOLE.fullmatch(text):
-            return f"is {item!r}, which is not a whole number"
-    elif base == "boolean":
-        if not isinstance(item, bool) and text.lower() not in {
-            "true",
-            "false",
-        }:
-            return f"is {item!r}, which is not true or false"
-    elif base in {"float", "double", "decimal"} and (
-        isinstance(item, bool) or not _NUMBER.fullmatch(text)
-    ):
-        return f"is {item!r}, which is not a number"
-    return None
-
-
-def _subjects(model: Model) -> Iterator[tuple[Annotated, Target]]:
-    """Walk everything that carries annotations, with the target it is.
-
-    Every table and its columns, then every enum the model reads and its
-    values — an imported one too, as an imported table is, so that
-    `--skip-imported` is what leaves its findings out and not this walk.
-    """
-    for table in model.tables:
-        yield table, "table"
-        for column in table.columns:
-            yield column, "column"
-    for enum in model.enums:
-        yield enum, "enum"
-        for value in enum.values:
-            yield value, "permissible_value"
-
-
-@RULES.rule("V006", "error", "Required annotations are present")
-def v006(model: Model) -> Iterator[Finding]:
-    """Flag an annotation, or a field of one, that a profile requires.
-
-    An extension declaring `cost_center` as `required: true` had to write a
-    rule saying so as well, and one that did not was a declaration nobody
-    enforced. Where Varda has a rule of its own for the case — every table
-    and column declares a role — that rule reports it instead.
-    """
-    for subject, target in _subjects(model):
-        for fault in _faults(model, subject, target):
-            if fault.kind == "missing" and fault.key not in REPORTED_ELSEWHERE:
-                yield Finding(subject, fault.message)
-
-
-@RULES.rule("V007", "error", "Annotation values have the declared type")
-def v007(model: Model) -> Iterator[Finding]:
-    """Flag a value its profile's range or `multivalued` does not admit.
-
-    `retention_days: thirty` reached an extension's rule as text where it
-    declared an integer, `grain_statement: [a, b]` was printed as a Python
-    list, and a hierarchy written as a bare name was dropped without a word.
-    Enum values are V002's and the type facets V803's.
-    """
-    for subject, target in _subjects(model):
-        for fault in _faults(model, subject, target):
-            if fault.kind == "type" and fault.key not in REPORTED_ELSEWHERE:
-                yield Finding(subject, fault.message)
-
-
-# -------------------------------------------------------------------------
-# V1xx — roles, and where each one is legal
-#
-# What a table is, what a column is, and the placements that make no
-# sense. Every other family reads the roles these establish.
-# -------------------------------------------------------------------------
-
-
-@RULES.rule("V101", "error", "Every table declares a role")
-def v101(model: Model) -> Iterator[Finding]:
-    for table in model.tables:
-        if not _declares(table, "role"):
-            yield Finding(
-                table,
-                "no varda:role; every annotated class must declare "
-                "FACT, DIMENSION or BRIDGE",
-            )
-
-
-@RULES.rule("V102", "error", "Every column declares a role")
-def v102(model: Model) -> Iterator[Finding]:
-    for table in model.tables:
-        for column in table.columns:
-            if not _declares(column, "role") and not _declares(
-                column, "references"
-            ):
-                yield Finding(
-                    column,
-                    "no varda:role; a column with no declared role is one "
-                    "no generator can place",
-                )
-
-
-@RULES.rule("V103", "error", "Roles sit on the right kind of table")
-def v103(model: Model) -> Iterator[Finding]:
-    misplaced: dict[str, tuple[str, ...]] = {
-        "SURROGATE_KEY": ("DIMENSION",),
-        "NATURAL_KEY": ("DIMENSION",),
-        "DURABLE_KEY": ("DIMENSION",),
-        "DEGENERATE_DIMENSION": ("FACT",),
-        # Versioning columns describe a dimension row's history. A fact
-        # records events that already happened and does not revise them, so
-        # a version period on one is either a misunderstanding or an attempt
-        # at bitemporality, which this core does not model.
-        **dict.fromkeys(VERSIONING_ROLES, ("DIMENSION",)),
-    }
-    for table in model.tables:
-        if table.role is None:
-            continue  # V101 already said so
-        for column in table.columns:
-            allowed = misplaced.get(column.role or "")
-            if allowed is None or table.role in allowed:
-                continue
-            yield Finding(
-                column,
-                f"role {str(column.role)!r} is only legal on a "
-                f"{' or '.join(allowed)}, and {table.name} is a "
-                f"{table.role}",
-            )
-
-
-@RULES.rule("V104", "error", "Table annotations sit on the right role")
-def v104(model: Model) -> Iterator[Finding]:
-    """Flag a table annotation on a kind of table it does not describe.
-
-    `varda:fact_type` is the temporal shape of a fact; `varda:scd` is how a
-    dimension answers a change. Neither means anything on the other kind of
-    table, and neither is inert when misplaced: generators read both, so an
-    `scd` on a fact emits DDL commented as keeping history the fact does not
-    keep.
-
-    V103 is this check for column roles. This is the same one a level up.
-    """
-    misplaced = {
-        "fact_type": ("FACT",),
-        "scd": ("DIMENSION",),
-        "default_additivity": ("FACT", "BRIDGE"),
-    }
-    for table in model.tables:
-        if table.role is None:
-            continue  # V101 already said so
-        for key, allowed in sorted(misplaced.items()):
-            if not _declares(table, key) or table.role in allowed:
-                continue
-            yield Finding(
-                table,
-                f"varda:{key} describes a {' or '.join(allowed)}, and "
-                f"{table.name} is a {table.role}",
-            )
-
-
-# -------------------------------------------------------------------------
 # V2xx — grain
 #
 # What one row of a table is. Declared twice, as a column set a
 # validator can test and a sentence it cannot.
 # -------------------------------------------------------------------------
-
-
-@RULES.rule("V201", "error", "Every fact declares its grain")
-def v201(model: Model) -> Iterator[Finding]:
-    """Flag a fact whose row identity is undeclared.
-
-    An error rather than a warning, on the same reasoning that makes
-    additivity required: a fact whose grain is unknown is one whose measures
-    cannot be safely aggregated through any join, so accepting it silently
-    postpones the failure to whoever queries it.
-    """
-    for table in model.facts:
-        if not table.grain:
-            yield Finding(
-                table,
-                "no varda:grain; name the columns at which rows are unique",
-            )
-
-
-@RULES.rule("V202", "warning", "Grain is stated as a sentence")
-def v202(model: Model) -> Iterator[Finding]:
-    """Flag a missing or too-short grain sentence.
-
-    The length threshold is crude on purpose. It cannot tell a good sentence
-    from a bad one, and pretending otherwise would make this an argument
-    rather than a check. What it can catch is `grain_statement: daily` — a
-    word where a sentence belongs, which is the form the failure almost
-    always takes.
-    """
-    for table in model.facts:
-        statement = (table.grain_statement or "").strip()
-        if not statement:
-            yield Finding(
-                table,
-                "no varda:grain_statement; say what one row is, "
-                'conventionally "one row per ..."',
-            )
-        elif len(statement.split()) < GRAIN_MIN_WORDS:
-            yield Finding(
-                table,
-                f"grain statement {statement!r} is a phrase, not a "
-                f'sentence; conventionally "one row per ..."',
-            )
-
-
-@RULES.rule("V203", "error", "Grain columns are real and distinct")
-def v203(model: Model) -> Iterator[Finding]:
-    """Flag a grain naming a column the table lacks, or naming one twice.
-
-    Both failures are silent by construction, in the same way V703's is. An
-    unknown name is a claim about row identity that can never be checked
-    against anything and looks exactly like one that can — and because the
-    generator resolves the grain to columns it can find, the emitted
-    constraint quietly covers *fewer* columns than were declared, which
-    rejects legitimate rows and reads like broken source data.
-
-    A repeated name is the same mistake wearing a different hat: it adds
-    nothing to the constraint and means the modeler listed something twice
-    without noticing.
-
-    Checked on any table that declares a grain rather than on facts alone.
-    Requiring one is a fact's business — V201 — but a grain that is wrong is
-    wrong wherever it appears, and `examples/retail.yaml` puts one on a
-    bridge.
-    """
-    for table in model.tables:
-        have = {c.name for c in table.columns}
-        seen: set[str] = set()
-        for name in (ref.name for ref in table.grain):
-            if name in _structured_grain(table):
-                continue  # V007: an entry that is not a name at all
-            if name not in have:
-                yield Finding(
-                    table,
-                    f"varda:grain names {name!r}, which is not a column "
-                    f"of this table",
-                )
-            elif name in seen:
-                yield Finding(
-                    table,
-                    f"varda:grain names {name!r} twice; a column can only "
-                    f"identify a row once",
-                )
-            seen.add(name)
-
-
-def _structured_grain(table: Table) -> frozenset[str]:
-    """Name the grain entries written as a mapping or list, as read.
-
-    The snapshot reads every grain entry as the text of what was written,
-    so `{a: b}` arrives as a name nobody wrote. V007 reports the entry as
-    the wrong shape; reporting it again as an unknown column would describe
-    a model nobody wrote.
-    """
-    raw = table.annotations.get("varda:grain")
-    entries = raw if isinstance(raw, list) else [raw]
-    return frozenset(str(e) for e in entries if isinstance(e, Mapping | list))
 
 
 @RULES.rule("V204", "error", "Grain columns locate a row")
@@ -759,9 +92,8 @@ def v204(model: Model) -> Iterator[Finding]:
             if column.role not in allowed:
                 yield Finding(
                     column,
-                    f"role {_shown(column.role)} cannot be part of a grain; "
-                    f"a grain is composed of foreign keys and degenerate "
-                    f"dimensions",
+                    "a measure or an attribute cannot be part of the grain; "
+                    "use dimensions and degenerate dimensions",
                 )
 
 
@@ -786,9 +118,7 @@ def v207(model: Model) -> Iterator[Finding]:
                 continue
             yield Finding(
                 column,
-                "in the grain and not required; SQL counts NULLs as "
-                "distinct, so the grain's uniqueness does not hold for a "
-                "row that has none",
+                "this is part of the grain, so it is required",
             )
 
 
@@ -799,58 +129,6 @@ def v207(model: Model) -> Iterator[Finding]:
 # the natural key a loader matches on, and the uniqueness a model
 # declares for itself.
 # -------------------------------------------------------------------------
-
-
-@RULES.rule("V301", "error", "Every dimension has exactly one surrogate key")
-def v301(model: Model) -> Iterator[Finding]:
-    for table in model.dimensions:
-        keys = table.surrogate_keys
-        if len(keys) == 1:
-            continue
-        found = ", ".join(c.name for c in keys) or "none"
-        yield Finding(
-            table,
-            f"a dimension needs exactly one SURROGATE_KEY column; "
-            f"found {len(keys)} ({found})",
-        )
-
-
-@RULES.rule("V302", "error", "Every dimension has a natural key")
-def v302(model: Model) -> Iterator[Finding]:
-    """Flag a dimension with no business identity.
-
-    Without a natural key there is nothing for a loader to match on, so every
-    load either creates duplicate rows or has the matching rule written
-    somewhere the model cannot see.
-    """
-    for table in model.dimensions:
-        if not table.natural_keys:
-            yield Finding(
-                table,
-                "no NATURAL_KEY column; nothing here says what makes two "
-                "source rows the same business entity",
-            )
-
-
-@RULES.rule("V303", "error", "Unique keys name real columns")
-def v303(model: Model) -> Iterator[Finding]:
-    """Flag a ``unique_keys`` entry naming a column the table does not have.
-
-    LinkML accepts one without complaint — a key over a misspelled slot
-    loads clean and constrains nothing — so this is the only thing standing
-    between a declared uniqueness claim and no constraint at all.
-    """
-    for table in model.tables:
-        for unique in table.unique_keys:
-            have = {c.name for c in unique.columns}
-            for name in (ref.name for ref in unique.declared):
-                if name in have:
-                    continue
-                yield Finding(
-                    unique,
-                    f"unique key names {name!r}, which is not a column of "
-                    f"{table.name}",
-                )
 
 
 @RULES.rule("V304", "error", "A type-2 business key includes its version")
@@ -888,7 +166,7 @@ def v304(model: Model) -> Iterator[Finding]:
 def v305(model: Model) -> Iterator[Finding]:
     """Flag a natural or durable key no declared unique key covers.
 
-    Only where a table declares its own ``unique_keys``, because a declared
+    Only where a table declares its own ``alternate_keys``, because a declared
     key replaces the derived one: a natural key named in none of them is a
     business identity nothing enforces. Where nothing is declared, one
     natural key derives its own constraint and several are V306's, which is
@@ -904,7 +182,7 @@ def v305(model: Model) -> Iterator[Finding]:
                 continue
             yield Finding(
                 column,
-                "a natural key in none of this table's unique keys; the "
+                "a natural key in none of this table's alternate keys; the "
                 "identity a loader matches on is not enforced",
             )
         for column in table.durable_keys:
@@ -912,7 +190,7 @@ def v305(model: Model) -> Iterator[Finding]:
                 continue
             yield Finding(
                 column,
-                "a durable key in none of this table's unique keys; nothing "
+                "a durable key in none of this table's alternate keys; nothing "
                 "stops two entities sharing it, and every fact reaching "
                 "this table by it then reaches both",
             )
@@ -922,14 +200,14 @@ def v305(model: Model) -> Iterator[Finding]:
     "V306", "error", "A dimension with several natural keys declares them"
 )
 def v306(model: Model) -> Iterator[Finding]:
-    """Flag several natural keys with no ``unique_keys`` to disambiguate them.
+    """Flag several natural keys with no ``alternate_keys`` to tell them apart.
 
-    Two columns marked NATURAL_KEY mean one of two things, and a role cannot
-    say which. Either they are one compound identity — a store known by its
-    chain code and its store number — or they are two alternative ones, a
-    product carrying a barcode from one source and a supplier's part number
-    from the other. The two want opposite constraints: `UNIQUE (a, b)` for
-    the first, `UNIQUE (a)` and `UNIQUE (b)` for the second.
+    Two natural key columns mean one of two things. Either they are one
+    compound identity — a store known by its chain code and its store number —
+    or they are two alternative ones, a product carrying a barcode from one
+    source and a supplier's part number from the other. The two want opposite
+    constraints: `UNIQUE (a, b)` for the first, `UNIQUE (a)` and `UNIQUE (b)`
+    for the second.
 
     Varda used to pick the first, silently, for both. On a table that meant
     the second that constraint is weaker than either key alone — two rows may
@@ -941,8 +219,7 @@ def v306(model: Model) -> Iterator[Finding]:
     An error rather than a warning because both silent outcomes are wrong:
     the merged constraint enforces something nobody meant, and deriving
     nothing leaves a dimension whose identity the database does not hold.
-    The model has to say which, and `unique_keys` is where LinkML already
-    says it.
+    The model has to say which, under `alternate_keys`.
     """
     for table in model.dimensions:
         if table.unique_keys:
@@ -953,9 +230,8 @@ def v306(model: Model) -> Iterator[Finding]:
         named = ", ".join(c.name for c in keys)
         yield Finding(
             table,
-            f"{len(keys)} natural keys ({named}) and no unique_keys; one "
-            f"compound identity and several alternative ones need different "
-            f"constraints, and a role cannot tell them apart",
+            f"{len(keys)} natural keys ({named}); say with alternate_keys: "
+            "whether these are one key together or several",
         )
 
 
@@ -983,9 +259,7 @@ def v307(model: Model) -> Iterator[Finding]:
             continue
         yield Finding(
             keys[0],
-            "the only natural key here, and not required; SQL counts NULLs "
-            "as distinct, so the uniqueness over it does not hold for a row "
-            "that has none",
+            "a natural key is required",
         )
 
 
@@ -994,10 +268,10 @@ def v308(model: Model) -> Iterator[Finding]:
     """Flag a dimension naming two columns its durable key.
 
     The durable key is the one identity of an entity that outlives every
-    change to it, and a reference with ``varda:lands_on: DURABLE_KEY`` has
+    change to it, and a reference with ``joins_on: durable_key`` has
     to know which column that is. Two are two answers to the question, and
     a reference resolving to the first by declaration order is a join
-    decided by where a slot was written.
+    decided by where a column was written.
     """
     for table in model.dimensions:
         keys = table.durable_keys
@@ -1006,8 +280,8 @@ def v308(model: Model) -> Iterator[Finding]:
         named = ", ".join(c.name for c in keys)
         yield Finding(
             table,
-            f"{len(keys)} columns claim role 'DURABLE_KEY' ({named}); an "
-            f"entity has one identity that outlives its versions",
+            f"{len(keys)} durable keys ({named}); an entity has one identity "
+            "that outlives its versions",
         )
 
 
@@ -1027,9 +301,7 @@ def v309(model: Model) -> Iterator[Finding]:
                 continue
             yield Finding(
                 column,
-                "a durable key that is not required; a version with none "
-                "belongs to no entity, and nothing reaching the dimension "
-                "by its durable key finds it",
+                "a durable key is required",
             )
 
 
@@ -1047,34 +319,8 @@ def v401(model: Model) -> Iterator[Finding]:
         if not table.foreign_keys:
             yield Finding(
                 table,
-                "no FOREIGN_KEY column; a fact with no dimensions cannot "
-                "be sliced by anything",
-            )
-
-
-@RULES.rule("V402", "error", "Every foreign key names its target")
-def v402(model: Model) -> Iterator[Finding]:
-    for table in model.tables:
-        for column in table.foreign_keys:
-            if column.references is None or not column.references.name:
-                yield Finding(
-                    column,
-                    "FOREIGN_KEY with no varda:references; name the class "
-                    "it points at",
-                )
-
-
-@RULES.rule("V403", "error", "Foreign key targets exist")
-def v403(model: Model) -> Iterator[Finding]:
-    for table in model.tables:
-        for column in table.foreign_keys:
-            ref = column.references
-            if ref is None or not ref.name or ref.target is not None:
-                continue
-            target = ref.name
-            yield Finding(
-                column,
-                f"references {target!r}, which is not a table in this model",
+                "a fact needs at least one dimension, or there is nothing to "
+                "group and filter it by",
             )
 
 
@@ -1094,8 +340,8 @@ def v404(model: Model) -> Iterator[Finding]:
                 continue
             yield Finding(
                 column,
-                f"references {target.name!r}, which is a fact; foreign keys "
-                f"point at dimensions or bridges",
+                f"this references the fact {target.name}; reference a "
+                "dimension",
             )
 
 
@@ -1118,8 +364,7 @@ def v405(model: Model) -> Iterator[Finding]:
             continue
         yield Finding(
             table,
-            "no FOREIGN_KEY column; a bridge resolves a many-to-many, and "
-            "one that references nothing resolves nothing",
+            "a bridge relates dimensions, and this one references none",
         )
 
 
@@ -1127,16 +372,11 @@ def v405(model: Model) -> Iterator[Finding]:
 def v406(model: Model) -> Iterator[Finding]:
     """Flag a foreign key naming a table with no surrogate key to join to.
 
-    A bridge is the case. V404 lets a foreign key name one and V103 keeps a
-    surrogate key off it, so the reference resolves to a table with nothing
-    to land on. Every generator then drops it — no `FOREIGN KEY`, no orphan
+    A bridge is the case. V404 lets a foreign key name one and it has no
+    surrogate key, so the reference resolves to a table with nothing to land
+    on. Every generator then drops it — no `FOREIGN KEY`, no orphan
     check, no reference in the SQLAlchemy module — and the model passed
-    `--strict` stating a join that nothing enforces and nothing tests. A
-    check that passes for output that does not say what the model says is
-    the failure V804 exists to refuse.
-
-    Reported for bridges only. A dimension with no surrogate key is V301's,
-    and a role that is missing is V101's.
+    `--strict` stating a join that nothing enforces and nothing tests.
     """
     for table in model.tables:
         for column in table.foreign_keys:
@@ -1145,12 +385,11 @@ def v406(model: Model) -> Iterator[Finding]:
             if target is None or not target.is_bridge:
                 continue
             if analysis.reference(column) is not None:
-                continue  # a bridge carrying a key anyway; V103 reports it
+                continue
             yield Finding(
                 column,
-                f"references {target.name!r}, a BRIDGE, which has no "
-                f"surrogate key to land on; no FOREIGN KEY or orphan check "
-                f"can be generated for it",
+                f"this references the bridge {target.name}, which has no "
+                "surrogate key; reference a dimension",
             )
 
 
@@ -1159,59 +398,27 @@ def v407(model: Model) -> Iterator[Finding]:
     """Flag a foreign key stored as a different type from the key it names.
 
     A foreign key holds the value of the key it points at, so the two store
-    one type or the reference is between things that cannot be equal. LinkML
-    does not compare them and neither did anything here: a `string` key
-    referencing an `integer` one passed `--strict` and generated DDL that
-    DuckDB refuses to create.
+    one type or the reference is between things that cannot be equal, and
+    DuckDB refuses to create it.
 
-    Compared by what each column stores, through its type chain, rather than
-    by the range as written. A schema's own ``key: {typeof: integer}``
-    references an `integer` key cleanly, because both are integers; a
-    `string` column referencing a `uuid` key does not, although `uuid` is
-    declared in terms of `string`, because one is a `UUID` and the other a
-    `VARCHAR`. See :data:`varda.analysis.STORAGE`.
+    Compared by what each column stores rather than by the name of its type: a
+    named type of whole numbers references an `integer` key cleanly. See
+    :data:`varda.analysis.STORAGE`.
     """
     for table in model.tables:
         for column in table.foreign_keys:
             found = analysis.reference(column)
             if found is None:
-                continue  # V402, V403, V301 or V406 reports why
+                continue
             mine = analysis.storage(column)
             theirs = analysis.storage(found.key)
             if mine is None or theirs is None or mine == theirs:
-                continue  # a range naming nothing is V804's
-            yield Finding(
-                column,
-                f"range {column.range!r} references {found.key}, whose "
-                f"range is {found.key.range!r}; a foreign key holds the "
-                f"value of the key it points at, so declare it with the "
-                f"same range",
-            )
-
-
-@RULES.rule("V410", "error", "Only a foreign key references a table")
-def v410(model: Model) -> Iterator[Finding]:
-    """Flag `varda:references` on a column whose role is not a foreign key.
-
-    It used to pass. The module's ``info`` then said the column joins the
-    table, while the DDL declared no key and the assertions checked none:
-    half a foreign key, and nobody told. With this refused, a target means
-    a foreign key, which is why a column naming one may leave its role off.
-    """
-    for table in model.tables:
-        for column in table.columns:
-            role = column.role
-            if (
-                not _declares(column, "references")
-                or role is None  # V002: a role outside its enum
-                or role == ColumnRole.FOREIGN_KEY
-            ):
                 continue
             yield Finding(
                 column,
-                f"varda:references on a column whose role is {role}; only "
-                "a FOREIGN_KEY references another table. Drop the role to "
-                "make this one, or the reference if it is not",
+                f"this is {column.range} and references {found.key}, which "
+                f"is {found.key.range}; a foreign key holds the value of the "
+                "key it points at, so give both one type",
             )
 
 
@@ -1238,16 +445,15 @@ def v408(model: Model) -> Iterator[Finding]:
                 continue
             yield Finding(
                 column,
-                "a fact foreign key that is not required; a row with none "
-                "drops out of every inner join to its dimension, so a total "
-                "depends on which dimension it is sliced by. Point it at an "
-                "unknown-member row instead",
+                "rows without this dimension drop out of every report that "
+                'uses it; reference an "unknown" member instead of leaving '
+                "it empty",
             )
 
 
 @RULES.rule("V409", "error", "A foreign key lands on a key its target has")
 def v409(model: Model) -> Iterator[Finding]:
-    """Flag ``varda:lands_on`` that names no key a reference can reach.
+    """Flag ``joins_on`` that names no key a reference can reach.
 
     On a column that is not a foreign key it says where a reference lands
     on a column that makes none. On a foreign key whose target has no
@@ -1255,19 +461,16 @@ def v409(model: Model) -> Iterator[Finding]:
     drop the reference, the orphan check with it — a stated join that
     nothing enforces and nothing tests, which is what V406 refuses for a
     bridge.
-
-    A target that is not a dimension is V403's, V404's or V406's to report.
     """
     for table in model.tables:
         for column in table.columns:
             if column.lands_on is None:
                 continue
             if column.role != "FOREIGN_KEY":
-                what = column.role or "column with no role"
                 yield Finding(
                     column,
-                    f"varda:lands_on on a {what}; it says which key of its "
-                    "target a FOREIGN_KEY holds",
+                    "joins_on: says which key of a dimension a reference "
+                    "holds, and this references none",
                 )
                 continue
             ref = column.references
@@ -1277,9 +480,8 @@ def v409(model: Model) -> Iterator[Finding]:
             if column.lands_on == "DURABLE_KEY" and not target.durable_keys:
                 yield Finding(
                     column,
-                    f"lands on the durable key of {target.name}, which has "
-                    f"no DURABLE_KEY column; no reference or orphan check "
-                    f"can be generated for it",
+                    f"{target.name} has no durable key; add durable_key: "
+                    "true to it",
                 )
 
 
@@ -1289,34 +491,6 @@ def v409(model: Model) -> Iterator[Finding]:
 # How a table behaves as the data behind it changes: a fact's temporal
 # shape, and a dimension's answer to a source that has been updated.
 # -------------------------------------------------------------------------
-
-
-@RULES.rule("V501", "warning", "Every fact declares its temporal shape")
-def v501(model: Model) -> Iterator[Finding]:
-    for table in model.facts:
-        if not _declares(table, "fact_type"):
-            yield Finding(
-                table,
-                "no varda:fact_type; loaders and generators cannot tell an "
-                "insert-only table from one updated in place",
-            )
-
-
-@RULES.rule("V502", "warning", "Slowly-changing type is declared")
-def v502(model: Model) -> Iterator[Finding]:
-    """Flag a dimension that does not say what happens when a value changes.
-
-    A warning rather than an error because a great many dimensions are
-    genuinely type 1 and saying so feels like ceremony. It stays a rule
-    because "we never decided" and "we decided overwrite" look identical in
-    the model and cost very differently two years later.
-    """
-    for table in model.dimensions:
-        if not _declares(table, "scd"):
-            yield Finding(
-                table,
-                "no varda:scd; nothing here says whether history is kept",
-            )
 
 
 @RULES.rule("V503", "error", "Versioning columns belong to a type-2 dimension")
@@ -1330,12 +504,12 @@ def v503(model: Model) -> Iterator[Finding]:
     """
     for table in model.dimensions:
         if table.scd is None or table.scd == "TYPE_2":
-            continue  # V502 handles the missing case
+            continue
         for column in table.versioning:
             yield Finding(
                 column,
-                f"role {str(column.role)!r} versions a row, but "
-                f"{table.name} is {table.scd}, which keeps no versions",
+                f"this tells versions apart, and {table.name} keeps none; "
+                "give it scd_type: 2",
             )
 
 
@@ -1351,14 +525,13 @@ def v504(model: Model) -> Iterator[Finding]:
         if table.version_ends and not table.version_starts:
             yield Finding(
                 table,
-                "varda:role: VERSION_END with no VERSION_START; an end "
-                "bounds nothing on its own",
+                "valid_to without valid_from; an end bounds nothing on its own",
             )
 
 
 @RULES.rule("V505", "error", "At most one column per versioning role")
 def v505(model: Model) -> Iterator[Finding]:
-    """Flag a repeated versioning role on one table.
+    """Flag a versioning column that is there twice.
 
     Two starts is two answers to when a version began, and every consumer
     picks one — the generator by declaration order, the reader by whichever
@@ -1372,8 +545,9 @@ def v505(model: Model) -> Iterator[Finding]:
             if len(names) > 1:
                 yield Finding(
                     table,
-                    f"{len(names)} columns claim role {role!r} "
-                    f"({', '.join(sorted(names))}); at most one may",
+                    f"{len(names)} columns say the same of a version "
+                    f"({', '.join(sorted(names))}): "
+                    f"{role.lower().replace('_', ' ')}; keep one",
                 )
 
 
@@ -1388,7 +562,7 @@ def v506(model: Model) -> Iterator[Finding]:
     versioning by a mechanism nobody declared cannot have its uniqueness
     generated or its current row found by anything but guesswork.
 
-    A start instant and a counter discriminate; `IS_CURRENT` does not. It is
+    A start instant and a counter discriminate; `is_current` does not. It is
     true of exactly one version, so a key carrying it permits every superseded
     row to repeat — the constraint would be there and mean nothing. All three
     strategies Varda documents pair the flag with a start for this reason.
@@ -1398,9 +572,8 @@ def v506(model: Model) -> Iterator[Finding]:
         if table.scd == "TYPE_2" and not marks:
             yield Finding(
                 table,
-                "TYPE_2 but no VERSION_START or VERSION_NUMBER; nothing "
-                "tells one version from another, so no uniqueness can be "
-                "generated (IS_CURRENT alone cannot: it marks one row)",
+                "nothing tells one version from another; add valid_from or "
+                "version_number to version_columns",
             )
 
 
@@ -1408,7 +581,7 @@ def v506(model: Model) -> Iterator[Finding]:
     "V507", "error", "A previous value names another attribute of its table"
 )
 def v507(model: Model) -> Iterator[Finding]:
-    """Flag ``varda:previous_of`` naming nothing a previous value can be of.
+    """Flag ``previous_of`` naming nothing a previous value can be of.
 
     A type-3 column holds what one attribute was before its last change, so
     both are attributes of one table: a key that changed is a new entity,
@@ -1432,10 +605,7 @@ def _previous_problem(
     """Say why a previous value is of nothing, if it is."""
     table = column.table
     if column.role != "ATTRIBUTE":
-        what = column.role or "column with no role"
-        return (
-            f"varda:previous_of on a {what}; a previous value is an ATTRIBUTE"
-        )
+        return "only an attribute can have previous_of"
     if target is None:
         return (
             f"previous_of names {name!r}, which is not a column of {table.name}"
@@ -1443,10 +613,9 @@ def _previous_problem(
     if target is column:
         return "previous_of names this column itself"
     if target.role != "ATTRIBUTE":
-        what = target.role or "column with no role"
         return (
-            f"previous_of names {name!r}, a {what}; only an attribute "
-            "changes in place"
+            f"previous_of names {name!r}, which is no attribute; only an "
+            "attribute changes in place"
         )
     return _cycle(column)
 
@@ -1491,18 +660,18 @@ def v508(model: Model) -> Iterator[Finding]:
             if mine is not None and theirs is not None and mine != theirs:
                 yield Finding(
                     column,
-                    f"range {column.range!r} holds the previous value of "
-                    f"{current.name}, whose range is {current.range!r}; "
-                    f"declare it with the same range",
+                    f"this is {column.range} and holds the previous value of "
+                    f"{current.name}, which is {current.range}; give both "
+                    "one type",
                 )
                 continue
             wide, narrow = current.max_length, column.max_length
             if wide is not None and narrow is not None and narrow < wide:
                 yield Finding(
                     column,
-                    f"max_length {narrow} holds the previous value of "
-                    f"{current.name}, whose max_length is {wide}; the "
-                    f"longest values would be cut on the first change",
+                    f"this has room for {narrow} characters and holds the "
+                    f"previous value of {current.name}, which has room for "
+                    f"{wide}; the longest values would be cut",
                 )
 
 
@@ -1523,15 +692,14 @@ def v509(model: Model) -> Iterator[Finding]:
             if table.role is not None and not table.is_dimension:
                 yield Finding(
                     column,
-                    f"varda:previous_of on a {table.role}, whose rows are "
-                    f"not revised; a previous value belongs to a dimension",
+                    f"the rows of a {str(table.role).lower()} are not "
+                    "revised; a previous value belongs to a dimension",
                 )
             elif table.scd == "TYPE_0":
                 yield Finding(
                     column,
-                    f"varda:previous_of on {table.name}, which is TYPE_0 "
-                    f"and keeps every original value; nothing here has a "
-                    f"previous one",
+                    "a type 0 dimension never changes, so nothing has a "
+                    "previous value",
                 )
 
 
@@ -1560,65 +728,6 @@ _NOT_A_LEVEL = (
 )
 
 
-@RULES.rule("V601", "error", "Hierarchy levels name real columns")
-def v601(model: Model) -> Iterator[Finding]:
-    """Flag a level naming a column that does not exist.
-
-    The same check V203 makes of the grain, extended to the reference form.
-    A level that names nothing is silently dropped by every generator, so the
-    path a reader is offered is shorter than the one the model claims.
-
-    ``country_key.country_name`` has three ways to be wrong and each gets its
-    own message, because "not a column" would send a reader looking in the
-    wrong table.
-    """
-    for table in model.tables:
-        for hierarchy in table.hierarchies:
-            for level in hierarchy.levels:
-                if not level.spec.strip():
-                    continue  # V006: a level naming no column at all
-                message = _level_fault(table, level)
-                if message is None:
-                    continue
-                yield Finding(hierarchy, message)
-
-
-def _level_fault(table: Table, level: Level) -> str | None:
-    """Name what is wrong with one level, or ``None`` when it resolves."""
-    if level.is_reference:
-        return _reference_fault(table, level)
-    if level.column is None:
-        return f"level {level.spec!r} is not a column of {table.name}"
-    return None
-
-
-def _reference_fault(table: Table, level: Level) -> str | None:
-    """Name what is wrong with a level reaching through a foreign key."""
-    near, _, far = level.spec.partition(".")
-    if level.via is None:
-        return (
-            f"level {level.spec!r} reaches through {near!r}, "
-            f"which is not a column of {table.name}"
-        )
-    if level.via.role != "FOREIGN_KEY":
-        return (
-            f"level {level.spec!r} reaches through {near!r}, which is a "
-            f"{level.via.role or 'column with no role'}; only a FOREIGN_KEY "
-            "leads to another table"
-        )
-    if level.via.references is None or not level.via.references.name:
-        return (
-            f"level {level.spec!r} reaches through {near!r}, which names no "
-            "target; see V402"
-        )
-    if level.column is None:
-        return (
-            f"level {level.spec!r} names {far!r}, which is not a column of "
-            f"{level.via.references}"
-        )
-    return None
-
-
 @RULES.rule("V602", "error", "Hierarchy levels are distinct")
 def v602(model: Model) -> Iterator[Finding]:
     """Flag a column appearing twice in one hierarchy.
@@ -1633,7 +742,7 @@ def v602(model: Model) -> Iterator[Finding]:
                 if level in seen:
                     yield Finding(
                         hierarchy,
-                        f"level {level!r} appears more than once",
+                        f"the level {level} is in this hierarchy twice",
                     )
                 seen.add(level)
 
@@ -1648,40 +757,13 @@ def v603(model: Model) -> Iterator[Finding]:
     for table in model.tables:
         for hierarchy in table.hierarchies:
             if hierarchy.kind != HierarchyKind.LEVELS:
-                continue  # another kind has no levels; V608 says if it does
+                continue  # another kind has no levels
             if len(hierarchy.levels) >= HIERARCHY_MIN_LEVELS:
                 continue
             yield Finding(
                 hierarchy,
-                f"{len(hierarchy.levels)} level(s); a hierarchy needs at "
-                "least two, coarsest first",
+                "a hierarchy needs at least two levels, coarse to fine",
             )
-
-
-@RULES.rule("V604", "error", "Hierarchy names are unique within a table")
-def v604(model: Model) -> Iterator[Finding]:
-    """Flag two hierarchies on one table sharing a name.
-
-    A dimension carrying several paths is the normal case — a date dimension
-    has a calendar path and a week path — and the name is the only thing
-    telling a reader which one they are drilling. Two of them answering to
-    the same name makes the choice unresolvable.
-    """
-    for table in model.tables:
-        seen = set()
-        for hierarchy in table.hierarchies:
-            if not hierarchy.name:
-                yield Finding(
-                    table,
-                    "a hierarchy with no name; every path needs one",
-                )
-                continue
-            if hierarchy.name in seen:
-                yield Finding(
-                    table,
-                    f"two hierarchies named {hierarchy.name!r}",
-                )
-            seen.add(hierarchy.name)
 
 
 @RULES.rule(
@@ -1712,167 +794,38 @@ def v605(model: Model) -> Iterator[Finding]:
                         else "the dimension it points at"
                     )
                     message = (
-                        f"level {level.spec!r} is a foreign key, which reads "
-                        f"as an integer; name what it points at instead — "
-                        f"{level.spec}.<column of {target}>"
+                        f"the level {level.spec} is a key, which nobody can "
+                        "read; name what it points at instead, as in "
+                        f"{level.spec}.name, with an attribute of {target}"
                     )
                 else:
                     message = (
-                        f"level {level.spec!r} is named by a {column.role}, "
-                        "which a reader cannot drill; a level is an "
-                        "ATTRIBUTE or a NATURAL_KEY"
+                        f"the level {level.spec} is a "
+                        f"{str(column.role).lower().replace('_', ' ')}, "
+                        "which nobody can drill into; a level is an attribute "
+                        "or a natural key"
                     )
                 yield Finding(hierarchy, message)
-
-
-@RULES.rule("V606", "error", "Hierarchies belong to dimensions")
-def v606(model: Model) -> Iterator[Finding]:
-    """Flag a hierarchy on a fact or a bridge.
-
-    A drill path describes descriptive context, which is what a dimension
-    is. A fact is drilled *through* its dimensions, and a bridge exists to
-    resolve a many-to-many rather than to be navigated.
-
-    V104 is this check for the other table annotations.
-    """
-    for table in model.tables:
-        if table.role is None or table.is_dimension:
-            continue  # V101 reports a missing role
-        if not table.hierarchies:
-            continue
-        yield Finding(
-            table,
-            f"varda:hierarchies describes a DIMENSION, and {table.name} "
-            f"is a {table.role}",
-        )
-
-
-#: The column roles that cannot identify a level's members. A measure is a
-#: quantity rather than an identity, and a versioning column separates
-#: versions of one member rather than one member from another. Every other
-#: role identifies something: keys obviously, and an attribute whenever the
-#: modeler says it does.
-_NOT_A_KEY = frozenset({"MEASURE"}) | VERSIONING_ROLES
-
-
-def _key_owner(table: Table, level: Level) -> str:
-    """Name the table a level's declared key must be a column of.
-
-    The one the level's column came from. `column` and `key` describe one
-    level, so a level written `country_key.country_name` is named and
-    identified by DimCountry, and reporting DimCity would send a reader to
-    look for the key where it was never meant to be.
-    """
-    via = level.via
-    if level.is_reference and via is not None and via.references is not None:
-        return via.references.name or table.name
-    return table.name
-
-
-@RULES.rule("V607", "error", "A declared level key identifies")
-def v607(model: Model) -> Iterator[Finding]:
-    """Flag a level key naming a column that cannot identify one.
-
-    The key answers "which member", where the level's column answers "what
-    is it called". A key column that does not exist identifies nothing, and
-    one holding a measure or a version marker identifies the wrong thing.
-
-    A key is looked for in whichever table supplied the level's column, so a
-    level reached through a foreign key is keyed in the dimension it names
-    rather than in the near table.
-
-    Whether the columns are jointly unique is not checked, for the same
-    reason the grain sentence is not: it is a claim about data.
-    """
-    for table in model.tables:
-        for hierarchy in table.hierarchies:
-            for level in hierarchy.levels:
-                if level.key is None:
-                    continue
-                name = level.key.name
-                column = level.key.target
-                if column is None:
-                    yield Finding(
-                        hierarchy,
-                        f"level {level.spec!r} is keyed on {name!r}, "
-                        f"which is not a column of {_key_owner(table, level)}",
-                    )
-                elif column.role in _NOT_A_KEY:
-                    yield Finding(
-                        hierarchy,
-                        f"level {level.spec!r} is keyed on {name!r}, "
-                        f"which is a {column.role} and identifies no member",
-                    )
-
-
-#: The fields each kind of hierarchy uses beyond its name and description,
-#: and of those the ones it cannot do without. `levels` is V603's to ask
-#: for, which says how many.
-_USES: dict[HierarchyKind, frozenset[str]] = {
-    HierarchyKind.LEVELS: frozenset({"levels", "strict", "complete"}),
-    HierarchyKind.PARENT_CHILD: frozenset({"parent"}),
-    HierarchyKind.BRIDGED: frozenset(
-        {"bridge", "ancestor", "descendant", "depth"}
-    ),
-}
-_NEEDS: dict[HierarchyKind, tuple[str, ...]] = {
-    HierarchyKind.LEVELS: (),
-    HierarchyKind.PARENT_CHILD: ("parent",),
-    HierarchyKind.BRIDGED: ("bridge", "ancestor", "descendant"),
-}
-_SHARED = frozenset({"name", "description", "kind"})
-
-
-@RULES.rule("V608", "error", "A hierarchy carries the fields its kind uses")
-def v608(model: Model) -> Iterator[Finding]:
-    """Flag a hierarchy missing what its kind needs, or holding another's.
-
-    Each kind is read through its own fields and no other's, so a field
-    written for the wrong kind reaches no rule and no generator: a
-    parent-child path carrying `levels` would pass with drill steps nobody
-    drills, and `strict` on a bridge would claim something nothing checks.
-    A kind that is not one is V007's.
-    """
-    for table in model.tables:
-        for hierarchy in table.hierarchies:
-            kind = hierarchy.kind
-            if kind is None:
-                continue
-            for field in _NEEDS[kind]:
-                if field not in hierarchy.written:
-                    yield Finding(
-                        hierarchy,
-                        f"a {kind} hierarchy with no {field}; it says which "
-                        f"column holds the tree",
-                    )
-            stray = sorted(hierarchy.written - _SHARED - _USES[kind])
-            if stray:
-                yield Finding(
-                    hierarchy,
-                    f"{', '.join(stray)} on a {kind} hierarchy, which uses "
-                    f"{', '.join(sorted(_USES[kind]))}",
-                )
 
 
 def _into(ref: Ref[Column] | None, home: Table, what: str) -> str | None:
     """Say why a field does not name a foreign key into ``home``, if not."""
     if ref is None:
-        return None  # V608 reports it
+        return None
     column = ref.target
     if column is None:
         return f"{what} names {ref.name!r}, which is not a column there"
     if column.role != "FOREIGN_KEY":
-        role = column.role or "column with no role"
         return (
-            f"{what} names {ref.name!r}, a {role}; it must be a FOREIGN_KEY "
-            f"into {home.name}"
+            f"{what} names {ref.name!r}, which references nothing; it has to "
+            f"reference {home.name}"
         )
     target = column.references.target if column.references else None
     if target is not home:
         named = column.references.name if column.references else "nothing"
         return (
-            f"{what} names {ref.name!r}, which references {named}; it must "
-            f"reference {home.name}, the table the hierarchy is on"
+            f"{what} names {ref.name!r}, which references {named}; it has "
+            f"to reference {home.name}, the table the hierarchy is on"
         )
     return None
 
@@ -1902,7 +855,7 @@ def v609(model: Model) -> Iterator[Finding]:
 def v610(model: Model) -> Iterator[Finding]:
     """Flag a bridge that cannot hold this dimension's tree.
 
-    The bridge must be a BRIDGE, and its ancestor and descendant two
+    It has to be a bridge, and its ancestor and descendant two
     distinct foreign keys into the dimension the hierarchy is on. The depth,
     where declared, is a whole number of steps.
     """
@@ -1920,14 +873,13 @@ def _bridge_problems(hierarchy: Hierarchy) -> Iterator[str]:
     ref = hierarchy.bridge
     bridge = ref.target if ref is not None else None
     if ref is None:
-        return  # V608 reports it
+        return
     if bridge is None or not bridge.is_bridge:
-        what = "nothing" if bridge is None else f"a {bridge.role}"
-        yield f"bridge names {ref.name!r}, {what}; it must be a BRIDGE"
+        yield f"flattened_in names {ref.name!r}, which is no bridge"
         return
     for field, part in (
-        ("ancestor", hierarchy.ancestor),
-        ("descendant", hierarchy.descendant),
+        ("from", hierarchy.ancestor),
+        ("to", hierarchy.descendant),
     ):
         problem = _into(part, table, field)
         if problem is not None:
@@ -1935,7 +887,7 @@ def _bridge_problems(hierarchy: Hierarchy) -> Iterator[str]:
     up, down = hierarchy.ancestor, hierarchy.descendant
     same = up is not None and down is not None and up.target is down.target
     if same and up is not None and up.target is not None:
-        yield "ancestor and descendant name one column; they are two"
+        yield "from and to name one column; they are two"
     depth = hierarchy.depth
     if depth is None:
         return
@@ -1946,8 +898,8 @@ def _bridge_problems(hierarchy: Hierarchy) -> Iterator[str]:
         )
     elif analysis.storage(depth.target) != "integer":
         yield (
-            f"depth names {depth.name!r}, whose range is "
-            f"{depth.target.range!r}; a depth is a whole number of steps"
+            f"depth names {depth.name!r}, which is "
+            f"{depth.target.range}; a depth is a whole number of steps"
         )
 
 
@@ -1962,63 +914,6 @@ def _bridge_problems(hierarchy: Hierarchy) -> Iterator[str]:
 # -------------------------------------------------------------------------
 
 
-@RULES.rule("V701", "error", "Every measure declares its additivity")
-def v701(model: Model) -> Iterator[Finding]:
-    for table in model.tables:
-        for column in table.measures:
-            if column.additivity is None and not _declares(
-                column, "additivity"
-            ):
-                yield Finding(
-                    column,
-                    "no varda:additivity; a measure nobody has classified "
-                    "will be summed by someone",
-                )
-
-
-@RULES.rule("V702", "error", "Semi-additive measures name their exception")
-def v702(model: Model) -> Iterator[Finding]:
-    for table in model.tables:
-        for column in table.measures:
-            if column.additivity != "SEMI_ADDITIVE":
-                continue
-            if any(ref.name for ref in column.semi_additive_keys):
-                continue
-            yield Finding(
-                column,
-                "SEMI_ADDITIVE with no varda:semi_additive_over; name the "
-                "foreign key it may not be summed across",
-            )
-
-
-@RULES.rule("V703", "error", "The semi-additive exception is a real key")
-def v703(model: Model) -> Iterator[Finding]:
-    """Flag a semi-additive exception naming a column the fact does not have.
-
-    The failure this catches is silent by construction: a constraint that
-    names a non-existent dimension is a constraint that never fires, and it
-    looks exactly like one that does.
-    """
-    for table in model.tables:
-        keys = {c.name for c in table.foreign_keys}
-        found = ", ".join(sorted(keys)) or "none"
-        for column in table.measures:
-            seen: set[str] = set()
-            for over in (ref.name for ref in column.semi_additive_keys):
-                if over in seen:
-                    yield Finding(
-                        column,
-                        f"semi_additive_over names {over!r} twice",
-                    )
-                elif over and over not in keys:
-                    yield Finding(
-                        column,
-                        f"semi_additive_over names {over!r}, which is not a "
-                        f"foreign key of {table.name} (has: {found})",
-                    )
-                seen.add(over)
-
-
 @RULES.rule("V704", "error", "Measures live on facts and bridges")
 def v704(model: Model) -> Iterator[Finding]:
     """Flag a measure on a dimension.
@@ -2031,27 +926,9 @@ def v704(model: Model) -> Iterator[Finding]:
         for column in table.measures:
             yield Finding(
                 column,
-                "a measure on a dimension; give it role ATTRIBUTE, or move "
-                "it to a fact at the grain it is measured at",
+                "a dimension has no measures; make this an attribute, or "
+                "move it to a fact",
             )
-
-
-@RULES.rule("V705", "warning", "Every measure declares its unit")
-def v705(model: Model) -> Iterator[Finding]:
-    """Flag a measure with no unit.
-
-    Units are LinkML's own ``unit``, so this rule reads a native rather than
-    an annotation. A ``unit`` naming the measure in none of the ways a reader
-    would recognize counts as undeclared.
-    """
-    for table in model.tables:
-        for column in table.measures:
-            if not (column.unit or "").strip():
-                yield Finding(
-                    column,
-                    "no unit; two measures in different currencies "
-                    "add up cleanly and wrongly",
-                )
 
 
 @RULES.rule("V706", "warning", "A fact carries measures, or says it does not")
@@ -2061,8 +938,7 @@ def v706(model: Model) -> Iterator[Finding]:
             continue
         yield Finding(
             table,
-            "no measures; if that is deliberate, declare "
-            "varda:fact_type: FACTLESS",
+            "a fact without measures; add one, or say fact_type: factless",
         )
 
 
@@ -2075,24 +951,19 @@ def v707(model: Model) -> Iterator[Finding]:
     fire a dozen times on a small star and be switched off. This fires rarely
     and covers the case that costs money: a measure is the number somebody
     acts on, and a decimal one silently rounded is wrong in the way that
-    still looks like an answer.
+    still looks like an answer. How many digits a bare decimal keeps
+    differs per database.
     """
     for table in model.tables:
         for column in table.measures:
             if not column.parameterizes("precision"):
                 continue
-            missing = [
-                f"varda:{name}"
-                for name in ("precision", "scale")
-                if column.annotations.text(f"varda:{name}") is None
-            ]
-            if not missing:
+            if column.precision is not None and column.scale is not None:
                 continue
             yield Finding(
                 column,
-                f"no {' or '.join(missing)}; a bare NUMERIC is unconstrained "
-                f"on PostgreSQL and DECIMAL(18, 3) on DuckDB, so what this "
-                f"measure keeps depends on where it lands",
+                "say how many digits to keep, as in decimal(18,2), or use a "
+                "named type such as money",
             )
 
 
@@ -2102,7 +973,7 @@ def v707(model: Model) -> Iterator[Finding]:
     "A semi-additive aggregate belongs to a semi-additive measure",
 )
 def v708(model: Model) -> Iterator[Finding]:
-    """Flag `semi_additive_aggregate` where there is no exception to take.
+    """Flag an aggregate where there is no exception to take.
 
     On an additive measure it contradicts the additivity — a sum is what
     the measure takes everywhere — and on a non-additive one it reads as
@@ -2115,39 +986,11 @@ def v708(model: Model) -> Iterator[Finding]:
                 continue
             if column.additivity == "SEMI_ADDITIVE":
                 continue
-            what = column.additivity or (
-                "a measure with no additivity"
-                if column.is_measure
-                else f"a {column.role or 'column with no role'}"
-            )
             yield Finding(
                 column,
-                f"varda:semi_additive_aggregate on {what}; it says what a "
-                "SEMI_ADDITIVE measure takes in place of the sum",
+                "an aggregate says what a semi-additive measure takes in "
+                "place of the sum, and this one is not semi-additive",
             )
-
-
-@RULES.rule("V711", "error", "A table's default additivity is NON_ADDITIVE")
-def v711(model: Model) -> Iterator[Finding]:
-    """Refuse a default under which a forgotten measure would be summed.
-
-    A default classifies every measure that declares nothing, including one
-    added later by somebody who never thought about it. Under
-    `NON_ADDITIVE` that measure is refused a sum, which is noticed. Under
-    `ADDITIVE` a balance would be summed across time, and under
-    `SEMI_ADDITIVE` a ratio across everything else: the wrong number V701
-    exists to prevent. So only the one is applied.
-    """
-    for table in model.tables:
-        found = table.default_additivity
-        if found is None or found == Additivity.NON_ADDITIVE:
-            continue
-        yield Finding(
-            table,
-            f"varda:default_additivity is {found}; only NON_ADDITIVE may be "
-            "a default, because under any other a measure nobody classified "
-            f"would be summed. Declare {found} on each measure instead",
-        )
 
 
 @RULES.rule("V709", "error", "FIRST and LAST order by one dimension")
@@ -2157,51 +1000,19 @@ def v709(model: Model) -> Iterator[Finding]:
     The last balance across days is the balance on the last day. The last
     across days and scenarios has no meaning until somebody says which of
     the two orders, and the second one is a decision the model has not
-    made. MIN, MAX and AVERAGE need no order and are left alone.
+    made. A minimum, maximum and average need no order and are left alone.
     """
     for table in model.tables:
         for column in table.measures:
             chosen = column.semi_additive_aggregate
-            n = len(column.semi_additive_keys)
-            if chosen not in ORDERED_AGGREGATES or n <= 1:
+            over = len(column.semi_additive_keys)
+            if chosen not in ORDERED_AGGREGATES or over <= 1:
                 continue
             yield Finding(
                 column,
-                f"{chosen} across {n} dimensions; it takes one member by its "
-                "place in an order, so name one dimension, or take MIN, MAX "
-                "or AVERAGE",
+                "first and last need one dimension to go by; name one, or "
+                "take min, max or average",
             )
-
-
-@RULES.rule("V710", "warning", "A semi-additive measure says what it takes")
-def v710(model: Model) -> Iterator[Finding]:
-    """Flag a semi-additive measure that names no aggregate.
-
-    Knowing a balance must not be summed across days is half the answer.
-    Without the other half every consumer decides alone whether a month of
-    balances is the closing one or the average, and two reports answer one
-    question two ways. A warning, because a model that leaves it to the
-    reader is not wrong — only unfinished.
-    """
-    for table in model.tables:
-        for column in table.measures:
-            if column.additivity != "SEMI_ADDITIVE":
-                continue
-            if _declares(column, "semi_additive_aggregate"):
-                continue  # V002 if the value is not one of the enum's
-            yield Finding(
-                column,
-                "SEMI_ADDITIVE with no varda:semi_additive_aggregate; say "
-                "what it takes across "
-                f"{_keys_named(column)} instead of the sum: LAST, FIRST, "
-                "MIN, MAX or AVERAGE",
-            )
-
-
-def _keys_named(column: Column) -> str:
-    """Name a measure's semi-additive exception the way a message does."""
-    names = [ref.name for ref in column.semi_additive_keys if ref.name]
-    return ", ".join(names) or "its exception"
 
 
 # -------------------------------------------------------------------------
@@ -2235,28 +1046,28 @@ def _claim(names: list[str]) -> str:
 def _named_by(element: Table | Column) -> str:
     """Say where an element's physical name came from.
 
-    The realistic collision is not two identical `varda:physical_name`
-    declarations — it is one declared name meeting one derived from a class
-    or slot name. A message that only says "duplicate" sends a reader looking
-    for an annotation that is not there.
+    The realistic collision is not two identical `physical_name:` lines — it is
+    one declared name meeting one derived from a table's or column's own name.
+    A message that only says "duplicate" sends a reader looking for a line that
+    is not there.
     """
     if element.physical_declared:
-        return f"{element.name} (varda:physical_name)"
+        return f"{element.name} (physical_name)"
     return f"{element.name} (derived)"
 
 
 @RULES.rule("V801", "error", "Physical table names are unique")
 def v801(model: Model) -> Iterator[Finding]:
-    """Flag two classes that emit one table.
+    """Flag two tables with one name in the database.
 
     Everything is generated into one schema, so a physical name identifies a
-    table or it identifies nothing. Two classes sharing one emit two
+    table or it identifies nothing. Two tables sharing one emit two
     `CREATE TABLE` statements for the same name: the database refuses the
     second, and the model quietly describes a table the warehouse does not
     have.
 
-    It happens without anybody writing the same name twice. `DimCustomer`
-    and `Dim_Customer` both derive `dim_customer`.
+    It happens without anybody writing the same name twice: one derived name
+    meets a `physical_name:`.
     """
     claimed: dict[str, list[Table]] = {}
     for table in model.tables:
@@ -2266,13 +1077,11 @@ def v801(model: Model) -> Iterator[Finding]:
             continue
         who = " and ".join(_named_by(t) for t in tables)
         what = _claim([t.physical for t in tables])
-        # Reported against a class this model declares, where one of them
-        # is. A collision with an imported table is the local model's to
-        # fix — it chose the name that clashed — and naming the imported
-        # class instead would file the fault under the schema that was
-        # there first, where `--skip-imported` would then hide it. Both are
-        # named in the message either way, and a model in one file names
-        # the same class it always did.
+        # Reported against a table of this project, where one of them is. A
+        # collision with a shared table is this project's to fix — it chose
+        # the name that clashed — and naming the shared one instead would
+        # file the fault under the project that was there first, where
+        # `--skip-imported` would then hide it. Both are named either way.
         subject = next((t for t in tables if not t.is_imported), tables[0])
         yield Finding(
             subject,
@@ -2287,9 +1096,7 @@ def v802(model: Model) -> Iterator[Finding]:
     The same mistake a level down, and the same silence: the emitted
     `CREATE TABLE` carries the name twice and no database accepts it.
 
-    Checked over the induced columns, so a slot inherited from a parent
-    collides with a slot declared here exactly as it would if both were
-    written in the same class.
+    Checked over the keys and version columns varda adds as well.
     """
     for table in model.tables:
         claimed: dict[str, list[Column]] = {}
@@ -2307,126 +1114,11 @@ def v802(model: Model) -> Iterator[Finding]:
             )
 
 
-@RULES.rule("V803", "error", "Type facets are well formed")
-def v803(model: Model) -> Iterator[Finding]:
-    """Flag a type facet that cannot be emitted as written.
-
-    A facet parameterizes the SQL type — the 80 in `VARCHAR(80)`, the 18 and
-    the 2 in `NUMERIC(18, 2)` — so it belongs in the physical band with the
-    names, and it fails in the same silent way they do. `varda:max_length`
-    on a date parameterizes nothing and is dropped; a scale with no precision
-    has no DDL to become. Both leave a model that reads as though it stated
-    a width and generates output that never had one.
-    """
-    for table in model.tables:
-        for column in table.columns:
-            yield from _facet_faults(column)
-
-
-def _facet_faults(column: Column) -> Iterator[Finding]:
-    """Report every way one column's facets fail to describe a type."""
-    declared = {
-        name: value
-        for name in FACETS
-        if (value := column.annotations.text(f"varda:{name}")) is not None
-    }
-    for name, value in declared.items():
-        yield from _one_facet(column, name, value)
-
-    if "scale" in declared and "precision" not in declared:
-        yield Finding(
-            column,
-            "varda:scale with no varda:precision; there is no NUMERIC(, 2) "
-            "to emit, and the missing half would have to be invented",
-        )
-        return
-
-    precision, scale = column.precision, column.scale
-    if precision is not None and scale is not None and scale > precision:
-        yield Finding(
-            column,
-            f"varda:scale {scale} is larger than varda:precision "
-            f"{precision}; a column cannot keep more digits after the "
-            f"decimal point than it keeps in total",
-        )
-
-
-def _one_facet(column: Column, name: str, value: str) -> Iterator[Finding]:
-    """Check one facet against the range it parameterizes and its own bound.
-
-    Legality is the column's to answer, because it depends on the whole type
-    chain rather than on the name the slot happens to mention — see
-    :meth:`varda.model.Column.parameterizes`.
-    """
-    if not column.parameterizes(name):
-        legal = ", ".join(sorted(FACETS[name]))
-        resolved = " -> ".join(column.type_chain)
-        where = (
-            f"a {column.range} column"
-            if len(column.type_chain) == 1
-            else f"a {column.range} column ({resolved})"
-        )
-        yield Finding(
-            column,
-            f"varda:{name} on {where}, where it "
-            f"parameterizes nothing; legal on: {legal}",
-        )
-        return
-    parsed = {
-        "max_length": column.max_length,
-        "precision": column.precision,
-        "scale": column.scale,
-    }
-    if parsed[name] is None:
-        least = FACET_MINIMUM[name]
-        yield Finding(
-            column,
-            f"varda:{name} is {value!r}; expected a whole number "
-            f"of {least} or more",
-        )
-
-
-@RULES.rule("V804", "error", "Every range names a type the schema knows")
-def v804(model: Model) -> Iterator[Finding]:
-    """Flag a range that is not a type this schema can resolve.
-
-    LinkML does not object to a range naming nothing, and neither did
-    anything here: `range: intger` and `range: uuid` both passed `varda
-    check` with no findings and then stopped `varda generate` with a
-    GenerationError. A model that validates and cannot be generated from is
-    the worst of the two answers, because the first one is the one people
-    trust.
-
-    Checked against the schema's own types rather than against the SQL
-    generator's table, and the difference is deliberate. `curie` is a real
-    LinkML type that Varda has no column type for; that is one generator's
-    limit, reported by that generator, and an extension emitting something
-    other than DDL may well handle it. A range naming nothing is wrong for
-    everybody.
-
-    An enum is a range too, stored as its codes, so long as it has codes. An
-    enum with no permissible values — one LinkML fills from a query, say —
-    gives a column nothing to hold and nothing to check it against.
-    """
-    types = model.declared_types
-    classes = model.declared_classes
-    enums = model.declared_enums
-    for table in model.tables:
-        for column in table.columns:
-            rng = column.range
-            if rng in types or (column.enum and column.enum.values):
-                continue
-            yield Finding(
-                column,
-                f"range {rng!r} {_range_is(rng, classes, enums)}",
-            )
-
-
-@RULES.rule("V805", "error", "An enum column is wide enough for its codes")
+@RULES.rule("V805", "error", "A column of codes is wide enough for them")
 def v805(model: Model) -> Iterator[Finding]:
-    """Flag a declared width that a code of the column's enum overruns.
+    """Flag a declared width that a code of the column's list overruns.
 
-    An enum column is as wide as its longest code unless the model says
+    A column of codes is as wide as its longest code unless the model says
     otherwise, and saying otherwise is allowed: a column may be sized for
     the codes a list will grow into. Sized below one it holds already, it
     is a column the `CHECK` beside it permits a value the type refuses —
@@ -2442,10 +1134,10 @@ def v805(model: Model) -> Iterator[Finding]:
             if long:
                 yield Finding(
                     column,
-                    f"varda:max_length is {width}, and {column.range} has "
-                    f"codes longer than that: {', '.join(map(repr, long))}. "
-                    f"Make it at least {max(map(len, long))}, or leave it "
-                    f"out to size the column by its longest code",
+                    f"there is room for {width} characters, and "
+                    f"{column.range} has longer codes: "
+                    f"{', '.join(map(repr, long))}. Make it at least "
+                    f"{max(map(len, long))}, or leave the width out",
                 )
 
 
@@ -2453,7 +1145,7 @@ def v805(model: Model) -> Iterator[Finding]:
 def v806(model: Model) -> Iterator[Finding]:
     """Flag a bound that cannot become a `CHECK`.
 
-    A bound that is not a number, `maximum_value: ten`, and a minimum above
+    A bound that is not a number, `maximum: ten`, and a minimum above
     the maximum, which no row satisfies: either would be a constraint
     nothing can be loaded under, or one silently left out.
     """
@@ -2462,8 +1154,8 @@ def v806(model: Model) -> Iterator[Finding]:
             if not analysis.numeric(column):
                 continue  # V807's
             given = {
-                "minimum_value": column.minimum_value,
-                "maximum_value": column.maximum_value,
+                "minimum": column.minimum_value,
+                "maximum": column.maximum_value,
             }
             read = {k: analysis.number(v) for k, v in given.items()}
             for key, value in given.items():
@@ -2473,13 +1165,12 @@ def v806(model: Model) -> Iterator[Finding]:
                         f"{key} is {value!r}, which is not a number; a "
                         f"{column.range} column is bounded by numbers",
                     )
-            low, high = read["minimum_value"], read["maximum_value"]
+            low, high = read["minimum"], read["maximum"]
             if low is not None and high is not None and low > high:
                 yield Finding(
                     column,
-                    f"minimum_value {analysis.spelled(low)} is above "
-                    f"maximum_value {analysis.spelled(high)}; no value "
-                    "satisfies both",
+                    f"the minimum, {analysis.spelled(low)}, is above the "
+                    f"maximum, {analysis.spelled(high)}",
                 )
 
 
@@ -2487,139 +1178,53 @@ def v806(model: Model) -> Iterator[Finding]:
 def v807(model: Model) -> Iterator[Finding]:
     """Say which bounds appear in no generated file.
 
-    LinkML allows a bound on any range, and Varda checks them on numbers
-    only. On text the order is the database's collation, so one `CHECK`
-    accepts different values on two engines; a date's literal is spelled
-    differently on each. Said, because a bound the model states and no file
-    carries reads as one being kept.
+    Varda checks bounds on numbers only. On text the order is the database's
+    collation, so one `CHECK` accepts different values on two engines; a date's
+    literal is spelled differently on each. Said, because a bound the model
+    states and no file carries reads as one being kept.
     """
     for table in model.tables:
         for column in table.columns:
             if analysis.numeric(column):
                 continue
-            declared = [
-                k
-                for k in ("minimum_value", "maximum_value")
-                if getattr(column, k) is not None
-            ]
-            if declared:
+            bounds = (column.minimum_value, column.maximum_value)
+            if any(b is not None for b in bounds):
                 yield Finding(
-                    column,
-                    f"{' and '.join(declared)} on a {column.range} column "
-                    "appears in no generated file; Varda checks bounds on "
-                    "numbers only",
+                    column, "only a number can have a minimum and a maximum"
                 )
 
 
 # ---------------------------------------------------------------------------
-# V9xx — binding to an ontology
+# V9xx — what the model means, in the vocabulary
+#
+# These read the vocabularies pinned under `vocabulary: pinned:`, and are
+# silent when none is. Each looks at what stands after `means:`: of a
+# table, of a column, and of the code lists columns hold and their codes.
 # ---------------------------------------------------------------------------
 
 
-@RULES.rule("V909", "warning", "What is not bound to the ontology says why")
-def v909(model: Model) -> Iterator[Finding]:
-    """Flag a table or column that neither means a term nor says why not.
-
-    Binding a model is a job done table by table, and without this nobody
-    can tell the column that was left on purpose from the one that was
-    forgotten. Bound means a `class_uri` or `slot_uri`, any mapping, or a
-    code list whose codes mean terms. Not bound is fine once
-    `varda:unbound` gives the reason — `TECHNICAL`, `PENDING`, `EXTERNAL`
-    or `OUT_OF_SCOPE` — and the binding report can then show it as a
-    decision rather than a gap.
-
-    Silent unless `varda.toml` has a `[bind]` table, so a model that binds
-    nothing meets nothing new. `[bind] require` says how far it reaches:
-    `tables` (the default), `columns`, or `off`. Surrogate keys, durable
-    keys and versioning columns are a star's machinery and are never asked,
-    and a table's reason covers its columns.
-
-    Bound and marked unbound at once is reported at either level: one of
-    the two is out of date, and a reader cannot tell which.
-    """
-    settings = model.registry.bind
-    if settings is None or settings.require == "off":
-        return
-    columns = settings.require == "columns"
-    for table in model.tables:
-        yield from _unbound(
-            table,
-            bound=bind.table_bound(table),
-            asked=True,
-            what="what each row is",
-            slot="class_uri",
-        )
-        for column in table.columns:
-            asked = columns and bind.column_asked(column)
-            yield from _unbound(
-                column,
-                bound=bind.column_bound(column),
-                asked=asked,
-                what="what it holds",
-                slot="slot_uri",
-            )
-
-
-def _unbound(
-    element: Table | Column,
-    *,
-    bound: bool,
-    asked: bool,
-    what: str,
-    slot: str,
-) -> Iterator[Finding]:
-    """Report one element for V909: a contradiction, or a missing reason."""
-    if bound and element.unbound is not None:
-        target = (
-            element.uri
-            or next((iri for _, iri in element.mappings.items()), None)
-            or "the terms its codes mean"
-        )
-        yield Finding(
-            element,
-            f"bound to {target} and marked varda:unbound "
-            f"{element.unbound}; remove whichever is out of date",
-        )
-    elif asked and not bound and element.unbound is None:
-        yield Finding(
-            element,
-            f"bound to nothing: give it a {slot} or a mapping to {what}, "
-            "or say why not with varda:unbound (TECHNICAL, PENDING, "
-            "EXTERNAL or OUT_OF_SCOPE)",
-        )
-
-
-# --- against the pinned ontology ------------------------------------------
-#
-# V901 to V908 and V910 read the digests `[bind] ontologies` pins, and are
-# silent when it pins none. Each looks at what the model binds — a table's
-# `class_uri`, a column's `slot_uri`, the mappings of both, and the code
-# lists columns hold: an enum's `enum_uri` and each value's `meaning` —
-# read as written, never as LinkML would mint them.
-
-
 def _found(pinned: bind.Pinned, bound: bind.Bound) -> Mapping[str, Any] | None:
-    """Find the digest entity a binding names, or ``None``."""
+    """Find what a term is in the vocabulary, or ``None``."""
     if bound.iri is None:
         return None
     found = pinned.find(bound.iri)
     return None if found is None else found[1]
 
 
-@RULES.rule("V901", "error", "A bound IRI is in the pinned ontology")
+@RULES.rule("V901", "error", "A term is in the vocabulary")
 def v901(model: Model) -> Iterator[Finding]:
-    """Flag an IRI that neither a pinned digest nor a standard vocabulary has.
+    """Flag a term that neither a pinned nor a standard vocabulary has.
 
-    The ontology is somebody else's, and it moves: a steward renames a
-    property, and a column bound to the old IRI now means nothing. Pinned
-    digests keep a renamed or retired entity with its replacement, so an
-    IRI missing from them is usually a typo, or a term not yet made. The
-    message guesses from the name, the way a reviewer would.
+    The vocabulary is somebody else's, and it moves: a steward renames a
+    property, and a column that names the old one now means nothing. A
+    release keeps a renamed or retired term with its replacement, so one
+    that is missing is usually a typo, or a term not yet made. The message
+    guesses from the name, the way a reviewer would.
 
-    `[bind] standard` names the vocabularies bound to without a digest —
-    `rdfs:label` means what it means — and their IRIs are accepted as they
-    are. A prefix the model never declared is reported here too: the IRI
-    resolves to nothing at all.
+    `standard:` names the vocabularies used without a release of theirs —
+    `rdfs:label` means what it means — and their terms are accepted as they
+    are. A prefix nobody declared is reported here too: the term stands for
+    nothing at all.
     """
     pinned = model.registry.pinned
     if pinned is None:
@@ -2630,7 +1235,7 @@ def v901(model: Model) -> Iterator[Finding]:
             prefix = bound.written.partition(":")[0]
             yield Finding(
                 bound.element,
-                f"{bound.said}: the model declares no prefix {prefix}",
+                f"{bound.said}: nothing says what {prefix} stands for",
             )
             continue
         if pinned.is_standard(bound.iri) or pinned.find(bound.iri):
@@ -2638,9 +1243,9 @@ def v901(model: Model) -> Iterator[Finding]:
         if not pinned.is_own(bound.iri):
             yield Finding(
                 bound.element,
-                f"{bound.said} is in none of the pinned digests ({labels}); "
-                "if it is a standard vocabulary's, name that vocabulary "
-                "under [bind] standard",
+                f"{bound.said} is in none of the vocabularies in use "
+                f"({labels}); if it is from a standard vocabulary, name that "
+                "under vocabulary: standard: in varda.yaml",
             )
             continue
         guess = pinned.like(bound.iri)
@@ -2651,41 +1256,45 @@ def v901(model: Model) -> Iterator[Finding]:
         )
         yield Finding(
             bound.element,
-            f"{bound.said} is not in the pinned ontology ({labels}){hint}",
+            f"{bound.said} is not in the vocabulary ({labels}){hint}",
         )
 
 
-#: What each slot names, and how a message says so.
+#: What each part of a model means, and how a message says so.
 _EXPECTED: Mapping[str, tuple[frozenset[str], str]] = {
-    "class_uri": (frozenset({"class"}), "a class"),
-    "slot_uri": (bind.PROPERTY_KINDS, "a property"),
-    "enum_uri": (frozenset({"term", "group"}), "a term"),
-    "meaning": (frozenset({"term", "individual"}), "a term"),
+    "table": (frozenset({"class"}), "a kind of thing"),
+    "column": (bind.PROPERTY_KINDS, "a property"),
+    "codes": (frozenset({"term", "group"}), "a term"),
+    "code": (frozenset({"term", "individual"}), "a term"),
 }
 
 _KIND_NAMES: Mapping[str, str] = {
     "term": "a term",
-    "class": "a class",
-    "object": "an object property",
-    "datatype": "a datatype property",
-    "annotation": "an annotation property",
+    "class": "a kind of thing",
+    "object": "a relation",
+    "datatype": "a property",
+    "annotation": "a remark",
     "property": "a property",
     "individual": "an individual",
     "group": "a group of terms",
 }
 
 
-@RULES.rule("V902", "error", "A binding names the right kind of thing")
+@RULES.rule(
+    "V902",
+    "error",
+    "What a table means is a kind of thing, a column a property",
+)
 def v902(model: Model) -> Iterator[Finding]:
-    """Flag a class where a property is needed, or a term where a class is.
+    """Flag a kind of thing where a property is needed, and the reverse.
 
-    A `class_uri` says what each row is, so it names a class. A `slot_uri`
-    says what a column holds, so it names a property. A code list's
-    `enum_uri` names the term whose kinds the codes are, and each code's
-    `meaning` names one of them. A term is not a class — `acme:shipment`
-    is the word, `acmeo:Shipment` the class that models it — and the
-    message names that class where the ontology has one. A mapping may name
-    anything.
+    `means:` of a table says what each row is, so it names a kind of thing
+    (in RDF: a class). That of a column says what it holds, so it names a
+    property, and that of a dimension reference a relation. A code list
+    names the term whose kinds the codes are, and each code one of them. A
+    term is not a class — `acme:shipment` is the word, `acmeo:Shipment` the
+    class that models it — and the message names that class where the
+    vocabulary has one. What is only `close:` or `related:` may be anything.
     """
     pinned = model.registry.pinned
     if pinned is None:
@@ -2711,17 +1320,12 @@ def _kind_hint(
 ) -> str:
     """Say what to write instead of a binding of the wrong kind."""
     models = [pinned.label(c) for c in entity.get("classes", [])]
-    if bound.kind == "class_uri" and models:
+    if bound.kind == "table" and models:
+        return f"; the kind of thing it names is {' or '.join(models)}"
+    if bound.kind == "column":
         return (
-            f"; the class that models it is {' or '.join(models)}, or map "
-            "the table to the term with exact_mappings"
-        )
-    if bound.kind == "class_uri":
-        return "; map the table to it with exact_mappings instead"
-    if bound.kind == "slot_uri":
-        return (
-            "; a column holds a property's values: name the property, or "
-            "map the column to it with a mapping"
+            "; a dimension needs a relation and a column a property, such as "
+            '"has carrier"'
         )
     return ""
 
@@ -2729,7 +1333,7 @@ def _kind_hint(
 def _property(
     model: Model, pinned: bind.Pinned, column: Column
 ) -> tuple[str, Mapping[str, Any]] | None:
-    """Find the property a column's `slot_uri` names, if a digest has it."""
+    """Find the property a column means, if the vocabulary has it."""
     iri = model.expand(column.uri) if column.uri else None
     found = pinned.find(iri) if iri else None
     if iri is None or found is None:
@@ -2740,7 +1344,7 @@ def _property(
 
 
 def _class(model: Model, pinned: bind.Pinned, table: Table) -> str | None:
-    """Find the class a table's `class_uri` names, if a digest has it."""
+    """Find the class a table means, if the vocabulary has it."""
     iri = model.expand(table.uri) if table.uri else None
     return iri if iri and pinned.kind(iri) == "class" else None
 
@@ -2749,9 +1353,9 @@ def _class(model: Model, pinned: bind.Pinned, table: Table) -> str | None:
 def v903(model: Model) -> Iterator[Finding]:
     """Flag a property whose domain does not include the table's class.
 
-    `has shipper` applies to shipments. A column bound to it in a table of
-    carriers says carriers have shippers, which the ontology does not say;
-    usually the column is in the wrong table, or bound to the wrong
+    `has shipper` applies to shipments. A column that means it in a table
+    of carriers says carriers have shippers, which the vocabulary does not
+    say; usually the column is in the wrong table, or means another
     property. The table's class counts with every class above it, so a
     property of parties applies to a table of shippers.
     """
@@ -2778,20 +1382,18 @@ def v903(model: Model) -> Iterator[Finding]:
                 )
 
 
-@RULES.rule(
-    "V904", "warning", "A foreign key is bound to a property that links rows"
-)
+@RULES.rule("V904", "warning", "A dimension reference means a relation")
 def v904(model: Model) -> Iterator[Finding]:
-    """Flag a foreign key bound to anything but a link to the rows it joins.
+    """Flag a foreign key that means anything but a link to the rows it joins.
 
-    A foreign key links a row to a row of another table, which is what an
-    object property says: `has shipper` from a shipment to a party. Its
+    A foreign key links a row to a row of another table, which is what a
+    relation says: `has shipper` from a shipment to a party. Its
     range should hold the referenced table's rows — the table's class or a
     class above it.
 
     A range narrower than the referenced table is fine and said nothing
     about: a role-playing dimension holds every party, and `has shipper`
-    reaches only the shippers among them. A foreign key bound to a datatype
+    reaches only the shippers among them. A foreign key that means a plain
     property is V905's.
     """
     pinned = model.registry.pinned
@@ -2810,8 +1412,8 @@ def v904(model: Model) -> Iterator[Finding]:
                 yield Finding(
                     column,
                     f"{pinned.label(prop)} is "
-                    f"{_KIND_NAMES.get(str(kind), str(kind))}; a foreign key "
-                    "links rows, so it is bound to an object property",
+                    f"{_KIND_NAMES.get(str(kind), str(kind))}; a dimension "
+                    "reference links rows, so it means a relation",
                 )
                 continue
             ref = column.references
@@ -2851,13 +1453,13 @@ def _fits(column: Column, rng: Iterable[str]) -> bool:
 @RULES.rule(
     "V905",
     "error",
-    "A key bound to a value reaches it through the target's natural key",
+    "A key that means a value reaches it through a natural key",
 )
 def v905(model: Model) -> Iterator[Finding]:
-    """Flag a foreign key bound to a datatype property it cannot reach.
+    """Flag a foreign key that means a value it cannot reach.
 
     `ship_date_key` is a foreign key into the calendar, and what it means
-    is a date: `acmeo:shipDate`, a datatype property. That holds when the
+    is a date: `acmeo:shipDate`, a property. That holds when the
     date is reached through the key — the calendar's natural key holds the
     date itself. A target with no natural key, or one holding another kind
     of value, leaves the property's value nowhere in the data.
@@ -2874,7 +1476,7 @@ def v905(model: Model) -> Iterator[Finding]:
             ref = column.references
             target = ref.target if ref is not None else None
             if target is None:
-                continue  # V402's
+                continue
             keys = target.natural_keys
             rng = entity.get("range", [])
             if len(keys) == 1 and (not rng or _fits(keys[0], rng)):
@@ -2894,20 +1496,17 @@ def v905(model: Model) -> Iterator[Finding]:
             )
 
 
-@RULES.rule(
-    "V906", "error", "A value column is bound to a property of its values"
-)
+@RULES.rule("V906", "error", "A column means a property of its kind of value")
 def v906(model: Model) -> Iterator[Finding]:
-    """Flag a column of values bound to a link, or to another kind of value.
+    """Flag a column of values that means a link, or another kind of value.
 
-    An object property links things; a column that is not a foreign key
-    holds values. `shipper_name` bound to `has shipper` says the name is
+    A relation links things; a column that is not a foreign key holds
+    values. `shipper_name` that means `has shipper` says the name is
     the shipper. A column of codes is the exception — its codes name
     things — and so is never reported here.
 
-    A datatype property's range says what kind of value it holds: a
-    string column bound to a date property holds something else than the
-    ontology says.
+    A property's range says what kind of value it holds: a text column
+    that means a date holds something else than the vocabulary says.
     """
     pinned = model.registry.pinned
     if pinned is None:
@@ -2926,9 +1525,9 @@ def v906(model: Model) -> Iterator[Finding]:
                 yield Finding(
                     column,
                     f"{pinned.label(prop)} links to things, and "
-                    f"{column.name} holds values: make it a foreign key to "
-                    "the dimension of those things, a code list of them, or "
-                    "bind it to a datatype property",
+                    f"{column.name} holds values: reference the dimension of "
+                    "those things, use a code list of them, or name a "
+                    "property",
                 )
             elif kind == "datatype" and rng and not _fits(column, rng):
                 held = ", ".join(r.removeprefix(bind.XSD) for r in rng)
@@ -2939,12 +1538,12 @@ def v906(model: Model) -> Iterator[Finding]:
                 )
 
 
-@RULES.rule("V907", "error", "Nothing is bound to a retired term")
+@RULES.rule("V907", "error", "No retired term is used")
 def v907(model: Model) -> Iterator[Finding]:
-    """Flag a binding to a deprecated or withdrawn term, class or property.
+    """Flag a deprecated or withdrawn term, class or property.
 
-    The steward's decision, arriving with the pinned digest: the term is no
-    longer to be used, and the digest says what replaced it and why. A
+    The steward's decision, arriving with a release: the term is no longer
+    to be used, and the release says what replaced it and why. A
     renamed one is the same thing under a new IRI, so switching changes
     nothing the data means; the message says which.
     """
@@ -2972,49 +1571,37 @@ def v907(model: Model) -> Iterator[Finding]:
         yield Finding(bound.element, message)
 
 
-@RULES.rule("V908", "warning", "A code list agrees with the ontology")
+@RULES.rule("V908", "warning", "A code list agrees with the vocabulary")
 def v908(model: Model) -> Iterator[Finding]:
-    """Flag codes the ontology does not give, and codes the list lacks.
+    """Flag codes the vocabulary does not give, and codes the list lacks.
 
-    A code list's `enum_uri` names a term, and its codes are the codes of
-    the terms below it: each value's `meaning` is one of them, and its text
-    that term's code. A list `varda bind enums` wrote agrees by
-    construction until the digest moves on; a hand-written one is held to
-    the same. Where `[bind.enums]` names the list's code system, codes in
-    other systems do not count.
+    A code list that means a term holds the codes of the terms below it,
+    and each code means one of those. A list `varda bind enums` wrote agrees
+    until the vocabulary moves on; a hand-written one is held to the same.
+    Where terms have codes in several systems, the list is in the one most
+    of its codes are from.
 
     Or it names a group of terms, and its codes are its members' codes,
     as `varda bind enums` writes them from a group.
 
-    Terms below with no code in the ontology are not asked for: the
-    ontology's own checks say whether they should have one.
+    Terms below with no code in the vocabulary are not asked for: the
+    vocabulary's own checks say whether they should have one.
     """
     pinned = model.registry.pinned
-    settings = model.registry.bind
-    if pinned is None or settings is None:
+    if pinned is None:
         return
-    systems = {c.name: c.system for c in settings.enums}
     for enum, column in bind.code_lists(model):
         term = model.expand(enum.uri) if enum.uri else None
         found = pinned.find(term) if term else None
         if term is None or found is None:
             continue
-        digest, entity = found
+        entity = found[1]
         if (
             entity.get("kind") not in {"term", "group"}
             or entity.get("status") in bind.RETIRED
         ):
             continue  # V902's or V907's
-        written = systems.get(enum.name)
-        system = digest.expand(written) if written else None
-        yield from _codes_against(
-            model,
-            pinned=pinned,
-            enum=enum,
-            column=column,
-            term=term,
-            system=system,
-        )
+        yield from _codes_against(model, pinned, enum, column, term)
 
 
 def _codes_of(entity: Mapping[str, Any], system: str | None) -> list[str]:
@@ -3025,16 +1612,15 @@ def _codes_of(entity: Mapping[str, Any], system: str | None) -> list[str]:
     ]
 
 
-def _codes_against(  # noqa: PLR0913 — the one call site names them all
+def _codes_against(
     model: Model,
-    *,
     pinned: bind.Pinned,
     enum: Enumeration,
     column: Column,
     term: str,
-    system: str | None,
 ) -> Iterator[Finding]:
     """Compare one code list with the codes its term or group gives."""
+    system = pinned.code_system(term, {v.text for v in enum.values})
     group = pinned.kind(term) == "group"
     below = set(pinned.members(term) if group else pinned.below(term))
     where = "in" if group else "below"
@@ -3044,8 +1630,8 @@ def _codes_against(  # noqa: PLR0913 — the one call site names them all
         if value.meaning is None:
             yield Finding(
                 column,
-                f"{lead}{value.text} means no term; give it the meaning of "
-                f"the term {where} {pinned.curie(term)} it stands for",
+                f"{lead}{value.text} means no term; add means: with the "
+                f"term {where} {pinned.curie(term)} it stands for",
             )
             continue
         meaning = model.expand(value.meaning)
@@ -3080,11 +1666,11 @@ def _codes_against(  # noqa: PLR0913 — the one call site names them all
             )
 
 
-@RULES.rule("V910", "info", "A binding to a draft term is said")
+@RULES.rule("V910", "info", "A draft term is said")
 def v910(model: Model) -> Iterator[Finding]:
-    """Note a binding to a term, class or property still in draft.
+    """Note a term, class or property still in draft.
 
-    Not wrong — a draft is how a term is proposed, and binding data to it
+    Not wrong — a draft is how a term is proposed, and naming it in a model
     is often why — but it may still change, and whoever reads the model
     should know the meaning is not settled.
     """
@@ -3095,23 +1681,6 @@ def v910(model: Model) -> Iterator[Finding]:
         entity = _found(pinned, bound)
         if entity is not None and entity.get("status") == "draft":
             yield Finding(
-                bound.element, f"{bound.said} is still a draft in the ontology"
+                bound.element,
+                f"{bound.said} is still a draft in the vocabulary",
             )
-
-
-def _range_is(rng: str, classes: frozenset[str], enums: frozenset[str]) -> str:
-    """Say what a range turned out to be, and what to do about it."""
-    if rng in classes:
-        return (
-            "names a class, not a type; a column pointing at another table "
-            "is a FOREIGN_KEY whose target is varda:references"
-        )
-    if rng in enums:
-        return (
-            "names an enum with no permissible values; a column ranged on "
-            "an enum holds one of its codes, and this one lists none"
-        )
-    return (
-        "names no type in this schema. `uuid` is Varda's and needs "
-        "`imports: - varda`; anything else is a typo or a type to declare"
-    )

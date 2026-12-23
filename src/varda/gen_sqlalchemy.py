@@ -66,7 +66,7 @@ if TYPE_CHECKING:
     from .snapshot import Column, Enumeration, Hierarchy, Level, Model, Table
     from .vocabulary import Target, Vocabulary
 
-#: LinkML range to the SQLAlchemy type that renders it. The keys are
+#: Kind of value to the SQLAlchemy type that renders it. The keys are
 #: :data:`varda.gen_sql.TYPES`'s keys and a test says so, because two lists of
 #: the ranges Varda knows are two answers to one question.
 #:
@@ -467,7 +467,7 @@ def _hierarchies(table: Table) -> list[dict[str, object]]:
 def _hierarchy(hierarchy: Hierarchy) -> dict[str, object]:
     """Render one drill path as the fields its kind uses, by name.
 
-    Each kind its own fields and no other's, as the profile declares them,
+    Each kind its own fields and no other's, as the format declares them,
     so a consumer dispatches on `kind` and reads what it finds. Every table
     and column is named physically; a level reached through a foreign key
     keeps its two-part shape, `country_key.country_name`, in physical

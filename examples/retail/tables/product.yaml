@@ -1,0 +1,17 @@
+dimension: Product
+description: A sellable item.
+scd_type: 1
+natural_key: sku
+attributes:
+  sku: text(20)
+  product_name: text(120)
+  brand: text(60)
+  category: text(60)
+  prior_category:
+    type: text(60)
+    description: >-
+      The category this product was in before it was last reassigned, so a sales
+      report can group by either. Null for a product never reassigned.
+    previous_of: category
+hierarchies:
+  merchandise: category > brand > sku

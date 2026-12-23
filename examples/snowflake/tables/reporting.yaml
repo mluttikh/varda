@@ -1,0 +1,15 @@
+bridge: Reporting
+description: >-
+  The reporting line flattened: a row for every manager and everyone below them,
+  at any depth, and one for each salesperson and themselves.
+grain: one row per salesperson per manager above them, themselves included
+grain_columns: [manager, employee]
+dimensions:
+  manager: Employee
+  employee: Employee
+attributes:
+  depth:
+    type: integer
+    description: >-
+      Steps from the manager down to the salesperson; 0 for themselves.
+    required: true

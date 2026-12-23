@@ -64,7 +64,7 @@ class Determines:
 class PeriodNonEmpty:
     """Every row's period holds at least one instant.
 
-    The period is closed at ``start`` and open at ``end``, as the profile
+    The period is closed at ``start`` and open at ``end``, as the format
     defines a version's, so it is empty when ``end`` is not after ``start``.
     A null ``end`` is open and never empty.
     """

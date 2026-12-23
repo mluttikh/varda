@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from .ext import Context
     from .snapshot import Column, Model, Table
 
-#: LinkML range to SQL type, as PostgreSQL spells it. Deliberately a closed
+#: Kind of value to SQL type, as PostgreSQL spells it. Deliberately a closed
 #: table with no fallback: an unmapped range raises rather than quietly
 #: becoming TEXT, because a column silently typed as text is a bug that
 #: surfaces years later as a comparison that does not do what it looks like.

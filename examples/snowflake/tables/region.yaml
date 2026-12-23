@@ -1,0 +1,11 @@
+dimension: Region
+description: >-
+  A region within a country. Snowflaked: the country is a reference rather than
+  a repeated column, so renaming a country is one update.
+scd_type: 1
+natural_key: region_code
+attributes:
+  region_code: text(10)
+  region_name: text(60)
+dimensions:
+  country: Country

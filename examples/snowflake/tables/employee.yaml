@@ -1,0 +1,22 @@
+dimension: Employee
+description: >-
+  A salesperson, and who they report to. The line is as deep as the organization
+  is, so it is no fixed set of levels: each row names its manager, and the
+  Reporting bridge holds the same tree flattened, so that "every sale in this
+  manager's organization" is one join.
+scd_type: 1
+natural_key: employee_number
+attributes:
+  employee_number: text(10)
+  employee_name: text(120)
+dimensions:
+  manager:
+    to: Employee
+    description: The salesperson's manager; null for the head of sales.
+    required: false
+hierarchies:
+  reporting_line: {tree: manager, description: Who each salesperson reports to.}
+  organization:
+    tree: organization
+    flattened_in: {bridge: Reporting, from: manager, to: employee, depth: depth}
+    description: Everyone each manager is responsible for, at any depth.
