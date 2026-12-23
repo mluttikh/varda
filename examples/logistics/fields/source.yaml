@@ -1,0 +1,24 @@
+# Where the rows come from. The name of this file is the name in a table:
+#
+#   source: {system: TMS, refreshed: hourly}
+
+title: Source
+help: Which system fills a table, and how often.
+
+table:
+  system:
+    title: Source system
+    help: The system the rows come from.
+    show: badge
+    choices:
+      TMS: Transport management system
+      WMS: Warehouse management system
+      CRM: Customer system
+      Generated: Made in the warehouse itself
+  refreshed:
+    title: Refreshed
+    help: How often new rows arrive.
+    choices:
+      hourly: Every hour
+      daily: Every night
+      yearly: Once a year

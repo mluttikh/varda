@@ -1,0 +1,10 @@
+dimension: TransportMode
+description: The means by which a shipment is moved.
+scd_type: 1
+natural_key: transport_mode_code
+means: acmeo:TransportMode
+attributes:
+  transport_mode_code: TransportModeCode
+  transport_mode_name: {type: text(40), means: rdfs:label, required: true}
+examples:
+  - {transport_mode_code: SEA, transport_mode_name: Sea transport}

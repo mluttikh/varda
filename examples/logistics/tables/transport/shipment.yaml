@@ -1,0 +1,61 @@
+fact: Shipment
+description: A shipment handed to a carrier.
+fact_type: transaction
+grain: one row per shipment
+grain_columns: [shipment_number]
+means: acmeo:Shipment
+also_called: [consignment]
+source: {refreshed: hourly}
+dimensions:
+  shipped_date: {to: Date, means: acmeo:shippedOn}
+  shipper: {to: Party, means: acmeo:hasShipper}
+  consignee: {to: Party, means: acmeo:hasConsignee}
+  carrier: {to: Carrier, means: acmeo:hasCarrier}
+  transport_mode: {to: TransportMode, means: acmeo:usesTransportMode}
+degenerate_dimensions:
+  shipment_number:
+    type: code
+    description: Acme's number for the shipment.
+    means: dcterms:identifier
+  tracking_number:
+    type: text(30)
+    description: The carrier's number, for following the shipment.
+    means: acmeo:trackingNumber
+    required: true
+  direction:
+    type: ShipmentDirectionCode
+    description: Whether the shipment comes in, goes out, or comes back.
+    required: true
+measures:
+  unit_count:
+    type: integer
+    unit: {symbol: units, ucum_code: "{unit}"}
+    additivity: additive
+    description: How many shipping units the shipment contains.
+    means: {related: acmeo:containsUnit}
+  total_gross_weight_kg:
+    type: weight
+    additivity: additive
+    description: The gross weight of all the shipment's units together.
+    means: {close: acmeo:grossWeight}
+examples:
+  - shipped_date: 2026-03-31
+    shipper: Van Dijk Flowers
+    consignee: Nordlys Interiør
+    carrier: North Sea Lines
+    transport_mode: SEA
+    shipment_number: S-26-000417
+    tracking_number: NSEA0099182
+    direction: OUT
+    unit_count: 6
+    total_gross_weight_kg: 4210.5
+  - shipped_date: 2026-03-31
+    shipper: Nordlys Interiør
+    consignee: Van Dijk Flowers
+    carrier: Rhine Road Freight
+    transport_mode: ROAD
+    shipment_number: S-26-000418
+    tracking_number: ACMR5510034
+    direction: RET
+    unit_count: 1
+    total_gross_weight_kg: 312

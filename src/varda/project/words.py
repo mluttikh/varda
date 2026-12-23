@@ -1,0 +1,186 @@
+"""Saying what the model holds: the term for it, and what the term means."""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Any
+
+from varda.snapshot import Additivity, Column, ColumnRole, Table
+
+from . import fields
+
+if TYPE_CHECKING:
+    from varda.snapshot import Model
+
+_SPLIT = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+
+KIND = {"DIMENSION": "Dimension", "FACT": "Fact", "BRIDGE": "Bridge"}
+GRADE = {
+    "is": "",
+    "exact": "",
+    "close": "close to",
+    "related": "related to",
+    "narrow": "wider than",
+    "broad": "a kind of",
+    "unqualified": "see",
+}
+AGGREGATE = {
+    "LAST": "take the last value there",
+    "FIRST": "take the first value there",
+    "MIN": "take the minimum there",
+    "MAX": "take the maximum there",
+    "AVERAGE": "take the average there",
+}
+UNBOUND = {
+    "TECHNICAL": "Technical: it has no meaning outside the database.",
+    "PENDING": "Wanted: the vocabulary has no term for this yet.",
+    "EXTERNAL": "Means something that is defined elsewhere.",
+    "OUT_OF_SCOPE": "Outside the vocabulary, on purpose.",
+}
+
+
+def spoken(name: str) -> str:
+    """Write a name as words: ``StorageLocation`` as "Storage location"."""
+    words = _SPLIT.sub(" ", name).replace("_", " ").split()
+    text = " ".join(
+        w if w.isupper() and len(w) > 1 else w.lower() for w in words
+    )
+    return text[:1].upper() + text[1:]
+
+
+def title(element: Table | Column) -> str:
+    """Say what people call a table or a column."""
+    if element.title:
+        return element.title
+    name = element.name
+    if isinstance(element, Column):
+        if element.references is not None:
+            name = name.removesuffix("_key")
+        if element.unit:
+            # The unit is shown beside the name wherever it matters.
+            name = name.removesuffix(f"_{element.unit.lower()}")
+    return spoken(name)
+
+
+def within(element: Table | Column) -> str:
+    """Name an element in the middle of a sentence: "SKU description"."""
+    return " ".join(
+        word if word[1:] != word[1:].lower() else word.lower()
+        for word in title(element).split()
+    )
+
+
+def sentence(text: str) -> str:
+    """Start with a capital and end with a full stop."""
+    text = " ".join(text.split())
+    if not text:
+        return ""
+    text = text[:1].upper() + text[1:]
+    return text if text[-1] in ".!?" else f"{text}."
+
+
+def listed(names: list[str], word: str = "and") -> str:
+    """Join names as a sentence does."""
+    if len(names) < 2:  # noqa: PLR2004
+        return "".join(names)
+    return f"{', '.join(names[:-1])} {word} {names[-1]}"
+
+
+def choice(name: str, value: object) -> tuple[str, str]:
+    """Give a choice of one of varda's own table fields: its term, its help.
+
+    From the field's own declaration, so the site and the form explain a
+    periodic snapshot in the same words.
+    """
+    declared = fields.core()["table"][name]
+    key = str(value).removeprefix("TYPE_").lower()
+    return declared.labels.get(key, key), declared.choices.get(key, "")
+
+
+def kind_of_value(column: Column) -> str:
+    """Name a column's type, with its size: ``Decimal (18,2)``."""
+    if column.enum is not None:
+        return f"One of {len(column.enum.values)} codes"
+    names = dict(fields.DATATYPES.values())
+    label = names.get(column.range, column.range)
+    if column.range == "string" and column.max_length is not None:
+        return f"{label} ({column.max_length})"
+    if column.range == "decimal" and column.precision is not None:
+        return f"{label} ({column.precision},{column.scale or 0})"
+    return label
+
+
+def held(written: str) -> str:
+    """Name a type as it is written: ``text(12)`` as ``Text (12)``."""
+    found = fields.DATATYPE.fullmatch(written)
+    if found is None:
+        return written
+    base, *sizes = found.groups()
+    label = fields.DATATYPES.get(base, ("", base))[1]
+    size = ",".join(s for s in sizes if s)
+    return f"{label} ({size})" if size else label
+
+
+def limits(column: Column) -> str:
+    """Say between which values a number lies."""
+    low, high = column.minimum_value, column.maximum_value
+    if low is not None and high is not None:
+        return f"{low} to {high}"
+    if low is not None:
+        return f"minimum {low}"
+    return f"maximum {high}" if high is not None else ""
+
+
+def sums(column: Column) -> tuple[str, str, str]:
+    """Say over what a measure sums: how it looks, the term, and what it is."""
+    if column.additivity == Additivity.ADDITIVE:
+        return "yes", "Additive", "Sum over every dimension."
+    if column.additivity == Additivity.SEMI_ADDITIVE:
+        over = [
+            within(r.target) if r.target else r.name
+            for r in column.semi_additive_keys
+        ]
+        take = AGGREGATE.get(str(column.semi_additive_aggregate), "")
+        tail = f"; {take}" if take else ""
+        said = f"Do not sum over {listed(over) or 'some dimensions'}{tail}."
+        return "partly", "Semi-additive", said
+    if column.additivity == Additivity.NON_ADDITIVE:
+        return "no", "Non-additive", "Never sum."
+    return "unsaid", "Additivity unknown", "Nobody said over what it sums."
+
+
+def is_machinery(column: Column) -> bool:
+    """Say whether a column is there for the database, not for a reader."""
+    return column.role in {ColumnRole.SURROGATE_KEY, ColumnRole.DURABLE_KEY}
+
+
+def meanings(model: Model, element: Any) -> list[dict[str, str]]:
+    """Read what an element means: each term with its name and definition."""
+    pinned = model.registry.pinned
+    written = [("is", element.uri)] if element.uri else []
+    written += list(element.mappings.items())
+    out = []
+    for grade, term in written:
+        iri = model.expand(term) or term
+        entry = {
+            "grade": GRADE[grade],
+            "curie": term,
+            "iri": iri,
+            "name": term.partition(":")[2] or term,
+            "definition": "",
+            "page": "",
+            "status": "",
+            "kind": "",
+        }
+        found = pinned.find(iri) if pinned is not None else None
+        if found is not None:
+            digest, entity = found
+            page = entity.get("page")
+            entry["name"] = digest.text(entity.get("name")) or entry["name"]
+            entry["definition"] = digest.text(entity.get("definition"))
+            entry["status"] = str(entity.get("status") or "")
+            entry["kind"] = str(entity.get("kind") or "")
+            if page and digest.site:
+                entry["page"] = f"{digest.site}{page}"
+        out.append(entry)
+    return out

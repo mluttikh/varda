@@ -1,0 +1,32 @@
+fact: ShipmentUnit
+description: A physical unit (pallet, container, parcel) in a shipment.
+fact_type: transaction
+grain: one row per shipping unit in a shipment
+grain_columns: [shipment_number, unit_sequence]
+means: acmeo:ShippingUnit
+dimensions:
+  shipping_unit_type: ShippingUnitType
+degenerate_dimensions:
+  shipment_number:
+    type: code
+    description: The shipment this unit travels in.
+    means: {related: acmeo:containsUnit}
+  unit_sequence:
+    type: integer
+    description: The unit's number within its shipment, from 1.
+    minimum: 1
+measures:
+  gross_weight_kg:
+    type: weight
+    additivity: additive
+    description: The unit's weight with its goods and packaging.
+    means: acmeo:grossWeight
+examples:
+  - shipping_unit_type: EUR
+    shipment_number: S-26-000417
+    unit_sequence: 1
+    gross_weight_kg: 702.5
+  - shipping_unit_type: EUR
+    shipment_number: S-26-000417
+    unit_sequence: 2
+    gross_weight_kg: 698

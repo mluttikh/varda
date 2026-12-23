@@ -15,7 +15,7 @@ import pathlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from . import _linkml
+from . import _linkml, project
 from .ext import (
     Context,
     Issue,
@@ -56,6 +56,9 @@ def load(path: str | pathlib.Path, registry: Registry | None = None) -> Model:
     caller happens to be running.
     """
     source = pathlib.Path(path)
+    if project.is_project(source):
+        # A project's settings are its own `varda.yaml`, never a `varda.toml`.
+        return project.load(source).final
     if registry is None:
         registry = Registry.discover(source.parent)
     return _linkml.read(source, registry)
@@ -105,6 +108,8 @@ def check(
             issues.append(
                 _issue(rule, finding, overrides.get(rule.code, rule.severity))
             )
+    if model.project is not None:
+        issues = project.reword(model, issues)
     return Report(
         model=model,
         issues=tuple(issues),

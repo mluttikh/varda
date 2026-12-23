@@ -1,0 +1,1315 @@
+// The editor's page. No build step and no library: one state object, one
+// function that draws the form from it, and one that asks the server what the
+// file would be. Typing changes the state; only a change of shape redraws.
+(() => {
+  "use strict";
+  const token = document.body.dataset.token;
+  const $ = (id) => document.getElementById(id);
+  const view = $("view");
+
+  // --- small things --------------------------------------------------------
+
+  const h = (tag, props = {}, ...kids) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+      else if (key === "class") node.className = value;
+      else if (key === "value") node.value = value;
+      else if (value === true) node.setAttribute(key, "");
+      else node.setAttribute(key, value);
+    }
+    if (tag === "input") {
+      // A column called "Code" or "Number" is no login and no credit card.
+      for (const [key, value] of [["autocomplete", "off"], ["data-1p-ignore", ""], ["data-lpignore", "true"], ["data-bwignore", ""]]) {
+        node.setAttribute(key, value);
+      }
+    }
+    node.append(...kids.flat(3).filter((kid) => kid !== null && kid !== undefined && kid !== false));
+    return node;
+  };
+
+  const ask = async (path, body) => {
+    const answer = await fetch(path, {
+      method: body ? "POST" : "GET",
+      headers: { "X-Varda-Token": token, "Content-Type": "application/json" },
+      body: body && JSON.stringify(body),
+    });
+    const found = await answer.json();
+    if (!answer.ok) throw Object.assign(new Error(found.error), { status: answer.status });
+    return found;
+  };
+
+  const empty = (value) =>
+    value === undefined || value === null || value === "" ||
+    (typeof value === "object" && !Object.keys(value).length);
+
+  // People write words; files hold names. These two go back and forth, as
+  // the site does when it shows a name.
+  const spoken = (name) => {
+    const words = name.replace(/([a-z0-9])(?=[A-Z])/g, "$1 ").replace(/_/g, " ").split(/\s+/).filter(Boolean);
+    const text = words
+      .map((w) => (w.length > 1 && w === w.toUpperCase() && w !== w.toLowerCase() ? w : w.toLowerCase()))
+      .join(" ");
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  };
+  const plain = (text) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, " ").trim();
+  const snake = (text) => plain(text).toLowerCase().replace(/ /g, "_").replace(/^(?=\d)/, "n");
+  const pascal = (text) =>
+    plain(text).split(" ").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join("").replace(/^(?=\d)/, "N");
+  const fileOf = (name) => name.replace(/([a-z0-9])(?=[A-Z])/g, "$1_").toLowerCase();
+
+  const KINDS = ["dimension", "fact", "bridge", "codes"];
+  const SECTIONS = { dimensions: "link", degenerate_dimensions: "column", attributes: "column", measures: "measure", values: "value" };
+  const KIND_NAMES = { fact: "Fact", dimension: "Dimension", bridge: "Bridge", codes: "Code list", folder: "Folder" };
+  const FOLDER = "_folder.yaml";
+
+  // --- state ---------------------------------------------------------------
+
+  let P = null; // the project, as the server describes it
+  let S = null; // the file being edited
+  const stored = new WeakSet(); // entries the file already had
+  const opened = new WeakSet(); // entries shown open
+  let tab = "page";
+  let here = location.hash; // where we are, to go back to
+
+  const load = async () => {
+    P = await ask("/api/project");
+    $("home").textContent = P.title;
+    document.title = P.title;
+  };
+  const kindOf = (data) => KINDS.find((k) => k in data);
+  const ownSection = () => P.columns[kindOf(S.data)] || "attributes"; // where its own columns are
+  const folderAt = (path) => P.folders.find((f) => f.path === path) || P.folders.find((f) => !f.path);
+  const above = (path) => folderAt(path.split("/").slice(0, -1).join("/"));
+  const folderOf = (file) => file.split("/").slice(1, -1).join("/");
+  const remember = (key, value) => { try { localStorage.setItem(`varda-${key}`, JSON.stringify(value)); } catch { /* private window */ } };
+  const recall = (key, usual) => { try { return JSON.parse(localStorage.getItem(`varda-${key}`)) ?? usual; } catch { return usual; } };
+
+  // --- the overview --------------------------------------------------------
+
+  // A folder is one way to look at the tables. Who owns them and what fills
+  // them are others, so the overview can be turned to each.
+  const ways = () => [
+    ...(P.folders.length > 1 ? [["folder", "Folder"]] : []), ["kind", "Table type"],
+    ...P.shown.map((f) => [f.key, f.title])];
+
+  const inGroups = (way) => {
+    const order = { fact: 0, dimension: 1, bridge: 2 };
+    const tables = [...P.tables].sort((a, b) => order[a.kind] - order[b.kind] || a.title.localeCompare(b.title));
+    if (way === "kind") {
+      return [["fact", "Facts"], ["dimension", "Dimensions"], ["bridge", "Bridges"]]
+        .map(([kind, title]) => ({ title, tables: tables.filter((t) => t.kind === kind) }));
+    }
+    if (way === "folder") {
+      const [root, ...rest] = P.folders;
+      return [...rest.map((f) => ({ title: f.title, folder: f, tables: tables.filter((t) => t.folder === f.path) })),
+        { title: "In no folder", tables: tables.filter((t) => t.folder === root.path) }];
+    }
+    const [group, name] = way.split(".");
+    const field = P.groups.find((g) => g.name === group).table.find((f) => f.name === name);
+    const values = [...new Set([...field.choices.map(([v]) => v), ...tables.flatMap((t) => t.shown[way] || []).sort()])];
+    return [...values.map((v) => ({ title: v, about: field.choices.find(([c]) => c === v)?.[2], tables: tables.filter((t) => t.shown[way]?.includes(v)) })),
+      { title: `No ${field.title.toLowerCase()}`, tables: tables.filter((t) => !t.shown[way]) }];
+  };
+
+  const home = () => {
+    S = null;
+    bar();
+    const facts = P.tables.filter((t) => t.kind !== "dimension")
+      .sort((a, b) => a.folder.localeCompare(b.folder) || a.title.localeCompare(b.title));
+    const used = new Set(facts.flatMap((f) => f.links));
+    const dims = P.tables.filter((t) => t.kind === "dimension" && used.has(t.name));
+    const known = ways();
+    const way = known.find(([w]) => w === recall("way", ""))?.[0] || known[0][0];
+    const card = (t) =>
+      h("li", { class: "card" },
+        h("a", { href: `#/${t.file}` }, t.title),
+        h("p", {}, t.description),
+        h("ul", { class: "badges" },
+          t.kind && way !== "kind" ? h("li", {}, h("span", { class: `chip ${t.kind}` }, KIND_NAMES[t.kind])) : null,
+          P.shown.filter((f) => t.shown?.[f.key] && f.key !== way).map((f) =>
+            h("li", {}, h("span", { class: "badge" }, h("span", {}, f.title), ` ${t.shown[f.key].join(", ")}`))),
+          t.draft ? h("li", {}, h("span", { class: "tag wanted" }, "Draft")) : null,
+          t.open ? h("li", {}, h("span", { class: `tag ${t.draft ? "" : "wanted"}` }, `${t.open} to do`)) : null));
+    const section = ({ title, folder, about, tables }) =>
+      tables.length || folder ? h("section", {},
+        h("div", { class: "head" }, h("h2", {}, title),
+          folder && h("a", { href: `#/tables/${folder.path}/${FOLDER}`, "aria-label": `Edit the folder ${title}` }, "Edit folder")),
+        folder?.description || about ? h("p", { class: "muted" }, folder?.description || about) : null,
+        tables.length ? h("ul", { class: "cards" }, tables.map(card)) : h("p", { class: "muted" }, "No tables yet.")) : null;
+    const matrix = facts.length && dims.length
+      ? h("section", {},
+          h("h2", {}, "Bus matrix"),
+          h("div", { class: "scroll" },
+            h("table", { class: "matrix" },
+              h("thead", {}, h("tr", {}, h("td"),
+                dims.map((d) => h("th", { scope: "col" }, h("span", {}, h("a", { href: `#/${d.file}` }, d.title)))))),
+              h("tbody", {}, facts.map((f) =>
+                h("tr", {},
+                  h("th", { scope: "row" }, h("a", { href: `#/${f.file}` }, f.title)),
+                  dims.map((d) => {
+                    const n = f.links.filter((l) => l === d.name).length;
+                    return h("td", {}, n
+                      ? h("span", { class: "dot", title: `${f.title} by ${d.title}` }, n > 1 ? String(n) : "")
+                      : "");
+                  })))))))
+      : null;
+    view.replaceChildren(
+      h("div", { class: "home" },
+        h("header", {},
+          h("h1", {}, P.title),
+          h("div", { class: "make" },
+            [["fact", "New fact"], ["dimension", "New dimension"], ["bridge", "New bridge"], ["codes", "New code list"], ["folder", "New folder"]]
+              .map(([kind, label]) => h("button", { onclick: () => go(`#/new/${kind}`) }, label)),
+            h("a", { class: "aside", href: "#/requirements" }, "Required fields"))),
+        P.broken.length
+          ? h("section", {}, h("h2", {}, "Files with a mistake"),
+              h("ul", {}, P.broken.map((b) => h("li", {}, h("code", {}, `${b.file}:${b.line}`), ` ${b.message}`))))
+          : null,
+        matrix,
+        h("div", { class: "ways" }, h("span", { id: "by" }, "Group tables by"),
+          h("div", { class: "chips", role: "group", "aria-labelledby": "by" }, known.map(([w, label]) =>
+            h("button", { "aria-pressed": String(w === way), onclick: () => { remember("way", w); home(); } }, label)))),
+        inGroups(way).map(section),
+        P.codes.length ? section({ title: "Code lists", tables: P.codes }) : null));
+  };
+
+  // --- opening, previewing, saving -----------------------------------------
+
+  const start = (more) => ({ file: null, hash: null, dirty: false, isNew: false, findings: [], suggestions: {}, gaps: [], folder: "", ...more });
+
+  const open = async (file) => {
+    const now = here;
+    const found = await ask(`/api/table?file=${encodeURIComponent(file)}`);
+    if (here !== now) return; // somebody went on before it came
+    if (!found.readable) {
+      notice(`${file} cannot be read as it is. Correct it in a text editor first; varda check says what is wrong.`);
+      home();
+      return;
+    }
+    const kind = file.endsWith(`/${FOLDER}`) ? "folder" : kindOf(found.data);
+    S = start({ kind, file, data: found.data, hash: found.hash, folder: kind === "codes" ? "" : folderOf(file) });
+    keep();
+    if (found.comments) {
+      notice("This file has comments between its lines. Saving here keeps the one at the top and drops the others.");
+    }
+    draw();
+    preview();
+  };
+
+  const make = (kind) => {
+    const data = kind === "folder" ? {} : { [kind]: "" };
+    for (const [part, section] of [["fact", "dimensions"], ["dimension", "attributes"], ["bridge", "dimensions"], ["codes", "values"]]) {
+      if (kind === part) data[section] = [];
+    }
+    S = start({ kind, data, isNew: true });
+    draw();
+    preview();
+    view.querySelector(".form input")?.focus();
+  };
+
+  // A folder without a file of its own is there because a table is in it.
+  const describe = async (file) => {
+    const found = P.folders.find((f) => f.path === folderOf(file));
+    if (!found) throw new Error(`there is no folder ${folderOf(file)}`);
+    S = start({ kind: "folder", data: { title: found.title }, folder: found.path });
+    draw();
+    preview();
+  };
+
+  const requirements = () => {
+    S = start({ kind: "requirements", file: "varda.yaml", data: structuredClone(P.asked.said), hash: P.asked.hash });
+    draw();
+    preview();
+  };
+
+  const keep = () => {
+    if (!KINDS.includes(S.kind)) return;
+    for (const section of Object.keys(SECTIONS)) {
+      for (const pair of S.data[section] || []) stored.add(pair);
+    }
+  };
+
+  const target = () => {
+    if (S.kind === "folder") return S.file || `tables/${S.folder || snake(S.data.title || "") || "new_folder"}/${FOLDER}`;
+    const own = S.file ? S.file.split("/").pop() : `${fileOf(S.data[S.kind] || "") || "new_table"}.yaml`;
+    return S.kind === "codes" ? `codes/${own}` : ["tables", S.folder, own].filter(Boolean).join("/");
+  };
+
+  // Redrawing while a click or a choice is under way would take the button
+  // or the list from under it, so a redraw waits until that is over.
+  let pressed = false;
+  let waiting = 0;
+  const later = (wait = 0) => {
+    clearTimeout(waiting);
+    waiting = setTimeout(() => (pressed ? later(50) : S && draw()), wait);
+  };
+  addEventListener("pointerdown", () => { pressed = true; }, true);
+  for (const over of ["click", "pointercancel"]) addEventListener(over, () => { pressed = false; }, true);
+  addEventListener("pointerup", () => setTimeout(() => { pressed = false; }, 30), true);
+
+  let timer = 0;
+  let asked = 0;
+  const touch = () => {
+    S.dirty = true;
+    bar();
+    clearTimeout(timer);
+    timer = setTimeout(preview, 250);
+  };
+
+  const preview = async () => {
+    if (!S) return;
+    const now = ++asked;
+    if (KINDS.includes(S.kind) && !S.data[S.kind]) { // nothing to say about it yet
+      S.findings = [];
+      show({ html: "", text: "" });
+      paint();
+      bar();
+      return;
+    }
+    const mine = S;
+    let found;
+    try {
+      found = S.kind === "requirements"
+        ? await ask("/api/requirements", { said: S.data })
+        : await ask("/api/preview", { file: target(), data: S.data });
+    } catch (error) {
+      if (now === asked) notice(error.message);
+      return;
+    }
+    if (now !== asked || S !== mine) return;
+    S.findings = found.findings;
+    S.suggestions = found.suggestions || {};
+    S.gaps = found.gaps || [];
+    show(found);
+    paint();
+    bar();
+    nudge();
+  };
+
+  // One unfinished table stops what is generated for all of them, which
+  // nobody expects who only saved it to go on later.
+  const nudge = () => {
+    if (!S.saved || S.dirty || S.nudged || S.data.draft || !KINDS.includes(S.kind) || S.kind === "codes") return;
+    const n = S.findings.filter((f) => f.missing && f.severity === "error").length;
+    if (!n) return;
+    S.nudged = true;
+    notice(`Saved. ${n} required ${n > 1 ? "fields are" : "field is"} still empty, and until then nothing is generated for any table.`,
+      h("button", { onclick: () => { S.data.draft = true; touch(); draw(); save(); } }, "Mark it as a draft"));
+  };
+
+  const show = (found) => {
+    const frame = $("page");
+    const at = frame.contentWindow?.scrollY || 0;
+    frame.onload = () => frame.contentWindow.scrollTo(0, at);
+    frame.srcdoc = found.html || "<p style='font:14px system-ui;padding:24px;color:gray'>Give it a name, and its page appears here.</p>";
+    $("text").textContent = found.text;
+    $("gaps").replaceChildren(gaps());
+  };
+
+  // What asking for a field does to the tables there are already.
+  const gaps = () => {
+    const say = (g) => [
+      g.draft ? h("p", {}, h("span", { class: "tag" }, "Draft"), " Nothing is generated for it yet.") : null,
+      g.required.length ? h("p", {}, h("span", { class: "tag wanted" }, `${g.required.length} required`), " ",
+        [...new Set(g.required.map((p) => p.split(".").pop().replace(/_/g, " ")))].join(", ")) : null,
+      g.recommended ? h("p", {}, h("span", { class: "tag" }, `${g.recommended} recommended`)) : null];
+    if (!S.gaps.length) return h("p", { class: "muted" }, "Nothing is missing: every table has what is asked.");
+    return h("div", {},
+      h("p", { class: "muted" }, "With these settings, this is still to fill in. Nothing is generated while a required field is empty, except in a draft."),
+      h("ul", { class: "gaps" }, S.gaps.map((g) => h("li", {}, h("a", { href: `#/${g.file}` }, g.title), say(g)))));
+  };
+
+  const save = async () => {
+    if (S.kind === "folder" ? S.isNew && !S.data.title : S.kind !== "requirements" && !S.data[S.kind]) {
+      notice("Give it a name first.");
+      return;
+    }
+    const to = target();
+    const mine = S;
+    try {
+      const found = S.kind === "requirements"
+        ? await ask("/api/requirements/save", { said: S.data, hash: S.hash })
+        : await ask("/api/save", { file: to, data: S.data, hash: S.hash, was: S.file && S.file !== to ? S.file : null });
+      const placed = S.kind !== "requirements" && S.file !== found.file;
+      Object.assign(S, { hash: found.hash, file: found.file, dirty: false, isNew: false, saved: true });
+      keep();
+      notice("");
+      await load();
+      if (S !== mine) return;
+      if (placed) {
+        here = `#/${found.file}`;
+        history.replaceState(null, "", here);
+      }
+      draw();
+      preview();
+    } catch (error) {
+      if (error.status === 409) {
+        notice(error.message, h("button", { onclick: () => { notice(""); S.dirty = false; route(); } }, "Open it again"));
+      } else notice(error.message);
+    }
+  };
+
+  const notice = (message, ...buttons) => {
+    $("notice").hidden = !message;
+    $("notice").replaceChildren(message, ...buttons);
+  };
+
+  const bar = () => {
+    const wrong = S ? S.findings.filter((f) => f.severity !== "info") : [];
+    $("save").hidden = !S;
+    $("save").disabled = !S?.dirty;
+    $("status").textContent = !S ? "" : S.dirty ? "Not saved yet" : S.saved ? "Saved" : "";
+    $("todo").hidden = !wrong.length;
+    const gone = (level) => wrong.filter((f) => f.missing && f.severity === level).length;
+    const rest = wrong.filter((f) => !f.missing).length;
+    $("todo").textContent = [rest && `${rest} to correct`, gone("error") && `${gone("error")} required`,
+      gone("warning") && `${gone("warning")} recommended`].filter(Boolean).join(", ");
+  };
+
+  // --- findings, beside what they are about --------------------------------
+
+  const paint = () => {
+    view.querySelectorAll(".finding, .count").forEach((node) => node.remove());
+    view.querySelectorAll(".level.missing").forEach((node) => node.classList.remove("missing"));
+    const places = new Map([...view.querySelectorAll("[data-path]")].map((n) => [n.dataset.path, n]));
+    for (const finding of S.findings) {
+      const path = [...finding.path];
+      while (path.length && !places.has(path.join("."))) path.pop(); // to what is around it
+      const place = places.get(path.join("."));
+      if (!place) {
+        // About the table as a whole, so before everything else.
+        view.querySelector(".form > .kind").after(h("p", { class: `finding ${finding.severity}` }, finding.message));
+        continue;
+      }
+      const look = finding.missing ? "" : finding.severity;
+      // Beside its own field, what is missing needs no more words than the
+      // one that says how much it is asked for.
+      const level = finding.missing && place.dataset.path === finding.path.join(".") && place.querySelector(".level");
+      if (level) level.classList.add("missing");
+      else place.append(h("p", { class: `finding ${look}` }, finding.message));
+      place.closest("details.more:not([open])")?.setAttribute("open", "");
+      const card = place.closest(".entry");
+      if (card && finding.severity !== "info") {
+        const line = card.querySelector("summary");
+        const badge = line.querySelector(".count") || line.appendChild(h("span", { class: "count" }, "0"));
+        badge.textContent = Number(badge.textContent) + 1;
+        if (look) badge.classList.add(look);
+      }
+    }
+    view.querySelectorAll(".suggest").forEach((slot) => {
+      const found = S.suggestions[slot.dataset.for];
+      const term = found && P.terms.find((t) => t.curie === found.term);
+      slot.replaceChildren(...(term
+        ? [`Perhaps ${found.grade === "close" ? "close to " : ""}“${term.name}”: ${found.why}. `,
+           h("button", { class: "plain", onclick: () => slot.use(found) }, "Use it")]
+        : []));
+    });
+  };
+
+  const toFirst = () => {
+    const first = view.querySelector(".finding.error, .finding.warning") || view.querySelector(".level.required.missing")
+      || view.querySelector(".level.missing, .finding");
+    if (!first) return;
+    for (let at = first.closest("details"); at; at = at.parentElement.closest("details")) at.open = true;
+    first.scrollIntoView({ block: "center", behavior: "smooth" });
+    first.closest("[data-path]")?.querySelector("input, select, textarea, button")?.focus({ preventScroll: true });
+  };
+
+  // --- fields --------------------------------------------------------------
+  //
+  // Each kind of field is one function of where its value lives: `get` reads
+  // it, `set` writes it and says the file changed.
+
+  let ids = 0;
+
+  // The label is the term a modeler knows. What it means is one click away,
+  // and stays open for whoever wants to read along.
+  const explained = new Set(recall("help", []));
+  const about = (key, title, text) => {
+    if (!text) return [null, null];
+    const words = h("p", { class: "help", id: `h${++ids}`, hidden: !explained.has(key) }, text);
+    // Tab goes from field to field; F1 in a field does what the button does.
+    const ask = h("button", { type: "button", class: "ask", tabindex: -1, title: "Explain (F1)", "aria-label": `What is ${title}?`, "aria-controls": words.id,
+      "aria-expanded": String(explained.has(key)), onclick: () => {
+        words.hidden = !words.hidden;
+        ask.setAttribute("aria-expanded", String(!words.hidden));
+        explained[words.hidden ? "delete" : "add"](key);
+        remember("help", [...explained]);
+      } }, "?");
+    return [ask, words];
+  };
+
+  // How much a field is asked for here, as the folder and the project say.
+  const SEMI = { not_additive_over: "required", aggregate: "recommended" };
+  const levelOf = (path) => {
+    if (!KINDS.includes(S.kind)) return "";
+    if (path[0] === "measures" && SEMI[path[2]]) return SEMI[path[2]];
+    const levels = folderAt(S.folder).levels[S.kind];
+    return levels[(path[0] in SECTIONS ? [path[0], ...path.slice(2)] : path).join(".")] || "";
+  };
+  const mark = (level) =>
+    level && level !== "optional" ? h("span", { class: `level ${level}` }, level) : null;
+
+  const titled = (field) => ({ ...field, ...field.on?.[S.kind] });
+  const box = (declared, path, control) => {
+    const field = titled(declared);
+    const id = control.id || control.querySelector?.("input, select, textarea")?.id;
+    const [ask, words] = about(`${path[0] in SECTIONS ? path[0] : ""}.${field.name || field.title}`, field.title, field.help);
+    if (words && id) (control.id ? control : control.querySelector(`#${id}`)).setAttribute("aria-describedby", words.id);
+    return h("div", { class: "field", "data-path": path.join(".") },
+      h("div", { class: "label" }, h(id ? "label" : "span", { for: id }, field.title), ask, mark(field.level === "none" ? "" : levelOf(path))),
+      words, control);
+  };
+
+  const slot = (holder, key) => ({
+    get: () => holder[key],
+    set: (value) => {
+      if (empty(value)) delete holder[key];
+      else holder[key] = value;
+      touch();
+    },
+  });
+
+  const input = (at, props = {}) =>
+    h("input", { id: `f${++ids}`, value: at.get() ?? "", oninput: (e) => at.set(e.target.value), ...props });
+
+  const select = (at, options, props = {}) => {
+    const node = h("select", { id: `f${++ids}`, onchange: (e) => at.set(e.target.value), ...props },
+      options.map((o) => (o.group
+        ? h("optgroup", { label: o.group }, o.options.map((x) => h("option", { value: x[0], title: x[2] }, x[1])))
+        : h("option", { value: o[0] }, o[1]))));
+    node.value = at.get() ?? "";
+    return node;
+  };
+
+  // A value the table gets from its folder or the project, until it has one.
+  const from = (usual) => usual && `${[usual.value].flat().join(", ")}, from ${usual.from}`;
+
+  const controls = {
+    text: (f, at, path, usual) => input(at, { placeholder: from(usual) || f.example }),
+    email: (f, at, path, usual) => input(at, { type: "email", placeholder: from(usual) || f.example }),
+    link: (f, at, path, usual) => input(at, { type: "url", placeholder: from(usual) || f.example || "https://" }),
+    github: (f, at, path, usual) => input(at, { placeholder: from(usual) || f.example || "mona, or acme/transport for a team" }),
+    date: (f, at) => input(at, { type: "date" }),
+    decimal: (f, at, path, usual) =>
+      input(at, { placeholder: from(usual), type: "number", step: "any", oninput: (e) => at.set(e.target.value === "" ? "" : Number(e.target.value)) }),
+    "long text": (f, at) =>
+      h("textarea", { id: `f${++ids}`, rows: 2, placeholder: f.example, value: at.get() ?? "", oninput: (e) => at.set(e.target.value) }),
+    list: (f, at) =>
+      input({ get: () => [at.get() ?? []].flat().join(", "), set: (v) => at.set(v.split(",").map((x) => x.trim()).filter(Boolean)) },
+        { placeholder: "one, two" }),
+    boolean: (f, at) =>
+      select({ get: () => (at.get() === undefined ? "" : String(at.get())), set: (v) => at.set(v === "" ? "" : v === "true") },
+        [["", "Default"], ["true", "Yes"], ["false", "No"]]),
+    choice: (f, at, path, usual) => {
+      // A choice that is a number, such as an SCD type, is one in the file.
+      const plainly = (value) => (/^(0|[1-9]\d*)$/.test(value) ? Number(value) : value);
+      const now = at.get() === undefined ? "" : String(at.get());
+      if (f.essential && f.choices.length <= 4) {
+        const name = `f${++ids}`;
+        return h("div", { class: "options", role: "radiogroup", "aria-label": f.title },
+          f.choices.map(([value, label, said]) =>
+            h("label", {},
+              h("input", { type: "radio", name, value, checked: now === value, onchange: () => { at.set(plainly(value)); draw(); } }),
+              h("span", {}, h("strong", {}, label), said && h("span", {}, said)))));
+      }
+      return select({ get: () => now, set: (v) => at.set(plainly(v)) }, [["", from(usual) || "Choose…"],
+        ...f.choices.map(([value, label, said]) => [value, said && said !== label ? `${label}: ${said}` : label])]);
+    },
+    unit: (f, at) => {
+      const now = at.get();
+      const deep = now && typeof now === "object";
+      return input({ get: () => (deep ? now.symbol || now.ucum_code : now), set: (v) => at.set(deep ? { ...now, symbol: v } : v) },
+        { placeholder: "kg, EUR, count" });
+    },
+    datatype: (f, at) => typeField(at),
+    meaning: (f, at, path) => meaning(at, path),
+    roles: (f, at) => chips(at, ["dimensions"], true),
+    columns: (f, at) => (f.name === "natural_key" ? chips(at, ["attributes"], true) : chips(at, ["dimensions", ownSection()])),
+    column: (f, at) => select(at, [["", "None"], ...(S.data[ownSection()] || []).map(([n, d]) => [n, d.title || spoken(n)])]),
+    dimension: (f, at) =>
+      select(at, [["", "Choose…"], ...P.tables.filter((t) => t.kind === "dimension").map((t) => [t.name, t.title])],
+        { onchange: (e) => { at.set(e.target.value); later(400); } }),
+    versions: (f, at) => toggles(at, P.versions.map((v) => [v, spoken(v)])),
+    rows: (f, at) => rows(at),
+    drills: (f, at) => drills(at),
+  };
+  controls.integer = controls.decimal;
+  controls["boolean or name"] = controls.boolean;
+
+  // A field that may hold several values: each choice to press, or a list
+  // with commas.
+  const several = (f, at, path, usual) => {
+    if (f.choices.length) {
+      return h("div", {}, toggles(at, f.choices),
+        usual && at.get() === undefined ? h("p", { class: "help" }, from(usual)) : null);
+    }
+    const plainly = (v) => (["integer", "decimal"].includes(f.type) && v !== "" && !Number.isNaN(Number(v)) ? Number(v) : v);
+    return input({
+      get: () => [at.get() ?? []].flat().join(", "),
+      set: (v) => at.set(v.split(",").map((x) => x.trim()).filter(Boolean).map(plainly)),
+    }, { placeholder: from(usual) || f.example || (f.type === "github" ? "mona, acme/transport" : "one, two") });
+  };
+
+  const control = (field, holder, path, usual) => {
+    const at = slot(holder, field.name);
+    const build = field.many ? several : field.choices.length ? controls.choice : controls[field.type];
+    return build ? build(field, at, path, usual) : h("p", { class: "help" }, "Change this one in the file.");
+  };
+
+  const typeField = (at) => {
+    const now = String(at.get() ?? "");
+    const [, base = "", one, two] = /^(\w+)(?:\((\d+)(?:\s*,\s*(\d+))?\))?$/.exec(now) || [];
+    const say = (group, found) => ({ group, options: found.map((t) => [t.name, t.help ? `${t.title} (${t.help})` : t.title]) });
+    const pick = select({ get: () => base, set: (v) => { at.set({ text: "text(100)", decimal: "decimal(18,2)" }[v] || v); later(400); } }, [
+      ["", "Choose…"],
+      ...(P.types.named.length ? [say("Named types", P.types.named)] : []),
+      say("Types", P.types.base),
+      ...(P.types.codes.length ? [say("Code lists", P.types.codes)] : []),
+    ]);
+    const size = (value, set, word) => [
+      h("input", { type: "number", min: 0, value, "aria-label": word, oninput: (e) => e.target.value !== "" && at.set(set(e.target.value)) }),
+      h("span", {}, word)];
+    return h("div", { class: "pair" }, pick,
+      base === "text" ? size(one ?? "", (v) => `text(${v})`, "characters") : null,
+      base === "decimal" ? size(two ?? 0, (v) => `decimal(${one || 18},${v})`, "decimals") : null);
+  };
+
+  const toggles = (at, options) =>
+    h("div", { class: "chips" }, options.map(([value, label, said]) => {
+      const now = [at.get() ?? []].flat();
+      return h("button", { type: "button", title: said || null, "aria-pressed": String(now.includes(value)), onclick: () => {
+        const next = now.includes(value) ? now.filter((v) => v !== value) : [...now, value];
+        at.set(options.map(([v]) => v).filter((v) => next.includes(v)));
+        draw();
+      } }, label);
+    }));
+
+  const NAMES = { dimensions: "dimensions", degenerate_dimensions: "degenerate dimensions", attributes: "attributes" };
+  const chips = (at, sections, short = false) => {
+    const options = sections.flatMap((s) => (S.data[s] || []).map(([n, d]) => [n, d.title || spoken(n)])).filter(([n]) => n);
+    if (!options.length) return h("p", { class: "help" }, `Add ${sections.map((s) => NAMES[s]).join(" or ")} first, then choose here.`);
+    const known = options.map(([n]) => n);
+    const single = [at.get() ?? []].flat();
+    return toggles({
+      get: () => single.filter((n) => known.includes(n)),
+      // One of them is written as a name, several as a list.
+      set: (v) => at.set(short && v.length === 1 ? v[0] : v),
+    }, options);
+  };
+
+  // --- meaning -------------------------------------------------------------
+
+  const GRADES = [["is", "exactly this"], ["close", "close to this"], ["related", "related to this"],
+    ["broad", "a kind of this"], ["narrow", "wider than this"]];
+
+  const meaning = (at, path) => {
+    const now = at.get();
+    const redo = (value) => { at.set(value); draw(); };
+    const clear = h("button", { type: "button", class: "plain", onclick: () => redo("") }, "Change");
+    if (empty(now)) return picker(redo, path);
+    if (typeof now === "object" && "wanted" in now) {
+      return h("div", { class: "chosen" },
+        h("div", { class: "pair" }, h("span", { class: "tag wanted" }, "wanted"), clear),
+        h("p", { class: "help" }, "What should the term mean? It goes on the list for whoever keeps the vocabulary."),
+        input({ get: () => now.wanted, set: (v) => { now.wanted = v; touch(); } }));
+    }
+    if (typeof now === "object" && "nothing" in now) {
+      return h("div", { class: "chosen" }, h("div", { class: "pair" },
+        select({ get: () => now.nothing, set: (v) => { now.nothing = v; touch(); } }, Object.entries(P.reasons)), clear));
+    }
+    const pairs = typeof now === "string" ? [["is", now]] : Object.entries(now);
+    if (pairs.length > 1 || Array.isArray(pairs[0][1])) {
+      return h("div", { class: "chosen" }, `Several terms: ${pairs.map(([, t]) => t).join(", ")}. Change them in the file.`);
+    }
+    const [grade, curie] = pairs[0];
+    const term = P.terms.find((t) => t.curie === curie);
+    return h("div", { class: "chosen" },
+      h("div", { class: "pair" }, h("strong", {}, term ? term.name : curie),
+        h("div", { class: "pair" },
+          select({ get: () => (grade === "exact" ? "is" : grade), set: (v) => redo(v === "is" ? curie : { [v]: curie }) }, GRADES, { "aria-label": "How close" }), clear)),
+      term && h("p", { class: "help" }, term.definition));
+  };
+
+  const fits = (path) => {
+    // What a row is, is a kind of thing; what a link is, a relation; what a
+    // column holds, a property. Each list starts with those.
+    const section = path.length > 1 ? path[0] : S.data.codes === undefined ? "table" : "codes";
+    const first = { table: ["class"], codes: ["term"], values: ["term", "individual"], dimensions: ["object"] }[section]
+      || ["datatype", "annotation", "property"];
+    return (t) => {
+      if (section === "table" && t.kind === "term" && t.classes.length) return -1; // its class says it
+      if (section === "codes") return t.codes ? 2 : t.kind === "term" ? 1 : -1;
+      return first.includes(t.kind) ? 2 : t.kind === "term" ? 1 : section === "table" ? -1 : 0;
+    };
+  };
+
+  const picker = (choose, path) => {
+    const rank = fits(path);
+    const ranked = P.terms.map((t) => [rank(t), t]).filter(([r]) => r >= 0);
+    const list = h("ul", { class: "terms", role: "listbox", hidden: true });
+    let at = 0;
+    const lines = () => [...list.children];
+    const mark = (next) => {
+      lines()[at]?.setAttribute("aria-selected", "false");
+      at = (next + lines().length) % lines().length;
+      lines()[at].setAttribute("aria-selected", "true");
+      lines()[at].scrollIntoView({ block: "nearest" });
+    };
+    const option = (kid, pick, name = "") =>
+      h("li", { role: "option", class: name, onmousedown: (e) => { e.preventDefault(); pick(); } }, kid);
+    const fill = () => {
+      const typed = field.value.trim();
+      const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = ranked
+        .map(([r, t]) => {
+          const name = t.name.toLowerCase();
+          const rest = `${name} ${t.also.join(" ")} ${t.curie} ${t.definition}`.toLowerCase();
+          if (!words.every((w) => rest.includes(w))) return null;
+          return [r + words.filter((w) => name.includes(w)).length * 4 + (name === typed.toLowerCase() ? 9 : 0), t];
+        })
+        .filter(Boolean).sort((a, b) => b[0] - a[0]).slice(0, 30);
+      list.replaceChildren(
+        ...found.map(([, t]) =>
+          option([h("strong", {}, t.name), " ", h("span", { class: "muted" }, t.says), t.definition && h("p", {}, t.definition)],
+            () => choose(t.curie))),
+        option(typed ? `Not there: ask for a term for “${typed}”` : "Not there: ask for a new term", () => choose({ wanted: typed || " " }), "other"),
+        option("It needs no term", () => choose({ nothing: Object.keys(P.reasons)[0] }), "other"));
+      list.hidden = false;
+      at = 0;
+      mark(0);
+    };
+    const field = h("input", {
+      id: `f${++ids}`, role: "combobox", "aria-expanded": "false", autocomplete: "off",
+      placeholder: P.terms.length ? "Search the vocabulary" : "This project has no vocabulary yet",
+      oninput: fill, onfocus: fill, onblur: () => { list.hidden = true; },
+      onkeydown: (e) => {
+        if (e.key === "ArrowDown") mark(at + 1);
+        else if (e.key === "ArrowUp") mark(at - 1);
+        else if (e.key === "Enter" && !list.hidden) lines()[at].dispatchEvent(new MouseEvent("mousedown"));
+        else if (e.key === "Escape") list.hidden = true;
+        else return;
+        e.preventDefault();
+      },
+    });
+    const suggest = h("p", { class: "suggest", "data-for": path.join(".") });
+    suggest.use = (found) => choose(found.grade === "is" ? found.term : { [found.grade]: found.term });
+    return h("div", {}, h("div", { class: "picker" }, field, list), suggest);
+  };
+
+  // --- lists of things -----------------------------------------------------
+
+  const swap = (from, to) => {
+    const swapped = (v) => (v === from ? to : v);
+    for (const key of ["grain_columns", "natural_key"]) {
+      const now = S.data[key];
+      if (Array.isArray(now)) S.data[key] = now.map(swapped).filter(Boolean);
+      else if (now === from) S.data[key] = to;
+      if (empty(S.data[key])) delete S.data[key];
+    }
+    S.data.examples = S.data.examples?.map((row) =>
+      Object.fromEntries(Object.entries(row).map(([k, v]) => [swapped(k), v]).filter(([k]) => k)));
+    for (const [, m] of S.data.measures || []) {
+      if (!m.not_additive_over) continue;
+      const over = [m.not_additive_over].flat().map(swapped).filter(Boolean);
+      if (over.length) m.not_additive_over = over.length > 1 ? over : over[0];
+      else delete m.not_additive_over;
+    }
+  };
+
+  const nameField = (pair, section) => {
+    const saved = section !== "values" && stored.has(pair);
+    const label = saved ? "Title" : { dimensions: "Role", values: "Code" }[section] || "Name";
+    if (section === "values") {
+      return box({ title: label, level: "none" }, [section, pair[0], "name"],
+        input({ get: () => pair[0], set: (v) => { pair[0] = v.trim(); touch(); } }));
+    }
+    const at = {
+      get: () => pair[1].title || (pair[0] ? spoken(pair[0]) : ""),
+      set: (text) => {
+        // The file's own name stays once it is saved: tables, reports and
+        // other files know it by that. Only what people see changes.
+        if (!stored.has(pair)) {
+          const next = snake(text);
+          if (pair[0]) swap(pair[0], next);
+          pair[0] = next;
+        }
+        if (text.trim() && spoken(pair[0]) !== text.trim()) pair[1].title = text.trim();
+        else delete pair[1].title;
+        touch();
+      },
+    };
+    const help = saved ? "What people read. To change the name itself, in the file and the database, choose Rename."
+      : section === "dimensions" ? "What this fact uses the dimension as, such as order date and ship date for Date." : "";
+    return box({ title: label, help, level: "none" }, [section, pair[0], "title"], input(at, {
+      onchange: () => later(), placeholder: { measures: "Net amount", attributes: "Customer segment", degenerate_dimensions: "Order number" }[section] }));
+  };
+
+  // Choosing the dimension names the link after it; two links to one
+  // dimension, such as a shipper and a consignee, need a name of their own.
+  const linkField = (pair) => {
+    const at = slot(pair[1], "to");
+    return controls.dimension(null, { get: at.get, set: (v) => {
+      at.set(v);
+      const named = snake(spoken(v));
+      if (!pair[0] && v && !S.data.dimensions.some(([n]) => n === named)) pair[0] = named;
+    } });
+  };
+
+  const summary = (pair, section) => {
+    const [name, d] = pair;
+    const type = String(d.type || "");
+    const of = [...P.types.named, ...P.types.codes, ...P.types.base].find((t) => t.name === type.replace(/\(.*/, ""));
+    const dimension = P.tables.find((t) => t.name === d.to)?.title || d.to;
+    const parts = {
+      dimensions: [dimension === (d.title || spoken(name)) ? "" : dimension],
+      values: [d.title],
+    }[section] || [of?.title || type, typeof d.unit === "object" ? d.unit.symbol : d.unit, d.description];
+    return [h("strong", {}, section === "values" ? name || "New code" : d.title || (name ? spoken(name) : "New")),
+      h("span", { class: "muted" }, parts.filter(Boolean).join(" · "))];
+  };
+
+  // The order here is the order of the columns in the database and on the
+  // site. A drag does it, and so does the keyboard.
+  let dragged = null;
+  const move = (section, pair, to) => {
+    const list = S.data[section];
+    const at = list.indexOf(pair);
+    if (at < 0 || to < 0 || to >= list.length || to === at) return;
+    list.splice(at, 1);
+    list.splice(to, 0, pair);
+    touch();
+    draw();
+    view.querySelectorAll(`section[data-path="${section}"] > .entries > .entry`)[to]?.querySelector("summary").focus({ preventScroll: true });
+  };
+  const shift = (section, pair, by) => move(section, pair, S.data[section].indexOf(pair) + by);
+  const grip = (pair, section) => h("span", {
+    class: "grip", draggable: "true", title: "Drag to move, or press Alt with an arrow key", "aria-hidden": "true",
+    onclick: (e) => e.preventDefault(),
+    ondragstart: (e) => {
+      dragged = { pair, section };
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", pair[0]);
+      e.dataTransfer.setDragImage(e.target.closest(".entry"), 12, 12);
+    },
+    ondragend: () => { dragged = null; pressed = false; unmark(); },
+  }, "⠿");
+  const unmark = () => view.querySelectorAll(".drop, .drop-after").forEach((n) => n.classList.remove("drop", "drop-after"));
+  // Between which two entries it would land, by the middle of each.
+  const landing = (list, y) => {
+    const found = [...list.children].findIndex((n) => { const b = n.getBoundingClientRect(); return y < b.top + b.height / 2; });
+    return found < 0 ? list.children.length : found;
+  };
+  const droppable = (section) => ({
+    ondragover: (e) => {
+      if (dragged?.section !== section) return;
+      e.preventDefault();
+      unmark();
+      const list = e.currentTarget;
+      const at = landing(list, e.clientY);
+      if (at < list.children.length) list.children[at].classList.add("drop");
+      else list.lastElementChild.classList.add("drop-after");
+    },
+    ondrop: (e) => {
+      if (dragged?.section !== section) return;
+      e.preventDefault();
+      const { pair } = dragged;
+      const at = landing(e.currentTarget, e.clientY);
+      dragged = null;
+      pressed = false;
+      unmark();
+      move(section, pair, at > S.data[section].indexOf(pair) ? at - 1 : at);
+    },
+  });
+
+  const entry = (pair, section) => {
+    const [name, details] = pair;
+    const part = SECTIONS[section];
+    const path = [section, name];
+    const semi = details.additivity === "semi_additive";
+    const known = P.fields[part].filter((f) => (f.name !== "title" || section === "values")
+      && (!f.kinds.length || f.kinds.includes(S.kind))
+      && (semi || details[f.name] || !SEMI[f.name]));
+    const draws = (f) => box(f, [...path, f.name], control(f, details, [...path, f.name]));
+    const seen = (f) => f.essential || ["required", "recommended"].includes(levelOf([...path, f.name]));
+    const first = known.filter(seen);
+    const rest = known.filter((f) => !seen(f));
+    const own = section === "values" ? [] : P.groups.filter((g) => g.column.length);
+    const short = first.shift();
+    const groups = own.map((g) => group(g, g.column, details, path));
+    return h("details", { class: "entry", open: opened.has(pair), "data-path": path.join("."),
+      ontoggle: (e) => { if (e.target.open) opened.add(pair); else opened.delete(pair); } },
+      h("summary", { "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown", onkeydown: (e) => {
+        const by = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+        if (!e.altKey || !by) return;
+        e.preventDefault();
+        shift(section, pair, by);
+      } }, S.data[section].length > 1 ? grip(pair, section) : null, summary(pair, section)),
+      h("div", { class: "inside" }, S.asking === pair ? renamingEntry(pair, section) : null,
+        h("div", { class: "two" }, section === "dimensions"
+          ? [box(short, [...path, "to"], linkField(pair)), nameField(pair, section)]
+          : [nameField(pair, section), draws(short)]),
+        first.map(draws),
+        section === "dimensions" ? null : groups,
+        rest.length ? h("details", { class: "more" }, h("summary", {}, "More"), rest.map(draws),
+          section === "dimensions" ? groups : null) : null,
+        h("div", { class: "foot" }, S.data[section].length > 1 ? [["Move up", -1], ["Move down", 1]].map(([label, by]) =>
+          h("button", { type: "button", class: "plain", disabled: !S.data[section][S.data[section].indexOf(pair) + by],
+            onclick: () => shift(section, pair, by) }, label)) : null,
+        section !== "values" && stored.has(pair) ? h("button", { type: "button", class: "plain", "aria-expanded": String(S.asking === pair), onclick: () => {
+          if (S.dirty) { notice("Save your changes first."); return; }
+          notice("");
+          S.asking = S.asking === pair ? "" : pair;
+          opened.add(pair);
+          draw();
+          view.querySelector(".asking input")?.focus();
+        } }, "Rename") : null,
+        h("button", { type: "button", class: "plain", onclick: () => {
+          S.data[section] = S.data[section].filter((p) => p !== pair);
+          swap(pair[0], "");
+          touch();
+          draw();
+        } }, "Remove"))));
+  };
+
+  const ADD = { dimensions: "Add a dimension", degenerate_dimensions: "Add a degenerate dimension", attributes: "Add an attribute",
+    measures: "Add a measure", values: "Add a code" };
+  const headed = (key, title, help, level) => {
+    const [ask, words] = about(key, title, help);
+    return [h("div", { class: "head" }, h("h2", {}, title), ask, mark(level)), words];
+  };
+  const entries = (declared) => {
+    const section = declared.name;
+    const field = titled(declared);
+    const now = S.data[section] || [];
+    return h("section", { "data-path": section },
+      headed(section, field.title, field.help, levelOf([section])),
+      now.length ? h("div", { class: "entries", ...droppable(section) }, now.map((pair) => entry(pair, section))) : null,
+      h("button", { type: "button", onclick: () => {
+        const pair = ["", {}];
+        S.data[section] = [...now, pair];
+        opened.add(pair);
+        touch();
+        draw();
+        [...view.querySelectorAll(`[data-path="${section}"] .entry`)].pop().querySelector(".inside input, .inside select").focus();
+      } }, ADD[section]));
+  };
+
+  const group = (g, declared, holder, path) => {
+    const values = holder[g.name] || {};
+    const inFolder = path[0] === "defaults";
+    const around = inFolder ? above(S.folder || snake(S.data.title || "")) : folderAt(S.folder);
+    const usual = path.length && !inFolder ? {} : around.defaults[g.name] || {};
+    const live = new Proxy(values, {
+      set: (t, k, v) => { t[k] = v; holder[g.name] = t; return true; },
+      deleteProperty: (t, k) => { delete t[k]; if (empty(t)) delete holder[g.name]; return true; },
+    });
+    const drawn = declared.map((f) => box(f, [...path, g.name, f.name], control(f, live, [...path, g.name, f.name], usual[f.name])));
+    if (path.length && !inFolder) return h("div", { class: "field" }, drawn);
+    return h("section", { "data-path": [...path, g.name].join(".") },
+      inFolder ? h("h3", {}, g.title)
+        : headed(g.name, g.title, `${g.help} This project chose these fields itself, in fields/${g.name}.yaml.`.trim()), drawn);
+  };
+
+  const scalar = (text) => {
+    if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(text)) return Number(text);
+    return { true: true, false: false }[text] ?? text;
+  };
+
+  const rows = (at) => {
+    const names = ["dimensions", ownSection(), "measures"].flatMap((s) => S.data[s] || []).filter(([n]) => n);
+    if (!names.length) return h("p", { class: "help" }, `Add dimensions or ${NAMES[ownSection()]} first.`);
+    const now = at.get() || [];
+    return h("div", {},
+      now.length ? h("div", { class: "scroll" }, h("table", { class: "grid" },
+        h("thead", {}, h("tr", {}, names.map(([n, d]) => h("th", {}, d.title || spoken(n))))),
+        h("tbody", {}, now.map((row, i) => h("tr", {}, names.map(([n, d]) =>
+          h("td", { "data-path": `examples.${i}.${n}` },
+            h("input", { value: row[n] ?? "", "aria-label": `${d.title || spoken(n)}, row ${i + 1}`,
+              oninput: (e) => { if (e.target.value === "") delete row[n]; else row[n] = scalar(e.target.value); at.set(now); } })))))))) : null,
+      h("button", { type: "button", onclick: () => { at.set([...now, {}]); draw(); } }, "Add a row"));
+  };
+
+  const drills = (at) => {
+    const now = at.get() || [];
+    return h("div", {},
+      now.map((pair) => h("div", { class: "two field", "data-path": `hierarchies.${pair[0]}` },
+        box({ title: "Name" }, ["hierarchies", pair[0], "name"], input({ get: () => pair[0] && spoken(pair[0]), set: (v) => { pair[0] = snake(v); touch(); } })),
+        "tree" in pair[1] ? h("p", { class: "help" }, "Change this one in the file.")
+          : box({ title: "Levels, coarse to fine" }, ["hierarchies", pair[0], "path"], input(slot(pair[1], "path"), { placeholder: "country > city" })))),
+      h("button", { type: "button", onclick: () => { at.set([...now, ["", { path: "" }]]); draw(); } }, "Add a hierarchy"));
+  };
+
+  // --- the form ------------------------------------------------------------
+
+  const title = (kind) => {
+    const at = {
+      get: () => S.data.title || (S.data[kind] ? spoken(S.data[kind]) : ""),
+      set: (text) => {
+        if (kind === "folder") {
+          S.data.title = text.trim();
+        } else {
+          if (S.isNew) S.data[kind] = pascal(text);
+          if (text.trim() && spoken(S.data[kind]) !== text.trim()) S.data.title = text.trim();
+          else delete S.data.title;
+        }
+        touch();
+      },
+    };
+    const example = { fact: "Store visit", dimension: "Customer", bridge: "Account holder", codes: "Transport mode", folder: "Sales" };
+    // Once it is saved, other files and the database know it by its name.
+    const help = !S.isNew ? "What people read. To change the name itself, in every file that uses it, choose Rename."
+      : kind === "folder" ? "" : "In the singular: Customer, not Customers.";
+    return box({ title: S.isNew ? "Name" : "Title", help }, [kind], input(at, { placeholder: example[kind] }));
+  };
+
+  const place = () => (P.folders.length > 1
+    ? box({ title: "Folder", help: "A table gets what its folder says, such as the owner, unless it says otherwise itself." }, ["folder"],
+        select({ get: () => S.folder, set: (v) => { S.folder = v; touch(); later(); } },
+          P.folders.map((f) => [f.path, f.path ? f.title : "No folder"])))
+    : null);
+
+  const fromTerms = () => {
+    const term = P.terms.find((t) => t.curie === S.data.means);
+    const have = new Set((S.data.values || []).map(([code]) => code));
+    const fresh = (term?.codes || []).filter(([code]) => !have.has(code));
+    if (!fresh.length) return null;
+    return h("button", { type: "button", onclick: () => {
+      S.data.values = [...(S.data.values || []), ...fresh.map(([code, d]) => [code, { ...d }])];
+      touch();
+      draw();
+    } }, `Fill in the ${fresh.length} codes below ${term.name}`);
+  };
+
+  const drafting = () => {
+    const known = P.fields.table.find((f) => f.name === "draft");
+    return h("div", { class: "field", "data-path": "draft" }, h("label", { class: "check" },
+      h("input", { type: "checkbox", checked: S.data.draft === true, onchange: (e) => {
+        if (e.target.checked) S.data.draft = true;
+        else delete S.data.draft;
+        touch();
+        draw();
+      } }), h("span", {}, h("strong", {}, known.title), h("span", {}, known.help))));
+  };
+
+  // --- another name, and taking away ---------------------------------------
+
+  const actions = () => {
+    const there = S.kind === "folder" ? !S.isNew : Boolean(S.file);
+    if (!there || S.kind === "requirements") return null;
+    const act = (what) => () => {
+      if (S.dirty) {
+        notice("Save your changes first.");
+        return;
+      }
+      notice("");
+      S.asking = S.asking === what ? "" : what;
+      draw();
+      view.querySelector(".asking input, .asking .main")?.focus();
+    };
+    return h("span", { class: "actions" },
+      h("button", { type: "button", class: "plain", "aria-expanded": String(S.asking === "rename"), onclick: act("rename") }, "Rename"),
+      h("button", { type: "button", class: "plain", "aria-expanded": String(S.asking === "delete"), onclick: act("delete") }, "Delete"));
+  };
+
+  const called = () => S.data.title || (S.data[S.kind] ? spoken(S.data[S.kind]) : folderAt(S.folder).title);
+  const thing = () => ({ folder: "folder", codes: "code list" })[S.kind] || "table";
+  const leaveFor = (to) => { S = null; if (location.hash === to) route(); else go(to); };
+
+  // The panel that asks for another name, and says first what it changes: of
+  // the table, or of one entry in it.
+  const renamer = ({ what, url, now: current, more, after, done }) => {
+    const effect = h("div", { class: "effect", role: "status" });
+    const button = h("button", { type: "button", class: "main", disabled: true, onclick: () => rename() }, "Rename");
+    const name = h("input", { id: `f${++ids}`, value: current, oninput: () => { button.disabled = true; clearTimeout(wait); wait = setTimeout(say, 200); },
+      onkeydown: (e) => {
+        if (e.key === "Enter" && !button.disabled) rename();
+        if (e.key === "Escape") cancel();
+      } });
+    let wait = 0;
+    let turn = 0;
+    const body = (rest) => ({ file: target(), title: name.value.trim(), hash: S.hash, ...more(name.value), ...rest });
+    const say = async () => {
+      const now = ++turn;
+      if (!name.value.trim() || name.value.trim() === current) { effect.replaceChildren(); return; }
+      try {
+        const found = await ask(url, body({ only_say: true }));
+        if (now !== turn) return;
+        effect.replaceChildren(...[
+          found.users.length ? h("p", {}, `${listed(found.users)} ${found.users.length > 1 ? "refer" : "refers"} to it, and will use the new name.`) : null,
+          found.physical.length ? h("p", {}, "In the database: ", found.physical.flatMap(([a, b], i) =>
+            [i ? ", " : "", h("code", {}, a), " becomes ", h("code", {}, b)]), ".") : null,
+          after ? h("p", {}, after) : null].filter(Boolean));
+        button.disabled = false;
+      } catch (error) {
+        if (now === turn) effect.replaceChildren(h("p", { class: "finding error" }, error.message));
+      }
+    };
+    const rename = async () => {
+      button.disabled = true;
+      try {
+        done(await ask(url, body()));
+      } catch (error) {
+        effect.replaceChildren(h("p", { class: "finding error" }, error.message));
+      }
+    };
+    return h("div", { class: "asking" }, h("label", { for: name.id }, `New name of the ${what}`), name, effect,
+      h("div", { class: "foot" }, button, h("button", { type: "button", onclick: cancel }, "Cancel")));
+  };
+
+  const renaming = () => renamer({ what: thing(), url: "/api/rename", now: called(),
+    more: (text) => ({ name: S.kind === "folder" ? snake(text) : pascal(text) }),
+    after: S.kind === "folder" ? "Its tables stay in it, and nothing changes in the database." : "",
+    done: (found) => leaveFor(`#/${found.file}`) });
+
+  const ENTRY = { dimensions: "dimension's role", degenerate_dimensions: "degenerate dimension", attributes: "attribute", measures: "measure" };
+  const renamingEntry = (pair, section) => renamer({ what: ENTRY[section], url: "/api/rename-column",
+    now: pair[1].title || spoken(pair[0]), more: (text) => ({ section, old: pair[0], name: snake(text) }),
+    // The same page again, with the same entry open.
+    done: async () => {
+      const at = S.data[section].indexOf(pair);
+      await load();
+      await open(S.file);
+      opened.add(S.data[section][at]);
+      draw();
+      view.querySelectorAll(`section[data-path="${section}"] > .entries > .entry`)[at]?.querySelector("summary").focus();
+    } });
+
+  const cancel = () => { S.asking = ""; draw(); };
+  const listed = (words) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words.join(""));
+
+  const deleting = () => {
+    const effect = h("div", { class: "effect", role: "status" });
+    const remove = async () => {
+      const [file, name] = [target(), called()];
+      try {
+        await ask("/api/delete", { file, hash: S.hash });
+        leaveFor("#/");
+        // After the overview is drawn, which clears what was said before it.
+        undo = { file, name };
+      } catch (error) {
+        effect.replaceChildren(h("p", { class: "finding error" }, error.message));
+      }
+    };
+    return h("div", { class: "asking" }, h("p", {}, `Delete the ${thing()} `, h("strong", {}, called()), "? Its file goes away. You can undo it as long as the editor runs."),
+      effect, h("div", { class: "foot" }, h("button", { type: "button", class: "main", onclick: remove }, "Delete"),
+        h("button", { type: "button", onclick: cancel }, "Cancel")));
+  };
+
+  let undo = null; // what was just deleted, to offer it back
+  const offer = () => {
+    if (!undo) return;
+    const { file, name } = undo;
+    undo = null;
+    notice(`${name} is deleted.`, h("button", { onclick: async () => {
+      try {
+        await ask("/api/restore", { file });
+        leaveFor(`#/${file}`);
+      } catch (error) {
+        notice(error.message);
+      }
+    } }, "Undo"));
+  };
+
+  const table = () => {
+    const kind = S.kind;
+    const fields = P.fields[kind === "codes" ? "codes" : "table"].filter((f) => !f.kinds.length || f.kinds.includes(kind));
+    const by = (name) => fields.find((f) => f.name === name);
+    const one = (name) => by(name) && box(by(name), [name], control(by(name), S.data, [name]));
+    const own = ownSection();
+    const placed = ["draft", "title", "description", "fact_type", "scd_type", "grain", "grain_columns", "natural_key", "means", "dimensions", own, "measures", "examples", "values", "hierarchies"];
+    const versions = ["durable_key", "version_columns"];
+    const more = fields.filter((f) => !placed.includes(f.name) && (S.data.scd_type === 2 || !versions.includes(f.name)));
+    const asked = more.filter((f) => ["required", "recommended"].includes(levelOf([f.name])));
+    const rest = more.filter((f) => !asked.includes(f));
+    if (kind === "codes") {
+      return [h("section", {}, title(kind), one("description")),
+        h("section", {}, one("means"), h("p", { class: "field" }, fromTerms())),
+        entries(by("values")), rest.length ? h("details", { class: "more" }, h("summary", {}, "More"), rest.map((f) => one(f.name))) : null];
+    }
+    const lists = kind === "dimension" ? [own, "dimensions"] : ["dimensions", own];
+    return [
+      h("section", {}, h("div", { class: "two" }, title(kind), place()), drafting(), one("description")),
+      h("section", {}, one("fact_type"), one("scd_type"), one("grain"), one("means")),
+      lists.map((n) => entries(by(n))),
+      h("section", {}, one("grain_columns"), S.data.alternate_keys ? null : one("natural_key")),
+      by("measures") && entries(by("measures")),
+      P.groups.filter((g) => g.table.length).map((g) => group(g, g.table, S.data, [])),
+      h("section", {}, asked.map((f) => one(f.name)), one("hierarchies"), one("examples")),
+      rest.length ? h("details", { class: "more" }, h("summary", {}, "More"), rest.map((f) => one(f.name))) : null];
+  };
+
+  // A folder says for its tables what they would otherwise each repeat.
+  const folder = () => {
+    S.data.defaults ??= {};
+    S.data.requirements ??= {};
+    const own = P.groups.filter((g) => g.table.length);
+    return [
+      h("section", {}, title("folder"),
+        box({ title: "Description", help: "What the tables in it have in common: a business process, a source, a team." }, ["description"],
+          controls["long text"]({}, slot(S.data, "description")))),
+      own.length ? h("section", {}, h("h2", {}, "What its tables share"),
+        h("p", { class: "muted" }, "Each table in this folder gets this, unless it says otherwise itself.")) : null,
+      own.map((g) => group(g, g.table, S.data.defaults, ["defaults"])),
+      h("section", {}, h("h2", {}, "Required fields"),
+        h("p", { class: "muted" }, "Where this folder differs from the project."),
+        asks(S.data.requirements, above(S.folder || snake(S.data.title || "")).levels, "As the project"))];
+  };
+
+  // One row for each field: how much it is asked for, here and around here.
+  const asks = (said, levels, usual) => {
+    const forFolder = S.kind === "folder";
+    const known = new Set();
+    const read = (path) => path.reduce((at, key) => at?.[key], said);
+    const write = (path, value) => {
+      const [first, ...rest] = path;
+      const put = (at, [key, ...more], v) => {
+        if (more.length) {
+          at[key] = at[key] || {};
+          put(at[key], more, v);
+          if (empty(at[key])) delete at[key];
+        } else if (v) at[key] = v;
+        else delete at[key];
+      };
+      put(said, [first, ...rest], value);
+      touch();
+    };
+    const parts = P.asked.parts.filter((p) => !forFolder || !["codes", "values"].includes(p.part)).map((p) => {
+      const base = (path) => {
+        const key = path.join(".");
+        if (p.part === "values") return levels.codes[`values.${key}`];
+        return p.part in levels ? levels[p.part][key] : levels.table[`${p.part}.${key}`];
+      };
+      const rows = p.rows.map((row) => {
+        const path = [p.part, ...row.path];
+        known.add(path.join("."));
+        const id = `f${++ids}`;
+        const group = row.path.length > 1 ? P.groups.find((g) => g.name === row.path[0])?.title : "";
+        const node = h("select", { id, disabled: row.locked, onchange: (e) => { write(path, e.target.value); node.className = e.target.value; } },
+          h("option", { value: "" }, row.locked ? "Always required" : `${usual}: ${base(row.path)}`),
+          Object.keys(P.levels).map((l) => h("option", { value: l }, l.charAt(0).toUpperCase() + l.slice(1))));
+        node.value = read(path) ?? "";
+        node.className = node.value;
+        return h("div", { class: "asked", "data-path": ["requirements", ...path].join("."), title: row.help },
+          h("label", { for: id }, row.title, group && h("span", { class: "muted" }, ` ${group}`)), node);
+      });
+      const open = (p.part === "table" && !forFolder) || Boolean(said[p.part]) || opened.has(p);
+      return rows.length ? h("details", { class: "part", open, ontoggle: (e) => { if (e.target.open) opened.add(p); else opened.delete(p); } },
+        h("summary", {}, p.title), rows) : null;
+    });
+    const flat = (at, path = []) => Object.entries(at).flatMap(([k, v]) => (v && typeof v === "object" ? flat(v, [...path, k]) : [[[...path, k].join("."), v]]));
+    const others = flat(said).filter(([key]) => !known.has(key));
+    return h("div", {}, parts, others.length
+      ? h("p", { class: "help" }, `Also set in the file: ${others.map(([k, v]) => `${k} ${v}`).join(", ")}.`) : null);
+  };
+
+  const policy = () => [
+    h("header", {}, h("h1", {}, "Required fields"),
+      h("p", { class: "muted" }, "What every table in this project has to say. A folder can ask for more or for less."),
+      h("dl", { class: "levels" }, Object.entries(P.levels).map(([l, said]) => [h("dt", {}, l), h("dd", {}, said)]))),
+    asks(S.data, P.asked.declared, "Default")];
+
+  const draw = () => {
+    const scroll = window.scrollY;
+    // The same place in the same field, as other fields may come and go. An
+    // entry goes by its place in the list: typing a name changes its path.
+    const CONTROLS = "input, select, textarea, button, summary";
+    const active = document.activeElement;
+    const row = active.closest?.(".form .entry");
+    const at = row?.closest("section") || active.closest?.(".form [data-path]");
+    const nth = row ? [...at.querySelectorAll(".entry")].indexOf(row) : -1;
+    const focus = at ? [...(row || at).querySelectorAll(CONTROLS)].indexOf(active) : -1;
+    const form = h("div", { class: `form ${S.kind}` },
+      h("p", { class: "kind" }, S.kind !== "requirements" && h("span", { class: `chip ${S.kind}` }, KIND_NAMES[S.kind]),
+        S.data.draft && h("span", { class: "tag wanted" }, "Draft"),
+        S.file && h("code", {}, S.file), actions()),
+      { rename: renaming, delete: deleting }[S.asking]?.() || null,
+      { folder, requirements: policy }[S.kind]?.() || table());
+    const old = view.querySelector(".form");
+    if (old) old.replaceWith(form);
+    else view.replaceChildren(h("div", { class: "split" }, form, pane()));
+    if (focus >= 0) {
+      const again = form.querySelector(`[data-path="${CSS.escape(at.dataset.path)}"]`);
+      (row ? again?.querySelectorAll(".entry")[nth] : again)?.querySelectorAll(CONTROLS)[focus]?.focus({ preventScroll: true });
+    }
+    window.scrollTo(0, scroll);
+    paint();
+    bar();
+  };
+
+  const pane = () => {
+    const tabs = { requirements: [["gaps", "What is missing"], ["file", "varda.yaml"]],
+      folder: [["page", "Page"], ["gaps", "What is missing"], ["file", "File"]] }[S.kind] || [["page", "Page"], ["file", "File"]];
+    if (!tabs.some(([name]) => name === tab)) tab = tabs[0][0];
+    const parts = { page: h("iframe", { id: "page", title: "The page in the documentation" }),
+      gaps: h("div", { id: "gaps" }), file: h("pre", { id: "text", tabindex: 0 }) };
+    const turn = (to) => {
+      tab = to;
+      for (const [name, part] of Object.entries(parts)) part.hidden = name !== tab;
+      node.querySelectorAll("[role=tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
+    };
+    const node = h("aside", { class: "pane" },
+      h("div", { class: "tabs", role: "tablist" }, tabs.map(([name, label]) =>
+        h("button", { role: "tab", "data-tab": name, onclick: () => turn(name) }, label))),
+      Object.values(parts));
+    turn(tab);
+    return node;
+  };
+
+  // --- getting around ------------------------------------------------------
+
+  const go = (to) => { location.hash = to; };
+  const route = async () => {
+    if (S?.dirty) {
+      const next = location.hash;
+      history.replaceState(null, "", here || "#/");
+      const leave = (then) => () => { notice(""); then(); };
+      notice("There are changes here that are not saved.",
+        h("button", { onclick: leave(async () => { await save(); if (!S?.dirty) go(next); }) }, "Save and go on"),
+        h("button", { onclick: leave(() => { S.dirty = false; go(next); }) }, "Throw them away"));
+      return;
+    }
+    here = location.hash;
+    const now = here;
+    S = null;
+    notice("");
+    window.scrollTo(0, 0);
+    const at = here.replace(/^#\/?/, "");
+    view.replaceChildren();
+    try {
+      await load();
+      if (here !== now) return;
+      if (at.startsWith("new/")) make(at.slice(4));
+      else if (at === "requirements") requirements();
+      else if (at.endsWith(`/${FOLDER}`) && !P.folders.find((f) => f.path === folderOf(at))?.described) await describe(at);
+      else if (at) await open(at);
+      else {
+        home();
+        offer();
+      }
+    } catch (error) {
+      notice(error.message);
+    }
+  };
+
+  $("save").addEventListener("click", save);
+  $("todo").addEventListener("click", toFirst);
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+      e.preventDefault();
+      if (S?.dirty) save();
+    }
+    if (e.key === "F1") {
+      const ask = e.target.closest?.("[data-path]")?.querySelector(".ask");
+      if (ask) {
+        e.preventDefault();
+        ask.click();
+      }
+    }
+  });
+  window.addEventListener("beforeunload", (e) => { if (S?.dirty) e.preventDefault(); });
+  window.addEventListener("hashchange", route);
+  route();
+})();

@@ -29,7 +29,7 @@ step "the docs agree with the tool"
 "$PY/python" scripts/check_docs.py
 
 step "varda check the examples --strict"
-for model in examples/*.yaml; do
+for model in examples/*.yaml examples/logistics; do
   "$PY/varda" check "$model" --strict
 done
 
@@ -49,13 +49,13 @@ DIA=$(mktemp -d)
 trap 'rm -rf "$OUT" "$DIA"' EXIT
 for dialect in postgres duckdb snowflake sqlserver; do
   for level in enforced asserted none; do
-    for model in examples/*.yaml; do
+    for model in examples/*.yaml examples/logistics; do
       "$PY/varda" generate "$model" --out "$DIA/$dialect-$level" \
         --dialect "$dialect" --constraints "$level" >/dev/null
     done
   done
 done
-echo "4 dialects x 3 levels x 2 examples ok"
+echo "4 dialects x 3 levels x 3 examples ok"
 
 step "generation is deterministic"
 OUT2=$(mktemp -d)

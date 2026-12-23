@@ -1,0 +1,32 @@
+# Your own metadata. The name of this file is the name in a table:
+#
+#   ownership: {owner: Transport, steward: transport-data@acme.example}
+
+title: Ownership
+help: Who answers for a table, and who may see what is in it.
+
+table:
+  owner:
+    title: Owner
+    help: The team that answers questions about this table.
+    show: badge
+    choices:
+      Transport: The transport planning team
+      Warehousing: The warehouse operations team
+      Customer care: The team that knows the customers
+      Data platform: The team that runs the warehouse itself
+  steward:
+    title: Steward
+    type: email
+    help: Where to send a question.
+    example: transport-data@acme.example
+
+column:
+  sensitivity:
+    title: Sensitivity
+    help: Who may see this column.
+    show: column
+    choices:
+      internal: Everybody at Acme
+      confidential: Only the teams that need it
+      personal: Says something about a person, so the privacy rules hold

@@ -1,0 +1,1510 @@
+"""Table files: read, checked, converted to, published and edited.
+
+The example project is the fixture, copied where a test changes it, so what
+these tests hold is what somebody trying the format sees.
+"""
+
+from __future__ import annotations
+
+import html.parser
+import http.client
+import json
+import pathlib
+import re
+import shutil
+import threading
+from typing import TYPE_CHECKING
+
+import pytest
+import yaml
+
+from varda import api, cli
+from varda.project import (
+    convert,
+    editor,
+    fields,
+    load,
+    reader,
+    schema,
+    server,
+    site,
+)
+from varda.project import source as files
+from varda.snapshot import ColumnRole, Place, UnboundReason
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
+LOGISTICS = EXAMPLES / "logistics"
+
+
+@pytest.fixture
+def project(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Copy the example project, to change it."""
+    root = tmp_path / "logistics"
+    shutil.copytree(LOGISTICS, root)
+    return root
+
+
+def change(root: pathlib.Path, file: str, old: str, new: str) -> None:
+    path = root / file
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def said(root: pathlib.Path) -> list[str]:
+    """Check a project, and write each finding on one line."""
+    report = api.check(api.load(root))
+    return [
+        f"{i.severity} {i.code} {i.subject}: {i.message}"
+        for i in report.issues
+        if i.severity != "info"
+    ]
+
+
+# ---------------------------------------------------------------------------
+# From LinkML
+# ---------------------------------------------------------------------------
+
+
+def converted(model: str, out: pathlib.Path) -> pathlib.Path:
+    found, _ = convert.convert(api.load(EXAMPLES / model))
+    for rel, text in found.items():
+        target = out / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    return out
+
+
+def test_a_converted_model_generates_the_same_files(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The retail example comes out of every generator byte for byte.
+
+    But for the logical names, which lose the ``Dim`` and ``Fct`` that a
+    table file has no use for, and the name of the file read.
+    """
+    before = api.generate(api.load(EXAMPLES / "retail.yaml")).artifacts
+    root = converted("retail.yaml", tmp_path / "retail")
+    after = api.generate(api.load(root)).artifacts
+    assert set(before) == set(after)
+    for rel, text in before.items():
+        short = re.sub(r"\b(Dim|Fct|Bridge)(?=[A-Z])", "", text)
+        assert short.replace("retail.yaml", "varda.yaml") == after[rel], rel
+
+
+def test_a_harder_model_converts_without_an_error(
+    tmp_path: pathlib.Path,
+) -> None:
+    root = converted("snowflake.yaml", tmp_path / "snowflake")
+    assert not said(root)
+    before = api.load(EXAMPLES / "snowflake.yaml")
+    after = api.load(root)
+    for old, new in zip(before.tables, after.tables, strict=True):
+        assert old.physical == new.physical
+        assert {c.physical: c.range for c in old.columns} == {
+            c.physical: c.range for c in new.columns
+        }
+
+
+# ---------------------------------------------------------------------------
+# Reading
+# ---------------------------------------------------------------------------
+
+
+def test_the_example_is_clean() -> None:
+    assert not said(LOGISTICS)
+
+
+def test_the_table_in_the_docs_works(project: pathlib.Path) -> None:
+    page = (EXAMPLES.parent / "docs" / "table-files.md").read_text(
+        encoding="utf-8"
+    )
+    table, folder, policy = (
+        part.split("```")[0] for part in page.split("```yaml\n")[1:4]
+    )
+    wanted = files.parse(pathlib.Path("varda.yaml"), policy).data
+    groups = load(project).groups
+    assert not [*fields.check_requirements(wanted["requirements"], groups)]
+    (project / SHIPMENT).write_text(table, encoding="utf-8")
+    (project / TRANSPORT).write_text(folder, encoding="utf-8")
+    assert not said(project)
+
+
+def test_your_own_field_is_asked_for_everywhere(
+    project: pathlib.Path,
+) -> None:
+    """A new file in ``fields/`` is enough: no Python, no registration."""
+    (project / "fields" / "retention.yaml").write_text(
+        "title: Retention\n"
+        "table:\n"
+        "  years:\n"
+        "    title: Years kept\n"
+        "    type: integer\n"
+        "    help: How many years a row is kept.\n"
+        "    required: true\n",
+        encoding="utf-8",
+    )
+    found = said(project)
+    assert len(found) == len(load(project).tables)
+    assert all("years" in f and "How many years" in f for f in found)
+    built = schema.build(load(project))
+    assert "retention" in built["table"]["properties"]
+    change(
+        project, CARRIER, "attributes:", "retention: {years: 7}\nattributes:"
+    )
+    assert len(said(project)) == len(found) - 1
+    page = site.build(api.load(project))["tables/carrier.html"]
+    assert "Years kept" in page
+
+
+def test_a_table_gets_the_columns_nobody_writes() -> None:
+    model = api.load(LOGISTICS)
+    table = model.table("Shipment")
+    assert table is not None
+    assert table.physical == "fct_shipment"
+    carrier = table.column("carrier_key")
+    assert carrier is not None
+    assert carrier.role == ColumnRole.FOREIGN_KEY
+    assert carrier.references is not None
+    assert carrier.references.target is model.table("Carrier")
+    weight = table.column("total_gross_weight_kg")
+    assert weight is not None
+    # What the named type `weight` in varda.yaml stands for.
+    assert (weight.precision, weight.scale, weight.unit) == (12, 1, "kg")
+
+
+def test_the_vocabulary_says_how_a_term_is_bound() -> None:
+    """One word, ``means``: a class, a property and a term each go right."""
+    model = api.load(LOGISTICS)
+    shipment, warehouse = model.table("Shipment"), model.table("Warehouse")
+    party = model.table("Party")
+    assert shipment is not None
+    assert shipment.uri == "acmeo:Shipment"
+    assert warehouse is not None
+    assert warehouse.uri is None
+    assert warehouse.mappings.exact == ("acme:warehouse",)
+    assert party is not None
+    country = party.column("country_code")
+    assert country is not None
+    assert country.unbound == UnboundReason.PENDING
+
+
+def test_a_field_file_is_an_extension() -> None:
+    model = api.load(LOGISTICS)
+    table = model.table("Shipment")
+    assert table is not None
+    assert table.annotations["ownership:owner"] == "Transport"
+    assert "ownership:owner" in model.vocabulary.declared("table")
+    # And reaches the generators that never heard of table files.
+    docs = api.generate(model).artifacts["docs/model.md"]
+    assert "Transport" in docs
+
+
+def test_a_default_holds_until_a_table_says_otherwise() -> None:
+    model = api.load(LOGISTICS)
+    refreshed = {
+        t.name: t.annotations["source:refreshed"] for t in model.tables
+    }
+    assert refreshed["Carrier"] == "daily"
+    assert refreshed["Shipment"] == "hourly"
+
+
+def test_values_are_read_as_they_are_written() -> None:
+    """No Norway problem, no lost zeros, and dates that stay text."""
+    text = "a: NO\nb: 007\nc: 2026-03-31\nd: yes\ne: true\nf: 1.50\ng: 12"
+    data = files.parse(pathlib.Path("x.yaml"), text).data
+    assert data == {
+        "a": "NO",
+        "b": "007",
+        "c": "2026-03-31",
+        "d": "yes",
+        "e": True,
+        "f": 1.5,
+        "g": 12,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Mistakes
+# ---------------------------------------------------------------------------
+
+SHIPMENT = "tables/transport/shipment.yaml"
+CARRIER = "tables/transport/carrier.yaml"
+TRANSPORT = "tables/transport/_folder.yaml"
+PARTY = "tables/shared/party.yaml"
+WAREHOUSING = "tables/warehousing/_folder.yaml"
+
+
+@pytest.mark.parametrize(
+    ("file", "old", "new", "expected"),
+    [
+        (
+            SHIPMENT,
+            "grain:",
+            "grian:",
+            (
+                f"P001 {SHIPMENT}:4 grian: there is no field grian on a table; "
+                "did you mean grain?"
+            ),
+        ),
+        (
+            PARTY,
+            "steward:",
+            "stewart:",
+            (
+                f"P001 {PARTY}:7 ownership.stewart: there is no field stewart "
+                "in Ownership; did you mean steward?"
+            ),
+        ),
+        (
+            PARTY,
+            "owner: Customer care",
+            "owner: Custommer care",
+            (
+                f"P001 {PARTY}:7 ownership.owner: Custommer care is not a "
+                "choice here; did you mean Customer care?"
+            ),
+        ),
+        (
+            PARTY,
+            "owner: Customer care, ",
+            "",
+            (
+                f"P001 {PARTY}:7 ownership: ownership, owner is missing: The "
+                "team that answers questions about this table."
+            ),
+        ),
+        (
+            # What five tables get from it is wrong once, and here.
+            TRANSPORT,
+            "owner: Transport",
+            "owner: Transprot",
+            (
+                f"P001 {TRANSPORT}:6 defaults.ownership.owner: Transprot is "
+                "not a choice here; did you mean Transport?"
+            ),
+        ),
+        (
+            WAREHOUSING,
+            "examples: required",
+            "examples: always",
+            (
+                f"P001 {WAREHOUSING}:8 requirements.fact.examples: always is "
+                "not a level; use required, recommended or optional"
+            ),
+        ),
+        (
+            "varda.yaml",
+            "  measures: {unit: required,",
+            "  dimensions: {to: optional}\n  measures: {unit: required,",
+            (
+                "P001 varda.yaml:27 requirements.dimensions.to: to is always "
+                "required: varda cannot build the table without it"
+            ),
+        ),
+        (
+            # The words of the first version of this format.
+            SHIPMENT,
+            "fact_type: transaction",
+            "kind: transaction",
+            (
+                f"P001 {SHIPMENT}:3 kind: there is no field kind on a table; "
+                "it is fact_type now"
+            ),
+        ),
+        (
+            SHIPMENT,
+            "to: Carrier,",
+            "to: Carier,",
+            (
+                f"P001 {SHIPMENT}:13 carrier.to: there is no dimension Carier; "
+                "did you mean Carrier?"
+            ),
+        ),
+        (
+            SHIPMENT,
+            "means: acmeo:Shipment",
+            "means: acmeo:Shipmnt",
+            (
+                f"V901 {SHIPMENT}:6 means: acmeo:Shipmnt is not in the "
+                'vocabulary (acme); did you mean "Shipment" (acmeo:Shipment)?'
+            ),
+        ),
+        (
+            SHIPMENT,
+            "  shipped_date: {",
+            "\tshipped_date: {",
+            (
+                f"P001 {SHIPMENT}:10: this is not readable: use spaces to "
+                "indent, not tabs"
+            ),
+        ),
+        (
+            SHIPMENT,
+            "description: A shipment",
+            "description: Note: a shipment",
+            (
+                f"P001 {SHIPMENT}:2: this is not readable: there is a colon "
+                "inside a text; put the text in quotes"
+            ),
+        ),
+        (
+            CARRIER,
+            "{type: name,",
+            "{type: name, description: One, two and three,",
+            (
+                f"P001 {CARRIER}:13 carrier_name: inside {{ }} a comma ends a "
+                'text, and "two and three" was left over; put the whole text '
+                "in quotes"
+            ),
+        ),
+        (
+            SHIPMENT,
+            "fact_type: transaction",
+            "fact_type: transaction\nscd_type: 0",
+            (
+                f"P001 {SHIPMENT}:4 scd_type: scd_type is for a dimension, not "
+                "a fact"
+            ),
+        ),
+        (
+            SHIPMENT,
+            "type: weight",
+            "type: wieght",
+            (
+                f"P001 {SHIPMENT}:37 total_gross_weight_kg.type: wieght is not "
+                "a type; did you mean weight?"
+            ),
+        ),
+        (
+            SHIPMENT,
+            "means: acmeo:Shipment\n",
+            "means: acmeo:Shipment\nmeans: acmeo:Party\n",
+            (
+                f"P001 {SHIPMENT}:7 means: means is written twice; only one of "
+                "them would count"
+            ),
+        ),
+        (
+            "varda.yaml",
+            "vocabulary:",
+            "vocabluary:",
+            (
+                "P001 varda.yaml:30 vocabluary: there is no setting "
+                "vocabluary; did you mean vocabulary?"
+            ),
+        ),
+    ],
+)
+def test_a_mistake_is_said_once_with_its_line(
+    project: pathlib.Path, file: str, old: str, new: str, expected: str
+) -> None:
+    change(project, file, old, new)
+    assert said(project) == [f"error {expected}"]
+
+
+def test_example_rows_are_checked_against_the_grain(
+    project: pathlib.Path,
+) -> None:
+    change(project, SHIPMENT, "S-26-000418", "S-26-000417")
+    (found,) = said(project)
+    assert found.startswith(f"warning P101 {SHIPMENT}:52 examples.1")
+    assert "what else tells them apart?" in found
+
+
+def test_an_example_value_has_to_fit(project: pathlib.Path) -> None:
+    change(project, CARRIER, "scac: ACMR", "scac: ACMRX")
+    (found,) = said(project)
+    assert "ACMRX is longer than 4 characters" in found
+
+
+def test_every_finding_has_a_place(project: pathlib.Path) -> None:
+    for old, new in (
+        ("additivity: additive", "additivity: maybe"),
+        ("grain_columns:", "grain_colums:"),
+    ):
+        change(project, SHIPMENT, old, new)
+    for issue in api.check(api.load(project)).issues:
+        assert isinstance(issue.subject, Place)
+        assert (project / issue.subject.file).is_file()
+
+
+# ---------------------------------------------------------------------------
+# Folders, and what has to be filled in
+# ---------------------------------------------------------------------------
+
+
+def policy(root: pathlib.Path, said: dict[str, object]) -> None:
+    """Replace what the project asks for."""
+    path = root / "varda.yaml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(files.replace(text, "requirements", said), encoding="utf-8")
+
+
+def test_a_table_gets_what_its_folder_says() -> None:
+    """The nearest wins: the table, its folder, then the project."""
+    model = api.load(LOGISTICS)
+    said = {t.name: t.annotations for t in model.tables}
+    assert said["Carrier"]["ownership:owner"] == "Transport"
+    assert said["Sku"]["source:system"] == "WMS"
+    assert said["Party"]["ownership:owner"] == "Customer care"
+    assert said["Carrier"]["source:refreshed"] == "daily"
+    assert said["Shipment"]["source:refreshed"] == "hourly"
+
+
+def test_a_folder_in_a_folder_adds_to_it(project: pathlib.Path) -> None:
+    inner = project / "tables" / "transport" / "units"
+    inner.mkdir()
+    (inner / "_folder.yaml").write_text(
+        "defaults:\n  ownership: {owner: Warehousing}\n", encoding="utf-8"
+    )
+    name = "shipment_unit.yaml"
+    (project / "tables" / "transport" / name).rename(inner / name)
+    table = api.load(project).table("ShipmentUnit")
+    assert table is not None
+    assert table.annotations["ownership:owner"] == "Warehousing"
+    assert table.annotations["source:system"] == "TMS"
+    assert not said(project)
+
+
+def test_moving_a_table_changes_nothing_else(project: pathlib.Path) -> None:
+    """Folders are for people: no name in the database depends on one."""
+    before = api.generate(api.load(project)).artifacts
+    for path in sorted((project / "tables").rglob("*.yaml")):
+        if path.name != "_folder.yaml":
+            path.rename(project / "tables" / path.name)
+    policy(project, {})
+    after = api.generate(api.load(project)).artifacts
+    assert before["sql/mart.sql"] == after["sql/mart.sql"]
+
+
+def test_one_name_in_two_folders_is_a_mistake(project: pathlib.Path) -> None:
+    shutil.copy(project / CARRIER, project / "tables" / "shared")
+    assert any("Carrier" in f and "P001" in f for f in said(project))
+
+
+def test_the_top_folder_is_the_project_itself(project: pathlib.Path) -> None:
+    (project / "tables" / "_folder.yaml").write_text(
+        "title: All\n", encoding="utf-8"
+    )
+    (found,) = said(project)
+    assert "varda.yaml" in found
+
+
+@pytest.mark.parametrize(
+    ("level", "expected"),
+    [("required", "error P001"), ("recommended", "warning P002")],
+)
+def test_a_project_decides_what_is_asked_for(
+    project: pathlib.Path, level: str, expected: str
+) -> None:
+    policy(project, {"dimension": {"also_called": level}})
+    found = said(project)
+    assert found
+    assert all(f.startswith(expected) for f in found)
+    assert all("also_called is missing" in f for f in found)
+    assert any("tables/shared/date.yaml" in f for f in found)
+    # A dimension is asked for it, and a fact is not.
+    assert not any("inventory_snapshot" in f for f in found)
+
+
+def test_a_folder_can_ask_for_more_or_less(project: pathlib.Path) -> None:
+    policy(project, {"table": {"also_called": "required"}})
+    everywhere = said(project)
+    with (project / TRANSPORT).open("a", encoding="utf-8") as file:
+        file.write(
+            "requirements:\n"
+            "  table: {also_called: optional}\n"
+            "  measures: {title: recommended}\n"
+        )
+    found = said(project)
+    assert any("tables/transport/" in f for f in everywhere)
+    inside = [f for f in found if "tables/transport/" in f]
+    assert inside
+    assert all("title is missing" in f for f in inside)
+    assert not any("title is missing" in f for f in found if f not in inside)
+    assert any("also_called is missing" in f for f in found)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "description",
+        "fact_type",
+        "scd_type",
+        "grain",
+        "grain_columns",
+        "additivity",
+    ],
+)
+def test_what_is_optional_may_be_left_out(
+    project: pathlib.Path, name: str
+) -> None:
+    """Every generator works with a table that does not say it."""
+    part = "measures" if name == "additivity" else "table"
+    policy(project, {part: {name: "optional"}})
+    for path in (project / "tables").rglob("*.yaml"):
+        data = files.read(path).data
+        data.pop(name, None)
+        for measure in data.get("measures", {}).values():
+            if name == "additivity":
+                for key in (name, "not_additive_over", "aggregate"):
+                    measure.pop(key, None)
+        path.write_text(files.write(data), encoding="utf-8")
+    model = api.load(project)
+    assert not said(project)
+    assert api.generate(model).artifacts
+    assert site.build(model)
+
+
+def test_replacing_a_section_keeps_the_comments() -> None:
+    text = (LOGISTICS / "varda.yaml").read_text(encoding="utf-8")
+    new = files.replace(text, "requirements", {"table": {"means": "optional"}})
+    lines = [x for x in text.splitlines() if x.startswith("#")]
+    assert lines == [x for x in new.splitlines() if x.startswith("#")]
+    data = files.parse(pathlib.Path("varda.yaml"), new).data
+    assert data["requirements"] == {"table": {"means": "optional"}}
+    gone = files.replace(text, "requirements", {})
+    data = files.parse(pathlib.Path("varda.yaml"), gone).data
+    assert "requirements" not in data
+    assert "vocabulary" in data
+
+
+# ---------------------------------------------------------------------------
+# Writing
+# ---------------------------------------------------------------------------
+
+
+def table_files() -> list[str]:
+    return [
+        p.relative_to(LOGISTICS).as_posix()
+        for folder in ("tables", "codes")
+        for p in sorted((LOGISTICS / folder).rglob("*.yaml"))
+    ]
+
+
+@pytest.mark.parametrize("file", table_files())
+def test_opening_and_saving_changes_nothing(file: str) -> None:
+    """A file through the form comes back byte for byte."""
+    text = (LOGISTICS / file).read_text(encoding="utf-8")
+    given = editor.Editor(LOGISTICS).table(file)
+    through = json.loads(json.dumps(given["data"]))
+    found = editor.Editor(LOGISTICS).preview(file, through)
+    assert found["text"] == text
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "NO",
+        "a: b",
+        "007",
+        "- x",
+        "#1",
+        "it's",
+        'say "hi"',
+        "yes",
+        "1e3",
+        "é, è",
+        "{a}",
+        "x" * 200,
+        "word " * 40,
+        "2026-03-31",
+        "null",
+    ],
+)
+def test_what_is_written_reads_back(value: str) -> None:
+    data = {"fact": "A", "description": value, "means": {"wanted": value}}
+    text = files.write(data)
+    # `write` compares by its own reader; this asks another one, which may
+    # only differ where a text looks like a date to it.
+    other = yaml.safe_load(text)["description"]
+    assert " ".join(str(other).split()) == " ".join(value.split())
+
+
+# ---------------------------------------------------------------------------
+# The schema, the site and the commands
+# ---------------------------------------------------------------------------
+
+
+def test_the_schema_accepts_the_example() -> None:
+    jsonschema = pytest.importorskip("jsonschema")
+    project = load(LOGISTICS)
+    built = schema.build(project)
+    settings = files.read(LOGISTICS / "varda.yaml")
+    for part, docs in (
+        ("table", project.tables),
+        ("codes", project.codes),
+        ("folder", project.described),
+        ("project", {"varda.yaml": settings}),
+    ):
+        check = jsonschema.Draft7Validator(built[part])
+        for doc in docs.values():
+            assert not list(check.iter_errors(doc.data)), doc.path
+    owner = built["table"]["properties"]["ownership"]["properties"]["owner"]
+    assert "Transport" in [c["const"] for c in owner["anyOf"]]
+
+
+class _Links(html.parser.HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: list[str] = []
+        self.ids: set[str] = set()
+
+    def handle_starttag(
+        self,
+        tag: str,  # noqa: ARG002 — the parser gives it
+        attrs: list[tuple[str, str | None]],
+    ) -> None:
+        for name, value in attrs:
+            if name in {"href", "src"} and value:
+                self.links.append(value)
+            elif name == "id" and value:
+                self.ids.add(value)
+
+
+def test_every_link_in_the_site_leads_somewhere() -> None:
+    pages = site.build(api.load(LOGISTICS))
+    read = {}
+    for rel, text in pages.items():
+        if rel.endswith(".html"):
+            read[rel] = _Links()
+            read[rel].feed(text)
+    for rel, found in read.items():
+        for link in found.links:
+            if "://" in link or link.startswith("mailto:"):
+                continue
+            path, _, anchor = link.partition("#")
+            here = pathlib.PurePosixPath(rel).parent
+            to = rel
+            if path:
+                parts: list[str] = []
+                for part in (here / path).parts:
+                    if part == "..":
+                        parts.pop()
+                    else:
+                        parts.append(part)
+                to = "/".join(parts)
+            assert to in pages, f"{rel} links to {link}"
+            if anchor and to in read:
+                assert anchor in read[to].ids, f"{rel} links to {link}"
+
+
+def test_the_site_shows_what_an_extension_adds(project: pathlib.Path) -> None:
+    pages = site.build(api.load(project))
+    page = pages["tables/shipment.html"]
+    assert "transport-data@acme.example" in page
+    assert "Shipment" in pages["fields/ownership-owner.html"]
+    assert "The country a party is established in" in pages["vocabulary.html"]
+
+
+def test_the_site_follows_the_folders(project: pathlib.Path) -> None:
+    pages = site.build(api.load(project))
+    folder = pages["folders/transport.html"]
+    assert "../tables/shipment.html" in folder
+    assert "Transport management system" in folder
+    assert "tables/sku.html" not in folder.split("<main", 1)[1]
+    assert "../folders/transport.html" in pages["tables/shipment.html"]
+    # Without folders the site is by kind of table, as it is for LinkML.
+    for path in sorted((project / "tables").rglob("*.yaml")):
+        if path.name == "_folder.yaml":
+            path.unlink()
+        else:
+            path.rename(project / "tables" / path.name)
+    pages = site.build(api.load(project))
+    assert not any(rel.startswith("folders/") for rel in pages)
+    assert "<h2>Dimensions</h2>" in pages["index.html"]
+
+
+def test_the_site_shows_text_as_text(project: pathlib.Path) -> None:
+    change(project, CARRIER, "Rhine Road Freight", "<script>x</script>")
+    change(project, CARRIER, "A transport company", "<b>A</b> company")
+    pages = site.build(api.load(project))
+    for text in pages.values():
+        assert "<script>x" not in text
+        assert "<b>A</b>" not in text or text.startswith(("{", "window."))
+
+
+def test_the_commands(
+    tmp_path: pathlib.Path,
+    project: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = tmp_path / "mart"
+    model = str(EXAMPLES / "retail.yaml")
+    assert cli.main(["convert", model, "--out", str(out)]) == 0
+    assert cli.main(["check", str(out), "--strict"]) == 0
+    assert cli.main(["convert", model, "--out", str(out)]) == cli.EXIT_USAGE
+    assert cli.main(["site", str(project), "--out", str(tmp_path / "s")]) == 0
+    assert (tmp_path / "s" / "index.html").is_file()
+    built = str(tmp_path / "out")
+    assert cli.main(["generate", str(project), "--out", built]) == 0
+    assert cli.main(["verify", str(project), "--out", built]) == 0
+    assert cli.main(["site", str(tmp_path)]) == cli.EXIT_USAGE
+    assert "is not a project" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("command", "instead"),
+    [
+        (["bind", "fix", "."], "`varda check` names each retired term"),
+        (["bind", "suggest", ".", "--apply"], "`varda edit` proposes"),
+        (["bind", "enums"], "`varda edit` fills in a code list"),
+        (["bind", "pull", "acme", "new.json"], "put the new digest where"),
+    ],
+)
+def test_what_writes_linkml_says_so(
+    project: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: list[str],
+    instead: str,
+) -> None:
+    """A command that is not made for table files yet names what is."""
+    monkeypatch.chdir(project)
+    assert cli.main(command) == cli.EXIT_USAGE
+    assert instead in capsys.readouterr().err
+    assert not said(project)
+
+
+def test_schema_leaves_an_editors_settings_alone(
+    project: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = project / ".vscode" / "settings.json"
+    settings.parent.mkdir()
+    settings.write_text('{"editor.fontSize": 15}', encoding="utf-8")
+    assert cli.main(["schema", str(project)]) == 0
+    assert settings.read_text(encoding="utf-8") == '{"editor.fontSize": 15}'
+    assert "yaml.schemas" in capsys.readouterr().out
+    assert (project / ".varda" / "table.schema.json").is_file()
+
+
+# ---------------------------------------------------------------------------
+# The editor
+# ---------------------------------------------------------------------------
+
+
+def test_a_new_table_starts_with_what_is_still_missing(
+    project: pathlib.Path,
+) -> None:
+    given = {"fact": "Claim", "dimensions": [["party", {"to": "Party"}]]}
+    found = editor.Editor(project).preview("tables/claim.yaml", given)
+    missing = {".".join(f["path"]) for f in found["findings"] if f["missing"]}
+    assert missing == {
+        "description",
+        "fact_type",
+        "grain",
+        "grain_columns",
+        "means",
+        "ownership.owner",
+        "ownership.steward",
+        "source.system",
+    }
+    assert "Claim" in found["html"]
+    assert not (project / "tables" / "claim.yaml").exists()
+
+
+def test_a_meaning_is_proposed(project: pathlib.Path) -> None:
+    change(
+        project,
+        SHIPMENT,
+        "carrier: {to: Carrier, means: acmeo:hasCarrier}",
+        "carrier: Carrier",
+    )
+    edit = editor.Editor(project)
+    given = edit.table(SHIPMENT)["data"]
+    found = edit.preview(SHIPMENT, given)["suggestions"]
+    assert found["dimensions.carrier.means"]["term"] == "acmeo:hasCarrier"
+
+
+def test_saving_keeps_the_comment_a_file_opens_with(
+    project: pathlib.Path,
+) -> None:
+    path = project / CARRIER
+    text = path.read_text(encoding="utf-8")
+    path.write_text(f"# Ask Transport first.\n{text}", encoding="utf-8")
+    edit = editor.Editor(project)
+    given = edit.table(CARRIER)
+    assert not given["comments"]
+    given["data"]["description"] = "Somebody who moves shipments."
+    edit.save(CARRIER, given["data"], given["hash"])
+    after = path.read_text(encoding="utf-8")
+    assert after.startswith("# Ask Transport first.\ndimension: Carrier\n")
+    assert "Somebody who moves shipments." in after
+
+
+def test_saving_over_somebody_elses_change_is_refused(
+    project: pathlib.Path,
+) -> None:
+    edit = editor.Editor(project)
+    given = edit.table(CARRIER)
+    change(project, CARRIER, "moves shipments", "carries goods")
+    with pytest.raises(editor.StaleError, match="changed outside"):
+        edit.save(CARRIER, given["data"], given["hash"])
+    with pytest.raises(editor.EditError, match="already is a file"):
+        edit.save(CARRIER, given["data"], None)
+    assert "carries goods" in (project / CARRIER).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "file",
+    [
+        "../outside.yaml",
+        "tables/../varda.yaml",
+        "/etc/hosts",
+        "varda.yaml",
+        "tables/x.yaml/../../y.yaml",
+        "tables/Å.yaml",
+        "tables/_folder.yaml",
+        "tables/transport/../../varda.yaml",
+    ],
+)
+def test_the_editor_touches_table_files_only(
+    project: pathlib.Path, file: str
+) -> None:
+    edit = editor.Editor(project)
+    with pytest.raises(editor.EditError):
+        edit.table(file)
+    with pytest.raises(editor.EditError):
+        edit.save(file, {"fact": "X"}, None)
+
+
+def test_two_columns_of_one_name_are_not_saved(project: pathlib.Path) -> None:
+    edit = editor.Editor(project)
+    given = edit.table(CARRIER)
+    given["data"]["attributes"].append(["scac", {"type": "date"}])
+    found = edit.preview(CARRIER, given["data"])["findings"]
+    assert any("used twice" in f["message"] for f in found)
+    with pytest.raises(editor.EditError, match="used twice"):
+        edit.save(CARRIER, given["data"], given["hash"])
+
+
+def test_a_table_can_go_to_another_folder(project: pathlib.Path) -> None:
+    edit = editor.Editor(project)
+    given = edit.table(CARRIER)
+    to = "tables/shared/carrier.yaml"
+    found = edit.preview(to, given["data"])
+    assert {".".join(f["path"]) for f in found["findings"]} == {
+        "ownership.owner",
+        "ownership.steward",
+        "source.system",
+    }
+    text = (project / CARRIER).read_text(encoding="utf-8")
+    with pytest.raises(editor.EditError, match="already is a file"):
+        edit.save(PARTY, given["data"], given["hash"], CARRIER)
+    with pytest.raises(editor.StaleError):
+        edit.save(to, given["data"], "0", CARRIER)
+    assert (project / CARRIER).read_text(encoding="utf-8") == text
+    edit.save(to, given["data"], given["hash"], CARRIER)
+    assert not (project / CARRIER).exists()
+    assert (project / to).read_text(encoding="utf-8") == text
+
+
+def test_the_policy_is_edited_with_its_effect(project: pathlib.Path) -> None:
+    edit = editor.Editor(project)
+    asked = edit.project()["asked"]
+    wanted = {**asked["said"], "dimension": {"also_called": "required"}}
+    found = edit.requirements(wanted)
+    gaps = {g["title"]: g["required"] for g in found["gaps"]}
+    assert gaps["Date"] == ["also_called"]
+    assert "Shipment" not in gaps
+    assert not said(project)  # nothing is written yet
+    edit.save_requirements(wanted, asked["hash"])
+    assert all("also_called is missing" in f for f in said(project))
+    with pytest.raises(editor.StaleError):
+        edit.save_requirements({}, asked["hash"])
+
+
+# ---------------------------------------------------------------------------
+# Drafts, another name, and taking away
+# ---------------------------------------------------------------------------
+
+UNFINISHED = "fact: Claim\ndraft: true\ndimensions:\n  party: Party\n"
+
+
+def test_a_draft_holds_up_nothing(
+    project: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """What is generated is what it would be without the draft."""
+    before = api.generate(api.load(project)).artifacts
+    path = project / "tables" / "claim.yaml"
+    path.write_text(UNFINISHED, encoding="utf-8")
+    model = api.load(project)
+    assert api.generate(model, strict=True).artifacts == before
+    issues = [i for i in api.check(model).issues if i.code == "P003"]
+    assert {i.severity for i in issues} == {"info"}
+    assert any("grain is missing" in i.message for i in issues)
+    assert cli.main(["check", str(project), "--strict"]) == 0
+    assert "(1 draft left out)" in capsys.readouterr().out
+    # Without the word it is an unfinished table like any other.
+    change(project, "tables/claim.yaml", "draft: true", "draft: false")
+    assert any("grain is missing" in f for f in said(project))
+
+
+def test_a_draft_is_on_the_site_and_says_so(project: pathlib.Path) -> None:
+    path = project / "tables" / "claim.yaml"
+    path.write_text(UNFINISHED, encoding="utf-8")
+    pages = site.build(api.load(project))
+    assert "Draft</span>" in pages["tables/claim.html"]
+    assert "Draft</span>" not in pages["tables/shipment.html"]
+    tables = json.loads(pages["model.json"])["tables"]
+    assert [t["name"] for t in tables if t["draft"]] == ["Claim"]
+
+
+def test_a_finished_table_cannot_use_a_draft(project: pathlib.Path) -> None:
+    """Its foreign key would point at a table nobody makes."""
+    change(project, CARRIER, "description:", "draft: true\ndescription:")
+    (found,) = said(project)
+    assert found.startswith(f"error P001 {SHIPMENT}:13 carrier.to: Carrier is")
+    edit = editor.Editor(project)
+    findings = edit.preview(CARRIER, edit.table(CARRIER)["data"])["findings"]
+    assert [f["path"] for f in findings if f["severity"] == "error"] == [
+        ["draft"]
+    ]
+    change(project, SHIPMENT, "description:", "draft: true\ndescription:")
+    assert not said(project)
+
+
+def test_a_table_can_use_a_draft_code_lists_name(
+    project: pathlib.Path,
+) -> None:
+    """Tables and code lists are named apart, so one is not the other."""
+    path = project / "tables" / "mode.yaml"
+    path.write_text(
+        "dimension: TransportModeCode\ndraft: true\n", encoding="utf-8"
+    )
+    assert not said(project)
+
+
+def rename(
+    root: pathlib.Path, file: str, name: str, title: str
+) -> dict[str, object]:
+    edit = editor.Editor(root)
+    return edit.rename(file, name, title, edit.table(file)["hash"])
+
+
+def everything(root: pathlib.Path) -> dict[str, str]:
+    return {
+        p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
+        for p in sorted(root.rglob("*.yaml"))
+    }
+
+
+def test_a_new_name_is_new_everywhere(project: pathlib.Path) -> None:
+    """Every file that uses it follows, with its comments where they were."""
+    change(project, SHIPMENT, "  shipper:", "  # who sends it\n  shipper:")
+    before = everything(project)
+    found = rename(project, PARTY, "Partner", "Partner")
+    assert found == {
+        "file": "tables/shared/partner.yaml",
+        "physical": [
+            ("dim_party", "dim_partner"),
+            ("party_key", "partner_key"),
+        ],
+        "users": ["Shipment"],
+    }
+    shipment = (project / SHIPMENT).read_text(encoding="utf-8")
+    assert "  # who sends it\n  shipper: {to: Partner," in shipment
+    assert "consignee: {to: Partner," in shipment
+    assert not said(project)
+    rename(project, "tables/shared/partner.yaml", "Party", "Party")
+    assert everything(project) == before
+
+
+def test_a_code_lists_new_name_reaches_its_columns(
+    project: pathlib.Path,
+) -> None:
+    found = rename(
+        project, "codes/transport_mode_code.yaml", "ModeCode", "Mode code"
+    )
+    assert found["users"] == ["Transport mode"]
+    assert not said(project)
+
+
+def test_what_people_typed_is_kept_as_the_title(project: pathlib.Path) -> None:
+    rename(project, CARRIER, "Haulier3PL", "Haulier (3PL)")
+    text = (project / "tables/transport/haulier3_pl.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert text.startswith("dimension: Haulier3PL\ntitle: Haulier (3PL)\n")
+    # A file that goes by another name than its table keeps it.
+    (project / PARTY).rename(project / "tables/shared/people.yaml")
+    found = rename(project, "tables/shared/people.yaml", "Partner", "Partner")
+    assert found["file"] == "tables/shared/people.yaml"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Date", "already is a table Date"),
+        ("", "letters and digits"),
+        ("A b", "letters and digits"),
+    ],
+)
+def test_a_name_that_cannot_be_is_refused(
+    project: pathlib.Path, name: str, expected: str
+) -> None:
+    before = everything(project)
+    with pytest.raises(editor.EditError, match=expected):
+        rename(project, PARTY, name, name)
+    assert everything(project) == before
+
+
+def test_saying_what_a_name_would_change_changes_nothing(
+    project: pathlib.Path,
+) -> None:
+    before = everything(project)
+    edit = editor.Editor(project)
+    given = edit.table(PARTY)["hash"]
+    found = edit.rename(PARTY, "Partner", "Partner", given, only_say=True)
+    assert found["users"] == ["Shipment"]
+    with pytest.raises(editor.StaleError):
+        edit.rename(PARTY, "Partner", "Partner", "0")
+    assert everything(project) == before
+
+
+def test_a_file_nobody_can_read_stops_both(project: pathlib.Path) -> None:
+    """It may use the table, and nobody would know."""
+    change(project, SHIPMENT, "  shipped_date: {", "\tshipped_date: {")
+    with pytest.raises(editor.EditError, match="cannot be read"):
+        rename(project, PARTY, "Partner", "Partner")
+    edit = editor.Editor(project)
+    with pytest.raises(editor.EditError, match="cannot be read"):
+        edit.delete(PARTY, edit.table(PARTY)["hash"])
+
+
+def test_a_table_in_use_is_not_deleted(project: pathlib.Path) -> None:
+    edit = editor.Editor(project)
+    with pytest.raises(editor.EditError, match="Shipment uses it"):
+        edit.delete(CARRIER, edit.table(CARRIER)["hash"])
+    with pytest.raises(editor.EditError, match="are in this folder"):
+        edit.delete(TRANSPORT, edit.table(TRANSPORT)["hash"])
+    with pytest.raises(editor.StaleError):
+        edit.delete(SHIPMENT, "0")
+    assert everything(project) == everything(LOGISTICS)
+
+
+@pytest.fixture
+def snowflake(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Convert the example with a tree, a bridge and levels in other tables."""
+    root = tmp_path / "snowflake"
+    model = str(EXAMPLES / "snowflake.yaml")
+    assert cli.main(["convert", model, "--out", str(root)]) == 0
+    return root
+
+
+def rename_column(
+    root: pathlib.Path, at: tuple[str, str, str], name: str, title: str = ""
+) -> dict[str, object]:
+    edit = editor.Editor(root)
+    file, section, old = at
+    given = {"section": section, "old": old, "name": name, "title": title}
+    return edit.rename_column(file, given, edit.table(file)["hash"])
+
+
+@pytest.mark.parametrize("example", ["project", "snowflake"])
+def test_any_column_can_have_another_name(
+    example: str, request: pytest.FixtureRequest
+) -> None:
+    """Nothing new is wrong with it, and back again is as it was."""
+    root = request.getfixturevalue(example)
+    before = everything(root)
+    findings = sorted(i.code for i in api.check(api.load(root)).issues)
+    for file, doc in reader.load(root).tables.items():
+        for section in ("dimensions", fields.columns_in(doc.data), "measures"):
+            for name, held in (doc.data.get(section) or {}).items():
+                if name in fields.derived(doc.data):
+                    continue
+                rename_column(root, (file, section, name), "another")
+                report = api.check(api.load(root))
+                found = sorted(i.code for i in report.issues)
+                assert found == findings, (file, name)
+                title = held.get("title", "") if isinstance(held, dict) else ""
+                rename_column(root, (file, section, "another"), name, title)
+                assert everything(root) == before, (file, name)
+
+
+def test_a_columns_new_name_goes_everywhere(snowflake: pathlib.Path) -> None:
+    """Into the levels of another table too, and into what goes by a key."""
+    at = ("tables/country.yaml", "attributes", "country_name")
+    found = rename_column(snowflake, at, "short_name")
+    assert found["physical"] == [("country_name", "short_name")]
+    assert found["users"] == ["City"]
+    city = (snowflake / "tables/city.yaml").read_text(encoding="utf-8")
+    assert "country.short_name > region.region_name > city_name" in city
+    at = ("tables/product.yaml", "attributes", "gtin")
+    rename_column(snowflake, at, "barcode")
+    product = (snowflake / "tables/product.yaml").read_text(encoding="utf-8")
+    assert "columns: [barcode]" in product
+    assert "path: brand > product_name by barcode" in product
+    at = ("tables/reporting.yaml", "dimensions", "manager")
+    assert rename_column(snowflake, at, "boss")["users"] == ["Employee"]
+    text = (snowflake / "tables/employee.yaml").read_text(encoding="utf-8")
+    assert "from: boss, to: employee" in text
+    # The employee's own link has the name too, and is another column.
+    assert "{tree: manager," in text
+
+
+def test_a_columns_title_is_kept(project: pathlib.Path) -> None:
+    """In each way an entry can be written, and beside its comments."""
+    change(project, SHIPMENT, "  shipper:", "  # who sends it\n  shipper:")
+    typed = "Number, on the label"
+    for section, name in {
+        "degenerate_dimensions": "shipment_number",
+        "dimensions": "shipper",
+        "measures": "unit_count",
+    }.items():
+        new = f"{name}_x"
+        rename_column(project, (SHIPMENT, section, name), new, typed)
+        data = reader.load(project).tables[SHIPMENT].data
+        assert data[section][new]["title"] == typed
+        assert name not in data[section]
+    text = (project / SHIPMENT).read_text(encoding="utf-8")
+    assert "  # who sends it\n  shipper_x:" in text
+    assert not said(project)
+
+
+@pytest.mark.parametrize(
+    ("at", "name", "expected"),
+    [
+        ((PARTY, "attributes", "party_code"), "party_name", "already has"),
+        ((PARTY, "attributes", "party_code"), "party_key", "already has"),
+        ((PARTY, "attributes", "party_code"), "Party code", "letters and"),
+        ((PARTY, "attributes", "nothing"), "other", "there is no nothing"),
+        ((PARTY, "examples", "0"), "other", "there is no 0"),
+        (
+            ("tables/shared/date.yaml", "attributes", "date_key"),
+            "day_key",
+            "varda names date_key itself",
+        ),
+    ],
+)
+def test_a_column_name_that_cannot_be_is_refused(
+    project: pathlib.Path, at: tuple[str, str, str], name: str, expected: str
+) -> None:
+    before = everything(project)
+    with pytest.raises(editor.EditError, match=expected):
+        rename_column(project, at, name)
+    assert everything(project) == before
+
+
+def test_what_is_deleted_can_come_back(project: pathlib.Path) -> None:
+    edit = editor.Editor(project)
+    before = everything(project)
+    edit.delete(SHIPMENT, edit.table(SHIPMENT)["hash"])
+    assert not (project / SHIPMENT).exists()
+    edit.restore(SHIPMENT)
+    assert everything(project) == before
+    with pytest.raises(editor.EditError, match="cannot be put back"):
+        edit.restore(SHIPMENT)
+
+
+def test_a_folder_gets_another_name(project: pathlib.Path) -> None:
+    before = api.generate(api.load(project)).artifacts
+    edit = editor.Editor(project)
+    given = edit.table(TRANSPORT)["hash"]
+    with pytest.raises(editor.EditError, match="already is a folder"):
+        edit.rename(TRANSPORT, "shared", "Shared", given)
+    found = edit.rename(TRANSPORT, "moving_goods", "Moving goods", given)
+    assert found["file"] == "tables/moving_goods/_folder.yaml"
+    assert not (project / "tables" / "transport").exists()
+    model = api.load(project)
+    assert model.project is not None
+    assert model.project.folders["moving_goods"].title == "Moving goods"
+    assert api.generate(model).artifacts == before
+
+
+def test_an_empty_folder_goes_and_comes_back(project: pathlib.Path) -> None:
+    edit = editor.Editor(project)
+    file = "tables/claims/_folder.yaml"
+    given = edit.save(file, {"title": "Claims"}, None)
+    edit.delete(file, given["hash"])
+    assert not (project / "tables" / "claims").exists()
+    edit.restore(file)
+    assert (project / file).is_file()
+
+
+def test_the_order_in_the_file_is_the_order_everywhere(
+    project: pathlib.Path,
+) -> None:
+    edit = editor.Editor(project)
+    given = edit.table(SHIPMENT)
+    given["data"]["measures"].reverse()
+    edit.save(SHIPMENT, given["data"], given["hash"])
+    sql = api.generate(api.load(project)).artifacts["sql/mart.sql"]
+    table = re.split(r"CREATE TABLE \S*fct_shipment\W", sql)[1]
+    assert table.index("total_gross_weight_kg") < table.index("unit_count")
+
+
+# ---------------------------------------------------------------------------
+# Fields of one's own: several values, and names on GitHub
+# ---------------------------------------------------------------------------
+
+DOCUMENTS = """\
+title: Source
+table:
+  documents: {title: Document types, many: true, show: badge}
+  layers: {many: true, choices: {raw: As it came, clean: Checked}}
+"""
+
+
+@pytest.fixture
+def documents(project: pathlib.Path) -> pathlib.Path:
+    """Describe the source by its documents, instead of by its system."""
+    for path in [*project.glob("tables/**/*.yaml"), project / "varda.yaml"]:
+        text = path.read_text(encoding="utf-8")
+        text = re.sub(r"(?m)^ *source: \{.*\}\n", "", text)
+        path.write_text(text.replace("defaults:\n\n", ""), encoding="utf-8")
+    (project / "fields" / "source.yaml").write_text(DOCUMENTS, encoding="utf-8")
+    return project
+
+
+def add(root: pathlib.Path, file: str, line: str) -> None:
+    with (root / file).open("a", encoding="utf-8") as out:
+        out.write(f"{line}\n")
+
+
+def test_a_field_can_hold_several_values(documents: pathlib.Path) -> None:
+    add(documents, SHIPMENT, "source: {documents: [Order, Status]}")
+    add(documents, CARRIER, "source: {documents: Status, layers: [raw, clean]}")
+    assert not said(documents)
+    model = api.load(documents)
+    carrier = model.table("Carrier")
+    assert carrier is not None
+    assert carrier.annotations["source:documents"] == ["Status"]
+    page = site.build(model)["fields/source-documents.html"]
+    order, status = page.split('id="order"')[1].split('id="status"')
+    assert "Shipment" in order
+    assert "Carrier" not in order.split("</section>")[0]
+    assert "Carrier" in status.split("</section>")[0]
+    assert "Shipment" in status.split("</section>")[0]
+    tables = editor.Editor(documents).project()["tables"]
+    shown = {t["name"]: t["shown"].get("source.documents") for t in tables}
+    assert shown["Shipment"] == ["Order", "Status"]
+    assert shown["Carrier"] == ["Status"]
+    assert shown["Party"] is None
+
+
+def test_each_of_several_values_is_checked(documents: pathlib.Path) -> None:
+    add(documents, CARRIER, "source: {layers: [raw, claen]}")
+    (found,) = said(documents)
+    assert "claen" in found
+    assert "clean" in found
+
+
+def test_several_where_one_is_asked_is_said(project: pathlib.Path) -> None:
+    change(project, CARRIER, "description:", "ownership: {owner: [A, B]}\nx:")
+    assert any("one value here, not a list" in f for f in said(project))
+
+
+def test_a_list_is_said_with_many(documents: pathlib.Path) -> None:
+    change(
+        documents, "fields/source.yaml", "many: true, show", "type: list, show"
+    )
+    assert any("write many: true" in f for f in said(documents))
+
+
+def test_the_schema_offers_one_value_or_several(
+    documents: pathlib.Path,
+) -> None:
+    project = api.load(documents).project
+    assert project is not None
+    built = schema.build(project)["table"]
+    given = built["properties"]["source"]["properties"]["layers"]["anyOf"]
+    assert given[1]["type"] == "array"
+    assert [c["const"] for c in given[1]["items"]["anyOf"]] == ["raw", "clean"]
+
+
+@pytest.fixture
+def owned(project: pathlib.Path) -> pathlib.Path:
+    """Name the owners on GitHub, in a repository with more in it."""
+    change(
+        project,
+        "fields/ownership.yaml",
+        "    show: badge\n    choices:\n"
+        "      Transport: The transport planning team\n"
+        "      Warehousing: The warehouse operations team\n"
+        "      Customer care: The team that knows the customers\n"
+        "      Data platform: The team that runs the warehouse itself\n",
+        "    show: badge\n    type: github\n    many: true\n",
+    )
+    for path in project.glob("tables/**/*.yaml"):
+        text = path.read_text(encoding="utf-8")
+        for old, new in {
+            "Transport": "acme/transport",
+            "Warehousing": "acme/warehousing",
+            "Customer care": "[mona, hubot]",
+            "Data platform": '"@acme/platform"',
+        }.items():
+            text = text.replace(f"owner: {old}", f"owner: {new}")
+        path.write_text(text, encoding="utf-8")
+    change(
+        project,
+        "varda.yaml",
+        "requirements:",
+        "codeowners: ownership.owner\nrequirements:",
+    )
+    (project.parent / ".git").mkdir()
+    return project
+
+
+def owners(root: pathlib.Path) -> str:
+    path = root.parent / ".github" / "CODEOWNERS"
+    return path.read_bytes().decode("utf-8")
+
+
+def test_owners_are_asked_by_github(
+    owned: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A folder has one line, and a table one where it differs."""
+    assert not said(owned)
+    command = ["codeowners", str(owned)]
+    assert cli.main([*command, "--check"]) == 1
+    assert not (owned.parent / ".github").exists()
+    assert cli.main(command) == 0
+    assert cli.main([*command, "--check"]) == 0
+    assert "no owner" not in capsys.readouterr().out
+    assert [x for x in owners(owned).splitlines() if x[0] == "/"] == [
+        "/logistics/tables/transport/ @acme/transport",
+        "/logistics/tables/warehousing/ @acme/warehousing",
+        "/logistics/tables/shared/date.yaml @acme/platform",
+        "/logistics/tables/shared/party.yaml @mona @hubot",
+    ]
+    # Another name is another file, and so another line.
+    rename(owned, PARTY, "Partner", "Partner")
+    assert cli.main([*command, "--check"]) == 1
+    assert cli.main(command) == 0
+    assert "/shared/partner.yaml @mona @hubot" in owners(owned)
+    assert "party.yaml" not in owners(owned)
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_other_lines_of_codeowners_stay(owned: pathlib.Path, end: str) -> None:
+    path = owned.parent / ".github" / "CODEOWNERS"
+    path.parent.mkdir()
+    path.write_bytes(f"# ours{end}* @boss{end}".encode())
+    assert cli.main(["codeowners", str(owned)]) == 0
+    first = owners(owned)
+    assert first.startswith(f"# ours{end}* @boss{end}{end}# varda:begin")
+    assert first.count("\n") == first.count(end)
+    path.write_bytes(f"{first}/infra/ @ops{end}".encode())
+    change(owned, TRANSPORT, "acme/transport", "acme/moving")
+    assert cli.main(["codeowners", str(owned)]) == 0
+    assert owners(owned) == (
+        first.replace("@acme/transport", "@acme/moving") + f"/infra/ @ops{end}"
+    )
+    # A mark somebody took away leaves no telling whose line is whose.
+    path.write_bytes(owners(owned).replace("# varda:end", "# end").encode())
+    before = owners(owned)
+    assert cli.main(["codeowners", str(owned)]) == 1
+    assert owners(owned) == before
+
+
+def test_a_draft_has_an_owner_too(owned: pathlib.Path) -> None:
+    """Its file is in the repository, and somebody may change it."""
+    path = owned / "tables" / "claim.yaml"
+    path.write_text(
+        f"{UNFINISHED}ownership: {{owner: mona}}\n", encoding="utf-8"
+    )
+    assert cli.main(["codeowners", str(owned)]) == 0
+    assert "/logistics/tables/claim.yaml @mona" in owners(owned)
+
+
+@pytest.mark.parametrize(
+    ("where", "new", "expected"),
+    [
+        ((TRANSPORT, "acme/transport"), "The team", "not a name on GitHub"),
+        ((TRANSPORT, "acme/transport"), "@acme/transport", "cannot be read"),
+        ((SHIPMENT, "  carrier:"), "\tcarrier:", "cannot be read"),
+        (("varda.yaml", "ownership.owner"), "ownership.boss", "has a field"),
+        (
+            ("varda.yaml", "ownership.owner"),
+            "ownership.steward",
+            "type: github",
+        ),
+        (("varda.yaml", "codeowners: ownership.owner\n"), "", "does not say"),
+    ],
+)
+def test_owners_nobody_can_be_sure_of_are_not_written(
+    owned: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    where: tuple[str, str],
+    new: str,
+    expected: str,
+) -> None:
+    """Leaving somebody out would let a change through without them."""
+    assert cli.main(["codeowners", str(owned)]) == 0
+    before = owners(owned)
+    change(owned, *where, new)
+    assert cli.main(["codeowners", str(owned)]) == 1
+    assert expected in capsys.readouterr().err
+    assert owners(owned) == before
+
+
+def test_owners_need_a_repository_and_plain_names(
+    owned: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (owned / "tables/transport").rename(owned / "tables/our transport")
+    assert cli.main(["codeowners", str(owned)]) == 1
+    assert "another name" in capsys.readouterr().err
+    (owned.parent / ".git").rmdir()
+    assert cli.main(["codeowners", str(owned)]) == 1
+    assert "not in a git repository" in capsys.readouterr().err
+
+
+@pytest.fixture
+def running(project: pathlib.Path) -> Iterator[server.Server]:
+    """Serve the editor on a free port."""
+    found = server.Server(project, 0)
+    thread = threading.Thread(target=found.serve_forever, daemon=True)
+    thread.start()
+    yield found
+    found.shutdown()
+    found.server_close()
+
+
+def call(
+    running: server.Server,
+    path: str,
+    headers: dict[str, str],
+    body: object = None,
+) -> int:
+    port = running.server_address[1]
+    link = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    text = None if body is None else json.dumps(body)
+    link.request("GET" if text is None else "POST", path, text, headers)
+    status = link.getresponse().status
+    link.close()
+    return status
+
+
+def test_the_server_answers_its_own_page_only(running: server.Server) -> None:
+    """Another site can reach a local port; it must not get anywhere."""
+    token = {"X-Varda-Token": running.token}
+    save = {"file": "tables/x.yaml", "data": {"fact": "X"}, "hash": None}
+    assert running.server_address[0] == "127.0.0.1"
+    assert call(running, "/", {}) == 200
+    assert call(running, "/api/project", token) == 200
+    assert call(running, "/api/project", {}) == 404
+    assert call(running, "/", {"Host": "evil.example"}) == 403
+    assert call(running, "/api/save", {}, save) == 403
+    evil = {**token, "Origin": "https://evil.example"}
+    assert call(running, "/api/save", evil, save) == 403
+    assert not (running.editor.root / "tables" / "x.yaml").exists()
+    assert call(running, "/api/save", token, save) == 200
+    assert call(running, "/api/save", token, save) == 400
+    assert call(running, "/site/tables/shipment.html", {}) == 200
+
+
+def test_every_field_type_has_a_check_or_is_free_text() -> None:
+    """A type in ``core.yaml`` that nothing knows would check nothing."""
+    used = {f.type for part in fields.core().values() for f in part.values()}
+    page = (server.STATIC / "edit.js").read_text(encoding="utf-8")
+    drawn = page[page.index("const controls = {") :]
+    for name in (used | set(fields.SIMPLE_TYPES)) - {"links", "entries"}:
+        assert name in fields.CHECKS, name
+        known = re.search(rf'[\s".]{re.escape(name)}"?(\]| =|:)', drawn)
+        assert known or name in {"keys", "values"}, name

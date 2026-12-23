@@ -1,0 +1,14 @@
+dimension: StorageLocation
+description: A place in a warehouse where stock is kept.
+scd_type: 1
+natural_key: location_code
+means: acme:storage-location
+attributes:
+  location_code:
+    type: code
+    description: The warehouse, aisle, bay and level, as AMS1-A12-032.
+    means: dcterms:identifier
+  location_type: {type: StorageLocationTypeCode, required: true}
+examples:
+  - {location_code: AMS1-A12-032, location_type: RACK}
+  - {location_code: AMS1-S01-014, location_type: SHLF}

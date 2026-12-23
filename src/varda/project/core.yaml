@@ -1,0 +1,266 @@
+# Varda's own fields, declared the way a project declares its own in fields/.
+# The editor's form, the JSON Schema and the checks are all made from this.
+#
+# A title is the term dimensional modeling has for it, and so is the name in
+# the file. The help explains the term, for whoever does not know it.
+#
+#   level   required, recommended or optional, until a project says otherwise
+#   locked  varda cannot build the table without it, so nobody can relax it
+#   on      another title or help for one kind of table
+
+table:
+  draft:
+    title: Draft
+    type: boolean
+    help: Not finished yet. It is left out of everything varda generates, so it does not hold up the other tables.
+  title:
+    title: Title
+    type: text
+    help: Shown instead of the name, where the name does not read well.
+  description:
+    title: Description
+    type: long text
+    level: required
+    essential: true
+    help: What the table holds, for somebody outside the team.
+  fact_type:
+    title: Fact type
+    for: fact
+    level: required
+    essential: true
+    help: When a row is written. It decides how the table is loaded, and what its measures can be summed over.
+    choices:
+      transaction: {title: Transaction, help: "One row per event, written once."}
+      periodic_snapshot: {title: Periodic snapshot, help: "One row per period, such as the stock at the end of each day."}
+      accumulating_snapshot: {title: Accumulating snapshot, help: "One row per process, updated at each milestone."}
+      factless: {title: Factless, help: Events or coverage without a measure.}
+  scd_type:
+    title: SCD type
+    for: dimension
+    level: required
+    essential: true
+    help: Slowly changing dimension. What a changed attribute does to the row. Type 3 is set per attribute, with previous_of.
+    choices:
+      0: {title: "Type 0: retain original", help: Attributes never change.}
+      1: {title: "Type 1: overwrite", help: Only the latest value is kept.}
+      2: {title: "Type 2: add new row", help: "Each change adds a version, so a fact keeps the values of its time."}
+  grain:
+    title: Grain
+    for: [fact, bridge]
+    type: text
+    level: required
+    essential: true
+    help: What one row is, as a sentence that starts with "one row per".
+    example: one row per product per line of a receipt
+  grain_columns:
+    title: Grain columns
+    for: [fact, bridge]
+    type: columns
+    level: required
+    essential: true
+    help: The same grain as columns. The dimensions and degenerate dimensions that together identify a row.
+  natural_key:
+    title: Natural key
+    for: dimension
+    type: columns
+    level: required
+    essential: true
+    help: The business key. The attributes by which the source identifies a member, such as a customer number.
+  means:
+    title: Meaning
+    type: meaning
+    essential: true
+    help: What a row is, in the vocabulary.
+  dimensions:
+    title: Dimensions
+    type: links
+    essential: true
+    help: The dimension tables it references. One that is used twice gets a role each time, such as order date and ship date.
+    on:
+      dimension:
+        title: Referenced dimensions
+        help: An outrigger, or the next level of a snowflaked hierarchy.
+  degenerate_dimensions:
+    title: Degenerate dimensions
+    for: fact
+    type: entries
+    essential: true
+    help: Dimension values without a dimension table, such as an order number.
+  attributes:
+    title: Attributes
+    for: [dimension, bridge]
+    type: entries
+    essential: true
+    help: What you filter, group and label by.
+    on:
+      bridge: {help: What describes the relation itself, such as a role or a date.}
+  measures:
+    title: Measures
+    for: [fact, bridge]
+    type: entries
+    essential: true
+    help: The numeric facts, each with its unit and its additivity.
+    on:
+      bridge: {help: A weighting factor, for instance.}
+  hierarchies:
+    title: Hierarchies
+    for: dimension
+    type: drills
+    help: Drill paths from coarse to fine, as in "category > brand > product".
+  examples:
+    title: Example rows
+    type: rows
+    help: Two or three made-up rows. They are checked against the grain and the types.
+  surrogate_key:
+    title: Surrogate key
+    for: dimension
+    type: text
+    help: Named after the table. Only needed for a table that exists already.
+  durable_key:
+    title: Durable key
+    for: dimension
+    type: boolean or name
+    help: A key that stays the same across the type 2 versions of a member.
+  alternate_keys:
+    title: Alternate keys
+    for: dimension
+    type: keys
+    help: For members that several sources identify, each by a key of its own. Used instead of a natural key.
+  version_columns:
+    title: Version columns
+    for: dimension
+    type: versions
+    help: The housekeeping columns of type 2. These are valid_from, valid_to and is_current, unless you choose others.
+  default_additivity:
+    title: Default additivity
+    for: fact
+    help: What holds for a measure that does not say.
+    choices:
+      non_additive: {title: Non-additive, help: Never summed.}
+  also_called:
+    title: Also called
+    type: list
+    help: Synonyms. Search finds the table by them.
+  physical_name:
+    title: Physical name
+    type: text
+    help: Derived from the name. Only needed for a table that exists already.
+
+link:
+  to:
+    title: Dimension
+    type: dimension
+    level: required
+    locked: true
+    essential: true
+    help: The dimension table it references.
+  description:
+    title: Description
+    type: long text
+    help: What this role stands for, when the name does not say enough.
+  title: {title: Title, type: text}
+  required:
+    title: Required
+    type: boolean
+    help: Yes, unless you say no. It is better to link such a row to an "unknown" member than to nothing.
+  joins_on:
+    title: Joins on
+    help: The surrogate key, which is the version of the member at the time, unless you choose otherwise.
+    choices:
+      durable_key: {title: Durable key, help: "The member, across all its versions."}
+  means: {title: Meaning, type: meaning, help: "The relation it stands for, in the vocabulary."}
+  also_called: {title: Also called, type: list}
+  physical_name: {title: Physical name, type: text}
+
+column:
+  type:
+    title: Type
+    type: datatype
+    level: required
+    locked: true
+    essential: true
+    help: "text(20), date, integer, a named type or a code list."
+  description:
+    title: Description
+    type: long text
+    essential: true
+    help: What it holds, and anything surprising about it.
+  title: {title: Title, type: text}
+  means: {title: Meaning, type: meaning, essential: true, help: "What it holds, in the vocabulary."}
+  required:
+    title: Required
+    type: boolean
+    help: No, unless you say yes. What is in the natural key or the grain always is.
+  unit: {title: Unit, type: unit, help: "EUR, kg, count."}
+  minimum: {title: Minimum, type: decimal}
+  maximum: {title: Maximum, type: decimal}
+  previous_of:
+    title: Previous value of
+    for: dimension
+    type: column
+    help: SCD type 3. The attribute whose value before its last change this one keeps.
+  also_called: {title: Also called, type: list}
+  physical_name: {title: Physical name, type: text}
+
+measure:
+  type:
+    title: Type
+    type: datatype
+    level: required
+    locked: true
+    essential: true
+    help: "integer, decimal(18,2), or a named type such as money."
+  unit:
+    title: Unit
+    type: unit
+    level: recommended
+    essential: true
+    help: "EUR, kg, count. Two currencies add up without complaint, and wrongly."
+  additivity:
+    title: Additivity
+    level: required
+    essential: true
+    help: Over which dimensions the measure can be summed.
+    choices:
+      additive: {title: Additive, help: Over every dimension.}
+      semi_additive: {title: Semi-additive, help: "Over some, such as a stock level that is not summed over time."}
+      non_additive: {title: Non-additive, help: "Over none, such as a unit price or a ratio."}
+  not_additive_over:
+    title: Not additive over
+    type: roles
+    help: The dimensions a semi-additive measure is not summed over, usually the date.
+  aggregate:
+    title: Aggregate
+    help: What to take over those dimensions, instead of the sum.
+    choices:
+      last: {title: Last value, help: ""}
+      first: {title: First value, help: ""}
+      min: {title: Minimum, help: ""}
+      max: {title: Maximum, help: ""}
+      average: {title: Average, help: ""}
+  description:
+    title: Description
+    type: long text
+    essential: true
+    help: How it is measured, and what it leaves out.
+  title: {title: Title, type: text}
+  means: {title: Meaning, type: meaning, essential: true, help: "What it holds, in the vocabulary."}
+  required:
+    title: Required
+    type: boolean
+    help: Yes, unless you say no.
+  minimum: {title: Minimum, type: decimal}
+  maximum: {title: Maximum, type: decimal}
+  also_called: {title: Also called, type: list}
+  physical_name: {title: Physical name, type: text}
+
+codes:
+  description: {title: Description, type: long text, essential: true, help: What the codes stand for.}
+  title: {title: Title, type: text}
+  means: {title: Meaning, type: meaning, essential: true, help: The term whose kinds the codes are.}
+  values: {title: Codes, type: values, level: required, locked: true, essential: true}
+
+value:
+  title: {title: Name, type: text, essential: true}
+  description: {title: Description, type: long text}
+  means: {title: Meaning, type: meaning, essential: true}

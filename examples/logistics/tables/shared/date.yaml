@@ -1,0 +1,23 @@
+dimension: Date
+description: The calendar, one row per day.
+scd_type: 0
+natural_key: calendar_date
+means: {nothing: out_of_scope}
+ownership: {owner: Data platform, steward: platform@acme.example}
+source: {system: Generated, refreshed: yearly}
+attributes:
+  date_key: {description: "Surrogate key, YYYYMMDD."}
+  calendar_date: {type: date, description: The day this row describes.}
+  calendar_year: {type: integer, required: true}
+  calendar_month:
+    type: text(7)
+    description: The month with its year, as 2026-03.
+    required: true
+  day_of_week: {type: text(9), required: true}
+hierarchies:
+  calendar: {path: calendar_year > calendar_month > calendar_date, strict: true}
+examples:
+  - calendar_date: 2026-03-31
+    calendar_year: 2026
+    calendar_month: 2026-03
+    day_of_week: Tuesday

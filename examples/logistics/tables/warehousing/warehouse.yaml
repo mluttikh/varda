@@ -1,0 +1,12 @@
+dimension: Warehouse
+description: A building where Acme stores and handles goods.
+scd_type: 1
+natural_key: warehouse_code
+means: acme:warehouse
+attributes:
+  warehouse_code: {type: text(6), means: dcterms:identifier}
+  warehouse_name: {type: name, means: rdfs:label, required: true}
+  warehouse_type: {type: WarehouseTypeCode, required: true}
+examples:
+  - {warehouse_code: AMS1, warehouse_name: Amsterdam North, warehouse_type: DC}
+  - {warehouse_code: RTM2, warehouse_name: Rotterdam Quay, warehouse_type: XD}

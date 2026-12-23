@@ -1,0 +1,16 @@
+dimension: Carrier
+description: A transport company that moves shipments for Acme.
+scd_type: 1
+natural_key: scac
+means: acmeo:Carrier
+also_called: [haulier, freight company]
+attributes:
+  scac:
+    type: text(4)
+    title: SCAC
+    description: Standard Carrier Alpha Code.
+    means: dcterms:identifier
+  carrier_name: {type: name, means: rdfs:label, required: true}
+examples:
+  - {scac: ACMR, carrier_name: Rhine Road Freight}
+  - {scac: NSEA, carrier_name: North Sea Lines}

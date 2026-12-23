@@ -689,6 +689,11 @@ class Registry:
 # ---------------------------------------------------------------------------
 
 
+def installed(config: Config) -> list[Extension]:
+    """Load what is installed and what a config names, for a project."""
+    return [*_from_entry_points(), *_from_config(config)]
+
+
 def _from_entry_points() -> list[Extension]:
     """Load extensions advertised by installed packages."""
     out: list[Extension] = []

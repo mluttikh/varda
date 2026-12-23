@@ -1,0 +1,13 @@
+dimension: ShippingUnitType
+description: The kind of physical unit goods travel in.
+scd_type: 1
+natural_key: shipping_unit_type_code
+means: acme:shipping-unit
+attributes:
+  shipping_unit_type_code: ShippingUnitTypeCode
+  max_gross_weight_kg:
+    type: weight
+    description: The most a unit of this kind may weigh, goods included.
+examples:
+  - {shipping_unit_type_code: EUR, max_gross_weight_kg: 1500}
+  - {shipping_unit_type_code: C40, max_gross_weight_kg: 30480}

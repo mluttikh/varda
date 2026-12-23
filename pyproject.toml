@@ -144,7 +144,7 @@ version = { attr = "varda.__version__" }
 # the boundary Varda maintains: `model.py` is the wall built along the untyped
 # LinkML runtime, and everything it returns is a concrete type.
 [tool.setuptools.package-data]
-varda = ["py.typed", "profile/*.yaml"]
+varda = ["py.typed", "profile/*.yaml", "project/*.yaml", "project/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -243,6 +243,8 @@ convention = "pep257"
 # T201 in the CLI: a command-line tool's output *is* `print`. Routing it
 # through a logger to satisfy the rule would make the thing worse at its job.
 "src/varda/cli.py" = ["T201"]
+"src/varda/project/commands.py" = ["T201"]
+"src/varda/project/server.py" = ["T201"]
 #
 # D102 in the snapshot: `snapshot.py` is mostly one-line property wrappers,
 # and the only docstring they could carry is the property name restated. The

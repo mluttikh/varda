@@ -1,0 +1,16 @@
+dimension: Sku
+title: SKU
+description: A product as Acme stocks it.
+scd_type: 1
+natural_key: sku_code
+means: acme:stock-keeping-unit
+also_called: [article, product, item]
+attributes:
+  sku_code: {type: text(16), title: SKU code, means: dcterms:identifier}
+  sku_description:
+    type: text(200)
+    title: SKU description
+    means: dcterms:description
+    required: true
+examples:
+  - {sku_code: TUL-RED-50, sku_description: "Tulip bulbs, red, 50 pieces"}

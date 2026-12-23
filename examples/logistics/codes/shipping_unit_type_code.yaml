@@ -1,0 +1,9 @@
+codes: ShippingUnitTypeCode
+description: The kinds of unit that goods travel in.
+means: acme:shipping-unit
+values:
+  PAL: {title: Pallet, means: acme:pallet}
+  EUR: {title: Euro pallet, means: acme:euro-pallet}
+  C20: {title: Twenty-foot container, means: acme:twenty-foot-container}
+  C40: {title: Forty-foot container, means: acme:forty-foot-container}
+  PCL: {title: Parcel, means: acme:parcel}

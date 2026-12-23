@@ -1,0 +1,35 @@
+fact: InventorySnapshot
+title: Stock per day
+description: >-
+  Stock of each SKU in each storage location, at the close of each day.
+fact_type: periodic_snapshot
+grain: one row per SKU per storage location per day
+grain_columns: [snapshot_date, warehouse, storage_location, sku]
+means: {close: acme:inventory}
+also_called: [inventory, stock level]
+dimensions:
+  snapshot_date: Date
+  warehouse: Warehouse
+  storage_location: StorageLocation
+  sku: {to: Sku, title: SKU}
+measures:
+  quantity_on_hand:
+    type: integer
+    unit: {symbol: pieces, ucum_code: "{each}"}
+    additivity: semi_additive
+    not_additive_over: snapshot_date
+    aggregate: last
+    description: Units in stock at close of business.
+    means: {wanted: The number of units of a SKU in stock at one moment}
+    minimum: 0
+examples:
+  - snapshot_date: 2026-03-30
+    warehouse: AMS1
+    storage_location: AMS1-A12-032
+    sku: TUL-RED-50
+    quantity_on_hand: 480
+  - snapshot_date: 2026-03-31
+    warehouse: AMS1
+    storage_location: AMS1-A12-032
+    sku: TUL-RED-50
+    quantity_on_hand: 455

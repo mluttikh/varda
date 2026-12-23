@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar
 if TYPE_CHECKING:
     import pathlib
 
+    from .project import Project
     from .registry import Registry
     from .vocabulary import Vocabulary
 
@@ -823,6 +824,10 @@ class Model:
     declared_classes: frozenset[str]
     declared_enums: frozenset[str]
     registry: Registry
+    #: The table files the model was read from, or ``None`` for a LinkML
+    #: schema. What a finding needs to name a line, and the site to show
+    #: example rows.
+    project: Project | None = None
     _by_name: dict[str, Table] = field(init=False, repr=False)
 
     @property
@@ -864,6 +869,25 @@ class Model:
         return tuple(t for t in self.tables if t.is_bridge)
 
 
+@dataclass(frozen=True)
+class Place:
+    """A line of a project's file, for a finding about what is written there.
+
+    A table file can be wrong in ways that leave no table to point at, and
+    the person who wrote it wants the line either way.
+    """
+
+    file: str
+    line: int
+    #: The keys that lead there, from the top of the file.
+    path: tuple[str, ...] = ()
+    label: str = ""
+
+    def __str__(self) -> str:
+        """Render as ``tables/sale.yaml:12 net_amount``."""
+        return f"{self.file}:{self.line} {self.label}".rstrip()
+
+
 #: What belongs to a table. Every one but a table renders as `Table.name`.
 TableElement = Table | Column | Hierarchy | UniqueKey
 
@@ -871,7 +895,7 @@ TableElement = Table | Column | Hierarchy | UniqueKey
 #: a table's parts as `Table.name`, an enum by its name, and its values as
 #: `Enum.code` — which is what lets a report say which file a finding
 #: belongs to without asking the rule.
-Element = TableElement | Enumeration | PermissibleValue
+Element = TableElement | Enumeration | PermissibleValue | Place
 
 
 def table_of(element: TableElement) -> Table:
@@ -885,6 +909,8 @@ def origin_of(element: Element) -> str | None:
     A table's parts come from its table's file, and an enum's values from
     the enum's.
     """
+    if isinstance(element, Place):
+        return None
     if isinstance(element, Enumeration):
         return element.origin
     if isinstance(element, PermissibleValue):

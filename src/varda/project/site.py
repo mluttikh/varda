@@ -1,0 +1,1214 @@
+"""The documentation site: one page per table, for people who use the data.
+
+Static files that open from a folder as well as from a web server, so nothing
+is fetched and nothing comes from another site. A table's page answers what a
+reader asks first: what is its grain, what does it mean, whose is it, and what
+can be summed. Each term of dimensional modeling stands with what it means, so
+a reader learns the word a modeler uses. The physical names come last.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import pathlib
+import re
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
+from functools import cached_property
+from typing import TYPE_CHECKING, Any
+
+from varda.snapshot import (
+    Column,
+    Enumeration,
+    Hierarchy,
+    HierarchyKind,
+    Model,
+    Table,
+    UnboundReason,
+)
+
+from . import words
+
+if TYPE_CHECKING:
+    from .fields import Field, Group
+    from .reader import Folder
+
+STATIC = pathlib.Path(__file__).parent / "static"
+ASSETS = ("site.css", "site.js")
+
+
+def build(model: Model) -> dict[str, str]:
+    """Write the whole site: each file's path, and what is in it."""
+    return Site(model).files()
+
+
+def _e(text: object) -> str:
+    return html.escape(str(text), quote=True)
+
+
+def _join(parts: Iterable[str]) -> str:
+    return "".join(parts)
+
+
+def _prose(text: str) -> str:
+    """Write a description, with a list's lines as paragraphs."""
+    paragraphs = re.split(r"\n\s*\n", text.strip())
+    return _join(f"<p>{_e(' '.join(p.split()))}</p>" for p in paragraphs if p)
+
+
+class Site:
+    """The pages of one model."""
+
+    def __init__(self, model: Model) -> None:
+        """Set out to write ``model``."""
+        # Readers see a draft too, marked as one: it is there to be discussed.
+        if model.project is not None:
+            model = model.project.model
+        self.model = model
+        self.groups: tuple[Group, ...] = (
+            model.project.groups if model.project is not None else ()
+        )
+        #: The folders with tables in them, or none when nobody uses folders.
+        self.folders: list[tuple[Folder, list[Table]]] = self._in_folders()
+
+    def _in_folders(self) -> list[tuple[Folder, list[Table]]]:
+        project = self.model.project
+        if project is None:
+            return []
+        found: dict[str, list[Table]] = defaultdict(list)
+        for table in _by_kind(self.model.tables):
+            found[project.folder(table).path].append(table)
+        if set(found) <= {""}:
+            return []
+        # What is in no folder comes last, as the exception it then is.
+        order = sorted(found, key=lambda path: (not path, path))
+        return [(project.folders[path], found[path]) for path in order]
+
+    def files(self) -> dict[str, str]:
+        """Write every page, the search index and the styles."""
+        model = self.model
+        out = {
+            "index.html": self._page("", self._title, self._home(), "home"),
+            "vocabulary.html": self._page(
+                "", "Vocabulary", self._vocabulary(), "vocabulary"
+            ),
+            "model.json": json.dumps(self.data(), indent=1, ensure_ascii=False)
+            + "\n",
+            "assets/search.js": "window.VARDA_SEARCH = "
+            + json.dumps(self._index(), ensure_ascii=False)
+            + ";\n",
+        }
+        for table in model.tables:
+            out[self._at(table)] = self._page(
+                "../", words.title(table), self.table(table), table.name
+            )
+        for enum in model.enums:
+            out[f"codes/{_slug(enum.name)}.html"] = self._page(
+                "../", words.spoken(enum.name), self.codes(enum), enum.name
+            )
+        for folder, _ in self.folders:
+            if folder.path:
+                out[_folder_page(folder)] = self._page(
+                    "../", folder.title, self.folder(folder), folder.path
+                )
+        for group, field in self._indexed():
+            name = f"{group.name}-{field.name}"
+            out[f"fields/{name}.html"] = self._page(
+                "../",
+                f"Tables by {field.title.lower()}",
+                self._by_field(group, field),
+                name,
+            )
+        for asset in ASSETS:
+            text = (STATIC / asset).read_text(encoding="utf-8")
+            out[f"assets/{asset}"] = text
+        return out
+
+    # --- the frame ---------------------------------------------------------
+
+    @property
+    def _title(self) -> str:
+        return self.model.title or words.spoken(self.model.name)
+
+    @staticmethod
+    def _at(table: Table) -> str:
+        return f"tables/{_slug(table.name)}.html"
+
+    def _indexed(self) -> list[tuple[Group, Field]]:
+        """List the fields that get a page of their own: those shown big."""
+        return [
+            (group, field)
+            for group in self.groups
+            for field in group.table.values()
+            if field.show == "badge"
+        ]
+
+    def _page(self, up: str, title: str, body: str, here: str) -> str:
+        head = title if here == "home" else f"{title} · {self._title}"
+        return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{_e(head)}</title>
+<link rel="stylesheet" href="{up}assets/site.css">
+</head>
+<body data-up="{up}">
+<a class="skip" href="#main">Skip to the page</a>
+<aside class="side">
+<details class="menu" open>
+<summary>{_e(self._title)}</summary>
+<div class="search" role="search">
+<input id="q" type="search" placeholder="Search" aria-label="Search tables,
+ columns and terms" autocomplete="off">
+<kbd>/</kbd>
+<ol id="hits" hidden></ol>
+</div>
+{self._nav(up, here)}
+</details>
+</aside>
+<main id="main">
+{body}
+</main>
+<script src="{up}assets/search.js"></script>
+<script src="{up}assets/site.js"></script>
+</body>
+</html>
+"""
+
+    def _nav(self, up: str, here: str) -> str:
+        def item(at: str, name: str, key: str, lead: str = "") -> str:
+            mark = ' aria-current="page"' if key == here else ""
+            return f'<li><a href="{up}{at}"{mark}>{lead}{_e(name)}</a></li>'
+
+        def table(found: Table, lead: str = "") -> str:
+            return item(self._at(found), words.title(found), found.name, lead)
+
+        model = self.model
+        tables = [
+            (name, [table(t) for t in found]) for name, found in self._kinds()
+        ]
+        if self.folders:
+            tables = [
+                (
+                    folder.title if folder.path else "In no folder",
+                    [table(t, _mark(t)) for t in found],
+                )
+                for folder, found in self.folders
+            ]
+        groups = [
+            ("", [item("index.html", "Overview", "home")]),
+            *tables,
+            (
+                "Code lists",
+                [
+                    item(f"codes/{_slug(e.name)}.html", _short(e), e.name)
+                    for e in model.enums
+                ],
+            ),
+            (
+                "Look up",
+                [
+                    item("vocabulary.html", "Vocabulary", "vocabulary"),
+                    *(
+                        item(
+                            f"fields/{g.name}-{f.name}.html",
+                            f"By {f.title.lower()}",
+                            f"{g.name}-{f.name}",
+                        )
+                        for g, f in self._indexed()
+                    ),
+                ],
+            ),
+        ]
+        return "<nav>{}</nav>".format(
+            _join(
+                (f"<h2>{_e(name)}</h2>" if name else "")
+                + f"<ul>{_join(items)}</ul>"
+                for name, items in groups
+                if items
+            )
+        )
+
+    def _kinds(self) -> list[tuple[str, tuple[Table, ...]]]:
+        return [
+            ("Facts", self.model.facts),
+            ("Dimensions", self.model.dimensions),
+            ("Bridges", self.model.bridges),
+        ]
+
+    def _link(self, table: Table, text: str = "", up: str = "../") -> str:
+        name = _e(text or words.title(table))
+        return f'<a href="{up}{self._at(table)}">{name}</a>'
+
+    # --- the overview ------------------------------------------------------
+
+    def _home(self) -> str:
+        model = self.model
+        project = model.project
+        said = project.settings.data.get("description") if project else None
+        counts = [
+            _count(len(found), name[:-1].lower())
+            for name, found in self._kinds()
+            if found
+        ]
+        lead = f"<p>{_e(words.sentence(str(said)))}</p>" if said else ""
+        if self.folders:
+            lists = _join(self._section(f, found) for f, found in self.folders)
+        else:
+            lists = _join(
+                f"<section><h2>{name}</h2>{self._cards(found)}</section>"
+                for name, found in self._kinds()
+                if found
+            )
+        return f"""<header class="top">
+<h1>{_e(self._title)}</h1>
+<div class="lead">{lead}</div>
+<p class="muted">{_e(words.listed(counts))}</p>
+</header>
+{self.matrix()}
+{lists}"""
+
+    def _section(self, folder: Folder, found: list[Table]) -> str:
+        """Write one folder of the overview."""
+        name, said = "In no folder", ""
+        if folder.path:
+            at = _folder_page(folder)
+            name = f'<a href="{at}">{_e(folder.title)}</a>'
+            said = folder.description
+        lead = f'<p class="muted">{_e(said)}</p>' if said else ""
+        return f"<section><h2>{name}</h2>{lead}{self._cards(found)}</section>"
+
+    def _cards(self, tables: Iterable[Table], up: str = "") -> str:
+        cards = _join(
+            f'<li class="card">{self._link(t, up=up)}'
+            f"<p>{_e(' '.join(t.description.split()))}</p>"
+            f'<ul class="badges"><li>{_chip(t)}</li>'
+            f"{self._badges(t, up=up)}</ul></li>"
+            for t in tables
+        )
+        return f'<ul class="cards">{cards}</ul>'
+
+    def folder(self, folder: Folder) -> str:
+        """Write a folder: what it says for its tables, and which they are."""
+        project = self.model.project
+        found = (
+            [
+                t
+                for t in _by_kind(self.model.tables)
+                if f"{project.folder(t).path}/".startswith(f"{folder.path}/")
+            ]
+            if project
+            else []
+        )
+        values = {
+            f"{group}:{name}": value
+            for group, given in folder.defaults.items()
+            for name, value in given.items()
+        }
+        rows = _join(
+            f"<dt>{_e(field.title)}</dt>"
+            f"<dd>{self._shown_value(field, values[f'{g.name}:{name}'])}"
+            f"{_explained(field, values, g)}</dd>"
+            for g in self.groups
+            for name, field in g.table.items()
+            if f"{g.name}:{name}" in values
+        )
+        shared = (
+            f"""<section class="own"><h2>What its tables share</h2>
+<p class="muted">Each table has this, unless its own page says otherwise.</p>
+<dl>{rows}</dl></section>"""
+            if rows
+            else ""
+        )
+        cards = self._cards(found, up="../")
+        tables = f"<section><h2>Tables</h2>{cards}</section>" if found else ""
+        return f"""<header class="top">
+<p class="kind"><span class="chip">Folder</span>
+<code>tables/{_e(folder.path)}</code></p>
+<h1>{_e(folder.title)}</h1>
+<div class="lead">{_prose(folder.description)}</div>
+</header>
+{shared}
+{tables}"""
+
+    def matrix(self, up: str = "") -> str:
+        """Draw the bus matrix: which fact uses which dimension."""
+        facts = [*self.model.facts, *self.model.bridges]
+        if self.folders:
+            # One folder's facts together, as they are of one process.
+            facts = [
+                t for _, found in self.folders for t in found if t in facts
+            ]
+        used = {
+            c.references.name
+            for f in facts
+            for c in f.foreign_keys
+            if c.references is not None
+        }
+        dimensions = [d for d in self.model.dimensions if d.name in used]
+        if not facts or not dimensions:
+            return ""
+        heads = _join(
+            f'<th scope="col"><span>{self._link(d, up=up)}</span></th>'
+            for d in dimensions
+        )
+        rows = _join(
+            f'<tr><th scope="row">{self._link(f, up=up)}</th>'
+            + _join(_dot(f, d) for d in dimensions)
+            + "</tr>"
+            for f in facts
+        )
+        return f"""<section>
+<h2>Bus matrix</h2>
+<p class="muted">Which fact uses which dimension. Facts that share a dimension
+can be compared by it; a number says it is used in several roles.</p>
+<div class="scroll"><table class="matrix">
+<thead><tr><td></td>{heads}</tr></thead>
+<tbody>{rows}</tbody>
+</table></div>
+</section>"""
+
+    # --- a table -----------------------------------------------------------
+
+    def table(self, table: Table) -> str:
+        """Write everything there is to say about one table."""
+        other = _e(words.listed(list(table.aliases)))
+        also = (
+            f'<p class="muted">Also called {other}.</p>'
+            if table.aliases
+            else ""
+        )
+        project = self.model.project
+        folder = project.folder(table) if project else None
+        inside = (
+            f'<a href="../{_folder_page(folder)}">{_e(folder.title)}</a>'
+            if folder and folder.path
+            else ""
+        )
+        badges = self._badges(table)
+        parts = [
+            f"""<header class="top">
+<p class="kind">{_chip(table)}
+{inside}<code>{_e(table.physical)}</code></p>
+<h1>{_e(words.title(table))}</h1>
+<div class="lead">{_prose(table.description)}</div>
+{also}{f'<ul class="badges">{badges}</ul>' if badges else ""}
+</header>""",
+            self._row_facts(table),
+            self._star(table),
+            self._examples(table),
+            self._measures(table),
+            self._columns(table),
+            self._drills(table),
+            self._own(table),
+            self._database(table),
+        ]
+        return "\n".join(p for p in parts if p)
+
+    def _badges(self, table: Table, up: str = "../") -> str:
+        """Show the fields a project wants seen first."""
+        out = []
+        if self._is_draft(table):
+            out.append('<li><span class="tag wanted">Draft</span></li>')
+        for group, field in self._indexed():
+            value = table.annotations.get(f"{group.name}:{field.name}")
+            at = f"{up}fields/{group.name}-{field.name}.html"
+            out += [
+                f'<li><a class="badge" href="{at}#{_slug(str(one))}">'
+                f"<span>{_e(field.title)}</span> {_e(_named(field, one))}"
+                "</a></li>"
+                for one in field.values(value)
+            ]
+        return _join(out)
+
+    def _is_draft(self, table: Table) -> bool:
+        project = self.model.project
+        return (
+            project is not None and project.files[table.name] in project.drafts
+        )
+
+    def _row_facts(self, table: Table) -> str:
+        """Say the grain, the type and the keys, each with what it means."""
+        out: list[tuple[str, str, str]] = []
+        if table.is_dimension:
+            keys = [words.title(c) for c in table.natural_keys]
+            out.append(("Natural key", ", ".join(keys), ""))
+            if table.scd:
+                out.append(("SCD type", *words.choice("scd_type", table.scd)))
+        else:
+            columns = [words.title(c) for c in table.grain_columns]
+            said = words.sentence(table.grain_statement or "")
+            out.append(("Grain", said, ", ".join(columns)))
+            if table.fact_type:
+                found = words.choice("fact_type", table.fact_type)
+                out.append(("Fact type", *found))
+        rows = [
+            f"<dt>{name}</dt><dd>{_e(said or more)}"
+            + (
+                f'<span class="definition">{_e(more)}</span>'
+                if said and more
+                else ""
+            )
+            + "</dd>"
+            for name, said, more in out
+            if said or more
+        ]
+        meaning = self._meaning(table, long=True)
+        if meaning:
+            rows.append(f"<dt>Meaning</dt><dd>{meaning}</dd>")
+        return f'<dl class="facts">{_join(rows)}</dl>' if rows else ""
+
+    def _meaning(self, element: Any, *, long: bool = False) -> str:
+        """Write the terms an element is bound to, or why it has none."""
+        out = []
+        for term in words.meanings(self.model, element):
+            name = _e(term["name"])
+            if term["page"]:
+                name = f'<a class="term" href="{_e(term["page"])}">{name}</a>'
+            else:
+                name = f'<span class="term">{name}</span>'
+            draft = (
+                ' <span class="tag">draft</span>'
+                if term["status"] == "draft"
+                else ""
+            )
+            grade = f"{term['grade']} " if term["grade"] else ""
+            said = term["definition"]
+            tip = f' title="{_e(said)}"' if said and not long else ""
+            text = f"<span{tip}>{_e(grade)}{name}{draft}</span>"
+            if long and said:
+                text += f'<span class="definition">{_e(said)}</span>'
+            out.append(text)
+        if out:
+            return "<br>".join(out)
+        reason = element.unbound
+        if reason is None:
+            return ""
+        if reason == UnboundReason.PENDING and not long:
+            return '<span class="tag wanted">wanted</span>'
+        if long:
+            return f'<span class="muted">{_e(words.UNBOUND[reason])}</span>'
+        return ""
+
+    def _star(self, table: Table) -> str:
+        """Draw the table with what it links to, and what links to it."""
+        out = [
+            (words.title(c), c.references.target)
+            for c in table.foreign_keys
+            if c.references is not None and c.references.target is not None
+        ]
+        back = [
+            (words.title(c), t)
+            for t in self.model.tables
+            for c in t.foreign_keys
+            if c.references is not None
+            and c.references.target is table
+            and t is not table
+        ]
+        if not out and not back:
+            return ""
+        heading = "Star schema"
+        if table.is_dimension:
+            heading = "Used by" if back else "References"
+            left, right = back, out
+        else:
+            half = (len(out) + 1) // 2
+            left, right = out[:half], out[half:]
+        return f"""<section class="star">
+<h2>{heading}</h2>
+{self._drawing(table, left, right)}
+</section>"""
+
+    def _drawing(
+        self,
+        table: Table,
+        left: list[tuple[str, Table]],
+        right: list[tuple[str, Table]],
+    ) -> str:
+        wide, box, step = 720, 200, 62
+        tall = max(len(left), len(right), 1) * step + 16
+        middle = tall / 2
+        parts: list[str] = []
+
+        def place(side: list[tuple[str, Table]], x: int, edge: int) -> None:
+            top = middle - len(side) * step / 2 + step / 2
+            for i, (role, other) in enumerate(side):
+                y = top + i * step
+                near = x + box if x < edge else x
+                bend = (near + edge) / 2
+                parts.append(
+                    f'<path d="M{near} {y} C{bend} {y} {bend} {middle} '
+                    f'{edge} {middle}"/>'
+                )
+                name = words.title(other)
+                second = (
+                    f'<text class="role" x="{x + 14}" y="{y + 15}">'
+                    f"{_e(_clip(name))}</text>"
+                    if name.lower() != role.lower()
+                    else ""
+                )
+                lift = -2 if second else 5
+                kind = str(other.role or "").lower()
+                parts.append(
+                    f'<a href="../{self._at(other)}"><g class="node {kind}">'
+                    f"<title>{_e(role)}: {_e(name)}</title>"
+                    f'<rect x="{x}" y="{y - 23}" width="{box}" height="46" '
+                    f'rx="6"/><text x="{x + 14}" y="{y + lift}">'
+                    f"{_e(_clip(role))}</text>{second}</g></a>"
+                )
+
+        start = (wide - box) // 2
+        # With nothing on the right, the drawing ends at the table.
+        shown = wide if right else start + box + 1
+        half = "" if right else " half"
+        place(left, 1, start)
+        place(right, wide - box - 1, start + box)
+        kind = str(table.role or "").lower()
+        parts.append(
+            f'<g class="node here {kind}"><rect x="{start}" '
+            f'y="{middle - 27}" width="{box}" height="54" rx="6"/>'
+            f'<text x="{wide / 2}" y="{middle + 5}" text-anchor="middle">'
+            f"{_e(_clip(words.title(table)))}</text></g>"
+        )
+        return (
+            f'<div class="scroll"><svg class="drawing{half}" role="img" '
+            f'viewBox="0 0 {shown} {tall}" aria-label="'
+            f'{_e(words.title(table))} and the tables it connects to">'
+            f"{_join(parts)}</svg></div>"
+        )
+
+    def _examples(self, table: Table) -> str:
+        project = self.model.project
+        if project is None:
+            return ""
+        rows = project.data_of(table).get("examples")
+        if not isinstance(rows, list) or not rows:
+            return ""
+        rows = [r for r in rows if isinstance(r, Mapping)]
+        names = list(dict.fromkeys(n for row in rows for n in row))
+        by_name = {
+            **{c.name.removesuffix("_key"): c for c in table.foreign_keys},
+            **{c.name: c for c in table.columns},
+        }
+        numeric = {
+            n
+            for n in names
+            if n in by_name
+            and by_name[n].references is None
+            and by_name[n].range in {"integer", "decimal", "float", "double"}
+        }
+        right = {n: " class=number" if n in numeric else "" for n in names}
+        heads = _join(
+            f"<th{right[n]}>"
+            f"{_e(words.title(by_name[n]) if n in by_name else n)}</th>"
+            for n in names
+        )
+        body = _join(
+            "<tr>"
+            + _join(
+                f"<td{right[n]}>{_e(_value(row.get(n)))}</td>" for n in names
+            )
+            + "</tr>"
+            for row in rows
+        )
+        return f"""<section>
+<h2>Example rows</h2>
+<div class="scroll"><table class="rows">
+<thead><tr>{heads}</tr></thead><tbody>{body}</tbody></table></div>
+</section>"""
+
+    def _measures(self, table: Table) -> str:
+        if not table.measures:
+            return ""
+        out = []
+        for column in table.measures:
+            look, term, more = words.sums(column)
+            unit = (
+                f' <span class="unit">{_e(column.unit)}</span>'
+                if column.unit
+                else ""
+            )
+            meaning = self._meaning(column)
+            out.append(
+                f'<li id="{_e(column.name)}"><h3>{_e(words.title(column))}'
+                f"{unit}</h3>{_prose(column.description)}"
+                f'<p class="sum {look}"><strong>{_e(term)}</strong> '
+                f"{_e(more)}</p>"
+                + (
+                    f'<p class="means">Meaning: {meaning}</p>'
+                    if meaning
+                    else ""
+                )
+                + self._column_extras(column)
+                + "</li>"
+            )
+        return f"""<section>
+<h2>Measures</h2>
+<ul class="measures">{_join(out)}</ul>
+</section>"""
+
+    @cached_property
+    def _shown(self) -> list[tuple[Group, Field]]:
+        """List the columns' own fields that get a column in the list."""
+        return [
+            (group, field)
+            for group in self.groups
+            for field in group.column.values()
+            if field.show == "column"
+        ]
+
+    def _columns(self, table: Table) -> str:
+        """List what is in the table, apart from its measures."""
+        found = [
+            c
+            for c in table.columns
+            if not c.is_measure and not words.is_machinery(c)
+        ]
+        links = [c for c in found if c.references is not None]
+        own = [c for c in found if c.references is None]
+        named = "Attributes"
+        if table.is_fact:
+            named = "Degenerate dimensions"
+        lists = [
+            self._column_list(table, "Dimensions", links),
+            self._column_list(table, named, own),
+        ]
+        if table.is_dimension:
+            lists.reverse()
+        return _join(lists)
+
+    def _column_list(
+        self, table: Table, heading: str, found: list[Column]
+    ) -> str:
+        if not found:
+            return ""
+        shown = [
+            (g, f)
+            for g, f in self._shown
+            if any(f"{g.name}:{f.name}" in c.annotations for c in found)
+        ]
+        extra = _join(f"<th>{_e(f.title)}</th>" for _, f in shown)
+        meanings = {c.name: self._column_meaning(c) for c in found}
+        means = "<th>Meaning</th>" if any(meanings.values()) else ""
+        links = heading == "Dimensions"
+        first, second = ("Role", "Dimension") if links else ("Name", "Type")
+        rows = []
+        for column in found:
+            name = _e(words.title(column))
+            if column.references is not None and column.references.target:
+                target = column.references.target
+                holds = self._link(target)
+            elif column.enum is not None:
+                at = f"../codes/{_slug(column.enum.name)}.html"
+                codes = ", ".join(column.enum.codes[:4])
+                more = ", …" if len(column.enum.codes) > 4 else ""  # noqa: PLR2004
+                holds = f'<a href="{at}">{_e(codes)}{more}</a>'
+            else:
+                holds = _e(words.kind_of_value(column))
+                limits = words.limits(column)
+                holds += f", {_e(limits)}" if limits else ""
+            marks = (
+                "" if column.required else '<span class="tag">optional</span>'
+            )
+            if column in table.natural_keys:
+                marks = '<span class="tag key">natural key</span>'
+            elif column in table.grain_columns:
+                marks = '<span class="tag key">grain</span>'
+            said = " ".join(column.description.split())
+            own = _join(
+                f'<td data-label="{_e(f.title)}">'
+                f"{self._own_value(f, column, g)}</td>"
+                for g, f in shown
+            )
+            rows.append(
+                f'<tr id="{_e(column.name)}"><th scope="row">{name} {marks}'
+                f"{f'<p>{_e(said)}</p>' if said else ''}</th>"
+                f'<td data-label="{second}">{holds}</td>'
+                + (
+                    f'<td data-label="Meaning">{meanings[column.name]}</td>'
+                    if means
+                    else ""
+                )
+                + f"{own}</tr>"
+            )
+        return f"""<section>
+<h2>{heading}</h2>
+<table class="columns">
+<thead><tr><th>{first}</th><th>{second}</th>{means}{extra}</tr></thead>
+<tbody>{_join(rows)}</tbody></table>
+</section>"""
+
+    def _column_meaning(self, column: Column) -> str:
+        """Write what a column means, or what its codes are kinds of."""
+        own = self._meaning(column)
+        if own or column.enum is None or column.enum.uri is None:
+            return own
+        term = words.meanings(self.model, _Bound(column.enum.uri))[0]
+        return f"a kind of {_term(term)}"
+
+    def _own_value(self, field: Field, element: Any, group: Group) -> str:
+        """Write the value of a project's own field."""
+        value = element.annotations.get(f"{group.name}:{field.name}")
+        return self._shown_value(field, value)
+
+    @staticmethod
+    def _shown_value(field: Field, value: Any) -> str:
+        """Write a field's value, or each of several."""
+        return ", ".join(
+            Site._shown_one(field, one) for one in field.values(value)
+        )
+
+    @staticmethod
+    def _shown_one(field: Field, value: Any) -> str:
+        text = _e(_named(field, _value(value)))
+        if field.type == "email":
+            return f'<a href="mailto:{text}">{text}</a>'
+        if field.type == "link" and re.match(r"https?://", str(value)):
+            return f'<a href="{text}">{text}</a>'
+        said = field.choices.get(str(value))
+        if said and said != str(value):
+            return f'<span title="{_e(said)}">{text}</span>'
+        return text
+
+    def _column_extras(self, column: Column) -> str:
+        """Write every own field a measure has, as there is no table of them."""
+        out = [
+            f"{_e(field.title)}: {self._own_value(field, column, group)}"
+            for group in self.groups
+            for field in group.column.values()
+            if f"{group.name}:{field.name}" in column.annotations
+        ]
+        return f'<p class="muted">{" · ".join(out)}</p>' if out else ""
+
+    def _drills(self, table: Table) -> str:
+        if not table.hierarchies:
+            return ""
+        out = []
+        for hierarchy in table.hierarchies:
+            said = (
+                _prose(hierarchy.description) if hierarchy.description else ""
+            )
+            out.append(
+                f"<li><h3>{_e(words.spoken(hierarchy.name))}</h3>"
+                f"{said}{_steps(hierarchy)}</li>"
+            )
+        return f"""<section>
+<h2>Hierarchies</h2>
+<ul class="drills">{_join(out)}</ul>
+</section>"""
+
+    def _own(self, table: Table) -> str:
+        """Write a card for each of a project's own groups of fields."""
+        cards = []
+        for group in self.groups:
+            rows = _join(
+                f"<dt>{_e(field.title)}</dt>"
+                f"<dd>{self._own_value(field, table, group)}"
+                f"{_explained(field, table.annotations, group)}</dd>"
+                for field in group.table.values()
+                if f"{group.name}:{field.name}" in table.annotations
+            )
+            if rows:
+                cards.append(
+                    f'<section class="own"><h2>{_e(group.title)}</h2>'
+                    f"<dl>{rows}</dl></section>"
+                )
+        return _join(cards)
+
+    def _database(self, table: Table) -> str:
+        """End with what the database calls it all, folded away."""
+        rows = _join(
+            f"<tr><td><code>{_e(c.physical)}</code></td>"
+            f"<td>{_e(words.title(c))}</td>"
+            f"<td><code>{_e(self._sql_types.get((table.name, c.name), ''))}"
+            f"</code></td><td>{'not null' if c.required else ''}</td></tr>"
+            for c in table.columns
+        )
+        return f"""<details class="database">
+<summary>Physical table</summary>
+<p><code>{_e(table.physical)}</code></p>
+<div class="scroll"><table class="rows"><thead><tr><th>Column</th>
+<th>Name</th><th>Type</th><th></th></tr></thead>
+<tbody>{rows}</tbody></table></div>
+</details>"""
+
+    @cached_property
+    def _sql_types(self) -> dict[tuple[str, str], str]:
+        from varda import gen_sql  # noqa: PLC0415 — only this section needs it
+
+        try:
+            sql = gen_sql.dialect(self.model.registry.options.dialect)
+        except gen_sql.GenerationError:
+            return {}
+        out = {}
+        for table in self.model.tables:
+            for column in table.columns:
+                try:
+                    out[table.name, column.name] = gen_sql.sql_type(column, sql)
+                except gen_sql.GenerationError:
+                    continue
+        return out
+
+    # --- the other pages ---------------------------------------------------
+
+    def codes(self, enum: Enumeration) -> str:
+        """Write a code list, each code with what it stands for."""
+        rows = _join(
+            f"<tr><td><code>{_e(v.text)}</code></td>"
+            f"<td>{_e(v.title or v.description or '')}</td>"
+            f"<td>{self._code_meaning(v.meaning)}</td></tr>"
+            for v in enum.values
+        )
+        used = [
+            (t, c)
+            for t in self.model.tables
+            for c in t.columns
+            if c.enum is enum
+        ]
+        where = _join(
+            f"<li>{self._link(t)}, {_e(words.within(c))}</li>" for t, c in used
+        )
+        return f"""<header class="top">
+<p class="kind"><span class="chip">Code list</span></p>
+<h1>{_e(_short(enum))}</h1>
+<div class="lead">{_prose(enum.description)}</div>
+</header>
+<section><div class="scroll"><table class="rows">
+<thead><tr><th>Code</th><th>Name</th><th>Meaning</th></tr></thead>
+<tbody>{rows}</tbody></table></div></section>
+<section><h2>Used in</h2><ul>{where}</ul></section>"""
+
+    def _code_meaning(self, term: str | None) -> str:
+        if term is None:
+            return ""
+        found = words.meanings(self.model, _Bound(term))[0]
+        name = _e(found["name"])
+        if found["page"]:
+            name = f'<a class="term" href="{_e(found["page"])}">{name}</a>'
+        said = found["definition"]
+        return name + (f'<p class="muted">{_e(said)}</p>' if said else "")
+
+    def _by_field(self, group: Group, field: Field) -> str:
+        found: dict[str, list[Table]] = defaultdict(list)
+        for table in self.model.tables:
+            value = table.annotations.get(f"{group.name}:{field.name}")
+            for one in dict.fromkeys(map(str, field.values(value) or [""])):
+                found[one].append(table)
+        order = [c for c in field.choices if c in found]
+        order += sorted(v for v in found if v and v not in order)
+        if "" in found:
+            order.append("")
+        sections = _join(
+            f'<section id="{_slug(value)}"><h2>'
+            f"{_e(_named(field, value) if value else 'Nothing filled in')}"
+            "</h2>"
+            + (
+                f'<p class="muted">{_e(said)}</p>'
+                if (said := field.choices.get(value)) and said != value
+                else ""
+            )
+            + "<ul>"
+            + _join(
+                f"<li>{self._link(t)} "
+                f'<span class="muted">{_e(_first(t.description))}</span></li>'
+                for t in found[value]
+            )
+            + "</ul></section>"
+            for value in order
+        )
+        return f"""<header class="top">
+<h1>Tables by {_e(field.title.lower())}</h1>
+<div class="lead">{_prose(field.help)}</div></header>
+{sections}"""
+
+    def _vocabulary(self) -> str:
+        """List each term with where it is used, and the ones still wanted."""
+        used: dict[str, tuple[dict[str, str], list[str]]] = {}
+        wanted: list[str] = []
+        for table in self.model.tables:
+            elements: list[Table | Column] = [table, *table.columns]
+            for element in elements:
+                where = self._where(table, element)
+                for term in words.meanings(self.model, element):
+                    entry = used.setdefault(term["iri"], (term, []))
+                    grade = f" ({term['grade']})" if term["grade"] else ""
+                    entry[1].append(where + _e(grade))
+                if element.unbound == UnboundReason.PENDING:
+                    said = _e(_first(self._wish(table, element)))
+                    wanted.append(f"<li>{said} <br>{where}</li>")
+        rows = _join(
+            f"<tr><th scope=row>{_term(term)}"
+            f"{_said(term['definition'])}"
+            f'</th><td data-label="Used by">{"<br>".join(places)}</td></tr>'
+            for term, places in sorted(
+                used.values(), key=lambda u: u[0]["name"].lower()
+            )
+        )
+        missing = (
+            f"""<section><h2>Terms still wanted</h2>
+<p class="muted">The tables hold these, and the vocabulary has no word for
+them yet.</p><ul class="wanted">{_join(wanted)}</ul></section>"""
+            if wanted
+            else ""
+        )
+        return f"""<header class="top"><h1>Vocabulary</h1>
+<div class="lead"><p>The terms these tables use, and which table or column
+holds what each one means.</p></div></header>
+{missing}
+<section><h2>Terms in use</h2>
+<table class="columns"><thead><tr><th>Term</th><th>Used by</th></tr></thead>
+<tbody>{rows}</tbody></table></section>"""
+
+    def _wish(self, table: Table, element: Table | Column) -> str:
+        """Read what a wanted term should mean, as the file says it."""
+        project = self.model.project
+        if project is None:
+            return element.description
+        data: Any = project.data_of(table)
+        if isinstance(element, Column):
+            for key in project.path_of(element):
+                data = data.get(key) if isinstance(data, Mapping) else None
+        means = data.get("means") if isinstance(data, Mapping) else None
+        said = means.get("wanted") if isinstance(means, Mapping) else None
+        return str(said or element.description or words.title(element))
+
+    def _where(self, table: Table, element: Table | Column) -> str:
+        if isinstance(element, Table):
+            return self._link(table, up="")
+        name = _e(words.within(element))
+        at = f"{self._at(table)}#{_e(element.name)}"
+        return f'{self._link(table, up="")}, <a href="{at}">{name}</a>'
+
+    # --- for machines ------------------------------------------------------
+
+    def _index(self) -> list[dict[str, str]]:
+        """List what search finds, with the other names it is found by."""
+        out: list[dict[str, str]] = []
+        for table in self.model.tables:
+            kind = words.KIND.get(str(table.role), "Table")
+            at = self._at(table)
+            also = [*table.aliases, table.physical]
+            also += [t["name"] for t in words.meanings(self.model, table)]
+            out.append(
+                {
+                    "n": words.title(table),
+                    "k": kind,
+                    "u": at,
+                    "a": " ".join(also),
+                    "d": _first(table.description),
+                }
+            )
+            for column in table.columns:
+                if words.is_machinery(column):
+                    continue
+                also = [*column.aliases, column.physical]
+                found = words.meanings(self.model, column)
+                also += [t["name"] for t in found]
+                out.append(
+                    {
+                        "n": words.title(column),
+                        "k": f"in {words.title(table)}",
+                        "u": f"{at}#{column.name}",
+                        "a": " ".join(also),
+                        "d": _first(column.description),
+                    }
+                )
+        out += [
+            {
+                "n": _short(e),
+                "k": "Code list",
+                "u": f"codes/{_slug(e.name)}.html",
+                "a": " ".join([*e.codes, *(v.title or "" for v in e.values)]),
+                "d": _first(e.description),
+            }
+            for e in self.model.enums
+        ]
+        return out
+
+    def data(self) -> dict[str, Any]:
+        """Give the model as plain data, for whatever else wants to read it."""
+        return {
+            "format": "varda-model/0",
+            "name": self.model.name,
+            "title": self._title,
+            "tables": [self._table_data(t) for t in self.model.tables],
+        }
+
+    def _table_data(self, table: Table) -> dict[str, Any]:
+        project = self.model.project
+        return {
+            "name": table.name,
+            "title": words.title(table),
+            "kind": str(table.role or "").lower(),
+            "description": table.description,
+            "folder": project.folder(table).path if project else "",
+            "draft": self._is_draft(table),
+            "physical_name": table.physical,
+            "grain": table.grain_statement,
+            "means": words.meanings(self.model, table),
+            "fields": self._own_data(table),
+            "columns": [
+                {
+                    "name": c.name,
+                    "title": words.title(c),
+                    "role": str(c.role or "").lower(),
+                    "description": c.description,
+                    "physical_name": c.physical,
+                    "type": c.range,
+                    "required": c.required,
+                    "references": c.references.name if c.references else None,
+                    "unit": c.unit,
+                    "means": words.meanings(self.model, c),
+                    "fields": self._own_data(c),
+                }
+                for c in table.columns
+            ],
+        }
+
+    def _own_data(self, element: Table | Column) -> dict[str, Any]:
+        return {
+            tag: value
+            for tag, value in element.annotations.items()
+            if not tag.startswith("varda:")
+        }
+
+
+class _Bound:
+    """Something bound to one term, for reading a code's meaning."""
+
+    def __init__(self, uri: str) -> None:
+        from varda.snapshot import Mappings  # noqa: PLC0415
+
+        self.uri = uri
+        self.mappings = Mappings()
+
+
+def preview(model: Model, shown: Table | Enumeration | Folder) -> str:
+    """Write one page on its own, styles included, for the editor."""
+    css = (STATIC / "site.css").read_text(encoding="utf-8")
+    pages = Site(model)
+    if isinstance(shown, Table):
+        body = pages.table(shown)
+    elif isinstance(shown, Enumeration):
+        body = pages.codes(shown)
+    else:
+        body = pages.folder(shown)
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f"<style>{css}</style></head>"
+        f'<body class="preview"><main id="main">{body}</main></body></html>'
+    )
+
+
+def _explained(field: Field, values: Mapping[str, Any], group: Group) -> str:
+    """Say what a choice means, beside it. Several each say it on hover."""
+    value = str(values.get(f"{group.name}:{field.name}"))
+    said = field.choices.get(value)
+    if not said or said == value:
+        return ""
+    return f' <span class="muted">{_e(said)}</span>'
+
+
+def _by_kind(tables: Iterable[Table]) -> list[Table]:
+    """Put the facts first, then the dimensions and the bridges."""
+    order = ("FACT", "DIMENSION", "BRIDGE")
+    return sorted(
+        tables, key=lambda t: (order.index(str(t.role)), words.title(t))
+    )
+
+
+def _folder_page(folder: Folder) -> str:
+    return f"folders/{_slug(folder.path)}.html"
+
+
+def _chip(table: Table) -> str:
+    role = str(table.role or "")
+    return (
+        f'<span class="chip {role.lower()}">'
+        f"{words.KIND.get(role, 'Table')}</span>"
+    )
+
+
+def _mark(table: Table) -> str:
+    """Mark a table's kind with its first letter, where kinds are mixed."""
+    kind = words.KIND.get(str(table.role), "Table")
+    return f'<span class="mark {kind.lower()}" title="{kind}">{kind[0]}</span> '
+
+
+def _said(text: str) -> str:
+    return f"<p>{_e(text)}</p>" if text else ""
+
+
+def _named(field: Field, value: Any) -> str:
+    """Write one value as people know it: a name on GitHub has an ``@``."""
+    return f"@{value}" if field.type == "github" else str(value)
+
+
+def _slug(name: str) -> str:
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", name)
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "none"
+
+
+def _short(enum: Enumeration) -> str:
+    """Name a code list without the word that says it is one."""
+    return words.spoken(enum.name.removesuffix("Code").removesuffix("Codes"))
+
+
+def _count(number: int, word: str) -> str:
+    return f"{number} {word}{'' if number == 1 else 's'}"
+
+
+def _clip(text: str, most: int = 24) -> str:
+    return text if len(text) <= most else f"{text[: most - 1].rstrip()}…"
+
+
+def _first(text: str) -> str:
+    """Read a text's first sentence."""
+    text = " ".join(text.split())
+    return re.split(r"(?<=[.!?]) ", text)[0] if text else ""
+
+
+def _value(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    return str(value)
+
+
+def _dot(fact: Table, dimension: Table) -> str:
+    """Write one place of the matrix: used how often, and in what roles."""
+    roles = [
+        words.within(c)
+        for c in fact.foreign_keys
+        if c.references is not None and c.references.name == dimension.name
+    ]
+    if not roles:
+        return "<td></td>"
+    said = f"{words.title(fact)} by {words.listed(roles)}"
+    mark = len(roles) if len(roles) > 1 else ""
+    return (
+        f'<td><span class="dot" title="{_e(said)}">{mark}'
+        f'<span class="hide">{_e(said)}</span></span></td>'
+    )
+
+
+def _term(term: Mapping[str, str]) -> str:
+    name = _e(term["name"])
+    if term["page"]:
+        return f'<a class="term" href="{_e(term["page"])}">{name}</a>'
+    return f'<span class="term">{name}</span>'
+
+
+def _steps(hierarchy: Hierarchy) -> str:
+    if hierarchy.kind != HierarchyKind.LEVELS:
+        said = "A parent-child hierarchy: each row names its parent."
+        return f'<p class="muted">{said}</p>'
+    names = [
+        words.title(level.column) if level.column else level.spec
+        for level in hierarchy.levels
+    ]
+    items = _join(f"<li>{_e(name)}</li>" for name in names)
+    return f'<ol class="path">{items}</ol>'

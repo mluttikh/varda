@@ -60,10 +60,11 @@ reason the core can stay small enough to be correct.
 | `pin.py` | ~360 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it in `varda.toml`, and saying what changed between two. |
 | `fix.py` | ~210 | `varda bind fix`: following the digest's renames (and, asked, single replacements) in the model file and `[bind.enums]`, edited as text. |
 | `suggest.py` | ~930 | `varda bind suggest`: proposing bindings for what the model leaves unbound, from the pinned digests, each with its reason, and writing the ones accepted into the model file as text. |
-| `cli.py` | ~1035 | Seven commands, each a call into `api` (or `bind`) and the printing around it. |
+| `project/` | ~7320 | **A prototype.** Table files, the other way to write a model: reading and checking them (`source`, `fields`, `reader`, `checks`), writing them from a LinkML model (`convert`), new names and taking away (`changes`, `columns`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). See `docs/table-files.md`. |
+| `cli.py` | ~1080 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
 
-**16,204 lines of source**: 9,872 of code, 3,088 of docstrings, 1,029 of
-comment, 2,215 blank. The prose share is deliberate and is house style —
+**23,612 lines of source**: 15,846 of code, 3,499 of docstrings, 1,183 of
+comment, 3,084 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 

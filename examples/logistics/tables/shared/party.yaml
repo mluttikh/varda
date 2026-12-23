@@ -1,0 +1,26 @@
+dimension: Party
+description: A person or organisation that sends or receives shipments.
+scd_type: 1
+natural_key: party_code
+means: acmeo:Party
+also_called: [customer, relation]
+ownership: {owner: Customer care, steward: customers@acme.example}
+source: {system: CRM}
+attributes:
+  party_code:
+    type: code
+    description: The party's number in the customer system.
+    means: dcterms:identifier
+  party_name:
+    type: name
+    means: rdfs:label
+    required: true
+    ownership: {sensitivity: personal}
+  country_code:
+    type: text(2)
+    description: The country the party is established in, as ISO 3166-1 alpha-2.
+    means: {wanted: The country a party is established in}
+    required: true
+examples:
+  - {party_code: P-1042, party_name: Van Dijk Flowers, country_code: NL}
+  - {party_code: P-2210, party_name: Nordlys Interiør, country_code: 'NO'}
