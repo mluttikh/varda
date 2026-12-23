@@ -425,6 +425,12 @@ def _in_yaml(text: str, name: str, relative: str) -> str:
     return merge.replace(text, "vocabulary", {**vocabulary, "pinned": pinned})
 
 
+def renamed(project: Project, digest: bind.Digest) -> bool:
+    """Whether the files name a term by an identifier it no longer has."""
+    things = (digest.thing(use.iri) for use in uses(project) if use.iri)
+    return any(thing is not None and thing.get("renamed") for thing in things)
+
+
 def moved(project: Project, pulled: pin.Pulled) -> Iterator[str]:
     """Say what a release changed about the terms the files name."""
     if pulled.old is None:

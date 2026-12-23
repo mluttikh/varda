@@ -235,22 +235,20 @@ def bind_pull(root: pathlib.Path, args: argparse.Namespace) -> int:
         print(f"  {pin.summary(pulled.old, pulled.new)}")
     now = reader.load(root)
     lines = list(binding.moved(now, pulled))
-    if lines:
-        print("\nwhat changed for these files:")
-        for line in lines:
-            print(f"  {line}")
-    if done.said:
-        print("\ncode lists:")
-        for line in done.said:
-            print(f"  {line}")
-    if done.left:
-        print("\nleft as they are:")
-        for line in done.left:
-            print(f"  {line}")
-    print(
-        f"\nrun `varda bind fix {root}` to follow the renames, and "
-        f"`varda check {root}` to see what is left"
-    )
+    for title, said in (
+        ("what changed for these files", lines),
+        ("code lists", done.said),
+        ("left as they are", done.left),
+    ):
+        if said:
+            print("\n  ".join([f"\n{title}:", *said]))
+    if pulled.old is not None and not (lines or done.said or done.left):
+        print("\nnone of the terms these files name has changed")
+        return EXIT_OK
+    follow = ""
+    if binding.renamed(now, pulled.new):
+        follow = f"`varda bind fix {root}` to follow the renames, and "
+    print(f"\nrun {follow}`varda check {root}` to see what is left")
     return EXIT_OK
 
 

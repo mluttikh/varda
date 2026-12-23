@@ -244,7 +244,12 @@ def what_changed(
     entity_before: Mapping[str, Any] | None,
     entity_after: Mapping[str, Any] | None,
 ) -> list[str]:
-    """Say how one entity changed between two digests, phrase by phrase."""
+    """Say how one entity changed between two digests, phrase by phrase.
+
+    A renamed entity is compared with the one that has its new name: the old
+    one keeps little more than where it went, which is not a change of
+    meaning.
+    """
     if entity_before is None:
         return []
     if entity_after is None:
@@ -255,6 +260,10 @@ def what_changed(
         instead = [new.curie(i) for i in entity_after.get("replacedBy", [])]
         if status in bind.RETIRED and entity_after.get("renamed") and instead:
             out.append(f"was renamed to {instead[0]}")
+            renamed = new.thing(entity_after["replacedBy"][0])
+            if renamed is None:
+                return out
+            entity_after = renamed
         elif status in bind.RETIRED:
             out.append(
                 f"is now {status}"

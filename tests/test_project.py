@@ -2198,6 +2198,45 @@ def test_a_new_release_is_pinned_with_its_codes(
     assert "pinned already" in capsys.readouterr().out
 
 
+def test_a_renamed_term_is_compared_with_its_new_self(
+    project: pathlib.Path,
+    release: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """What termloom leaves of the old name isn't a change of meaning."""
+    digest = json.loads(release.read_text(encoding="utf-8"))
+    found = {e["iri"]: e for e in digest["entities"]}
+    for field in ("domain", "range", "definition", "superclasses"):
+        found[ACME + "ontology/Carrier"].pop(field, None)
+    found[ACME + "ontology/TransportCompany"]["definition"] = {"en": "New."}
+    release.write_text(json.dumps(digest), encoding="utf-8")
+    where = ["--model", str(project)]
+    assert cli.main(["bind", "pull", "acme", str(release), *where]) == 0
+    out = capsys.readouterr().out
+    said = [line for line in out.splitlines() if "acmeo:Carrier " in line]
+    assert len(said) == 2
+    assert said[0].endswith("was renamed to acmeo:TransportCompany")
+    assert said[1].endswith("has a new definition")
+    assert "varda bind fix" in out
+
+
+def test_a_release_that_changes_nothing_here_says_so(
+    project: pathlib.Path,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    text = (project / "meaning/acme.digest.json").read_text(encoding="utf-8")
+    digest = json.loads(text)
+    digest["ontology"]["version"] = "1.5.0"
+    release = tmp_path / "same.json"
+    release.write_text(json.dumps(digest), encoding="utf-8")
+    where = ["--model", str(project)]
+    assert cli.main(["bind", "pull", "acme", str(release), *where]) == 0
+    out = capsys.readouterr().out
+    assert "none of the terms these files name has changed" in out
+    assert "varda bind fix" not in out
+
+
 def test_a_list_that_differed_is_left_by_a_pull(
     project: pathlib.Path, release: pathlib.Path
 ) -> None:
