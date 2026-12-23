@@ -6,75 +6,63 @@
 [![Docs](https://img.shields.io/badge/docs-mluttikh.github.io%2Fvarda-2F6B57)](https://mluttikh.github.io/varda/)
 [![Status: experimental](https://img.shields.io/badge/status-experimental-orange)](#status)
 
-**Dimensional modeling for [LinkML](https://linkml.io).**
+**Star schemas as short YAML files: checked, documented, linked to your
+vocabulary, and turned into SQL.**
 
 > **Experimental.** Varda is published so it can be tried, not because the
-> design has settled. The vocabulary will change, sometimes in ways that break
-> a model written against an earlier version. Pin `varda~=0.4.0`.
+> design has settled. The format may still change in ways that break a model
+> written against an earlier version. Pin `varda~=0.5.0`.
 
-> **Being tried out:** a simpler way to write a model, with one short file per
-> table and a form in the browser. See [table files](docs/table-files.md).
+> **Coming from 0.4?** A model is a folder of table files now, no longer a
+> LinkML schema. One command converts it:
+> [From 0.4 to 0.5](https://mluttikh.github.io/varda/migrating/).
 
-Varda is a *profile* of LinkML: a small vocabulary that lets you say a class
-is a fact table, that a column is a semi-additive measure, that a dimension
-keeps history. It then checks those claims and generates from them.
-
-A model annotated with Varda is still an ordinary LinkML schema. Every other
-LinkML tool — `gen-pydantic`, `gen-owl`, `gen-json-schema` — will read it
-happily and ignore what it does not understand. The suite runs those four
-generators over the shipped examples and asserts that nothing of Varda's own
-appears in what they emit, because a claim like this one is worth what it is
-tested at.
-
-A model that names `uuid` writes `imports: - varda`, which resolves through a
-map Varda prints for the tool that needs it:
-
-```console
-$ varda importmap --json > im.json
-$ gen-erdiagram --importmap im.json mart.yaml
-```
+A model is a folder with one file per fact, dimension or bridge, in the words
+of dimensional modeling:
 
 ```yaml
-FctSale:
-  annotations:
-    varda:role: FACT
-    varda:fact_type: TRANSACTION
-    varda:grain: [order_number, product_key]
-    varda:grain_statement: one row per product per line of a receipt
-  attributes:
-    order_number:
-      annotations:
-        varda:role: DEGENERATE_DIMENSION
-    product_key:
-      range: integer
-      annotations:
-        varda:role: FOREIGN_KEY
-        varda:references: DimProduct
-    customer_key:
-      range: integer
-      annotations:
-        varda:role: FOREIGN_KEY
-        varda:references: DimCustomer
-    net_amount:
-      range: decimal
-      unit:
-        symbol: EUR
-      annotations:
-        varda:role: MEASURE
-        varda:additivity: ADDITIVE
+fact: Sale
+description: A line on a sales receipt.
+fact_type: transaction
+grain: one row per product per line of a sales receipt
+grain_columns: [order_number, product]
+dimensions:
+  date: Date
+  customer: Customer
+  product: Product
+degenerate_dimensions:
+  order_number: text(20)
+measures:
+  quantity: {type: integer, unit: count, additivity: additive}
+  unit_price:
+    type: decimal(18,4)
+    unit: EUR
+    additivity: non_additive
+    description: Price of one unit.
 ```
 
-```console
-$ varda check model.yaml
-8 tables checked against 82 rules (varda 0.4.0): 0 errors, 0 warnings
+Write it by hand in an editor that completes and explains each word, or fill
+in a form in the browser. Both give the same file. Varda then checks it and
+generates from it:
 
-$ varda generate model.yaml --out out/
+```console
+$ varda check examples/retail
+8 tables checked against 51 rules (varda 0.5.0): 0 errors, 0 warnings
+
+$ varda generate examples/retail --out out/
+wrote out/bindings.json
 wrote out/docs/model.md
 wrote out/python/mart.py
 wrote out/sql/assertions.sql
+wrote out/sql/binding_assertions.sql
+wrote out/sql/comments.sql
 wrote out/sql/expectations.sql
 wrote out/sql/mart.sql
+
+8 artifacts from 8 generators
 ```
+
+Full documentation: **<https://mluttikh.github.io/varda/>**
 
 ## Install
 
@@ -82,163 +70,140 @@ wrote out/sql/mart.sql
 pip install varda
 ```
 
-Python 3.11+. The runtime dependencies are `linkml-runtime` and PyYAML, which it brings anyway.
+Python 3.11 or newer. The only dependency is PyYAML.
 
 ## What it gives you
 
-**Twenty-one annotations.** Nine on tables — `role`, `grain`,
-`grain_statement`, `hierarchies`, `fact_type`, `scd`,
-`default_additivity`, `physical_name`, `unbound`. Twelve on columns — `role`, `references`, `lands_on`,
-`previous_of`, `additivity`, `semi_additive_over`, `semi_additive_aggregate`,
-`physical_name`, `max_length`, `precision`, `scale`, `unbound`. That is the whole core
-vocabulary, and it is deliberately the whole core vocabulary. Units are
-LinkML's own `unit`, which Varda reads rather than restates.
+**A form, and an editor that knows the words.** `varda edit` opens a project
+in the browser. `varda schema` makes Visual Studio Code, and any other editor
+that reads a JSON Schema, complete and explain the files. Saving in the form
+changes only the lines you changed, so your comments and layout stay.
 
-**Eighty-two rules** that catch the mistakes worth catching. A code names
-its concern, so the band tells you where to look:
+**A documentation site.** `varda site` writes one with a page per table, the
+bus matrix, the vocabulary and your own metadata.
+
+**Your own metadata, without code.** A file in the project's `fields/` folder
+declares an owner, a source system or a retention period. From then on the form
+asks for it, `varda check` checks it, and the site shows it and groups the
+tables by it.
+
+**A link to your vocabulary.** `means: acmeo:Shipment` says what a table or a
+column stands for, in an RDF vocabulary whose release you pin. Varda checks
+each term, brings code lists up to date, and says what a new release changes.
+See [Linking to a vocabulary](https://mluttikh.github.io/varda/binding/).
+
+**Conformed dimensions, shared.** A mart names another project's folder under
+`shared:` and uses its dimensions as if they were its own.
+
+**Fifty-one rules** that catch the mistakes worth catching. The code says where
+to look:
 
 | | |
 | --- | --- |
-| `V001`–`V007` | the annotations themselves — typos, bad enum values, unknown prefixes, unknown fields, missing or mistyped values |
-| `V101`–`V104` | roles — what a table is, what a column is, and where each role is legal |
-| `V201`–`V207` | grain — a fact with no grain, a grain naming a column that does not exist, or one that may be absent |
-| `V301`–`V309` | identity — a dimension with no natural key, a business key that repeats, two identities with nothing to tell them apart, two durable keys |
-| `V401`–`V410` | references — a foreign key pointing at a fact, one naming no target, a target on a column that is not a foreign key, one typed unlike the key it names, one landing on a durable key its target lacks |
-| `V501`–`V509` | time — a version period on a dimension that keeps no versions, a previous value of nothing |
-| `V601`–`V610` | hierarchies — a level that is not a column, a path of one level, a tree whose parent is not a key into its own table |
-| `V701`–`V711` | measures — an unclassified measure, a table default under which one would be summed, a semi-additive one that never says what it cannot cross or what it takes instead, a decimal one that never says what it keeps |
-| `V801`–`V807` | physical naming and types — two classes emitting one table, a width on a column that has none, a range naming nothing, an enum column narrower than its codes, a bound that is not a number or not on one |
-| `V901`–`V910` | binding, when `varda.toml` pins an ontology's digest — an IRI the ontology lacks, a term where a class belongs, a property of another table's class, a retired term, a code list that disagrees with the ontology, a table or column bound to nothing that doesn't say why |
+| `P001`–`P003` | the files — a word that doesn't exist, a grain naming no column, a measure without its additivity, and what is still missing |
+| `P101`–`P102` | the example rows — two with the same grain, a value that doesn't fit its column |
+| `V204`–`V207` | grain — a column that locates no row, or that may be empty |
+| `V304`–`V309` | identity — a business key that repeats, two identities with nothing to tell them apart |
+| `V401`–`V409` | references — a fact without dimensions, a foreign key pointing at a fact, one typed unlike the key it names |
+| `V503`–`V509` | history — a version column on a dimension that keeps no versions, a previous value of nothing |
+| `V602`–`V610` | hierarchies — a path of one level, a level nobody can read, a tree whose parent is no key into its own table |
+| `V704`–`V709` | measures — a decimal without its precision, a last value over two dimensions at once |
+| `V801`–`V807` | names and types — two tables with one name in the database, a column narrower than its codes, bounds in the wrong order |
+| `V901`–`V910` | the vocabulary — a term it doesn't have, a retired one, a property of another kind of thing, a code list that disagrees with it |
 
-The `V7xx` family exists because additivity is where the expensive errors
-live. A structural mistake usually breaks a query. An additivity mistake
-returns a number that looks entirely reasonable and is wrong, to someone who
-will act on it.
+Every measure has to say its additivity, because that is where the expensive
+errors live. A structural mistake usually breaks a query. An additivity mistake
+returns a number that looks reasonable and is wrong, to someone who will act on
+it.
 
 **Eight generators** — `sql`, `docs`, `assertions`, `expectations`,
 `sqlalchemy`, `bindings`, `comments` and `binding_assertions` — producing
 runnable DDL, a Markdown reference, the model's claims as queries over the
-data, SQLAlchemy Core table definitions, a manifest of what each table and
-column means, the same meanings as the database's own comments, and queries
-for where the data has not caught up with the ontology. All deterministic: no
-timestamps, no environment, same model in and same bytes out, so the output
-can be committed and diffed.
+data, SQLAlchemy Core tables, a manifest of what each table and column means,
+the same meanings as the database's own comments, and queries for where the
+data has not caught up with the vocabulary. All deterministic: the same model
+gives the same bytes, so the output can be committed and compared.
 
-**The annotations reach runtime.** `sqlalchemy` emits a `MetaData` and one
-`sa.Table` per table — Core, not the ORM — with every annotation on the
-`info` mapping SQLAlchemy stores and never interprets. A consumer holding the
-module, with no Varda installed, can refuse a query before it runs:
+**The model reaches runtime.** `sqlalchemy` writes one `sa.Table` per table,
+with what the model says in the `info` that SQLAlchemy stores and never
+interprets. Code that holds the module, with no Varda installed, can refuse a
+query before it runs:
 
 ```
 sum(quantity_on_hand) grouped by ['product_key'] → REFUSED
     quantity_on_hand is SEMI_ADDITIVE over date_key
 ```
 
-It names no database — generic types throughout, `import sqlalchemy as sa`
-and nothing else — so one module serves every engine, while the DDL goes on
-naming one at a time. The two are held together by execution: both are run
-against DuckDB at every constraint level and the resulting catalogs compared.
+**Three levels of enforcement** — `--constraints enforced`, `asserted` or
+`none`. A constraint is a claim about the data and an instruction to check it
+on every write. Checking takes most of the time of a bulk load, and some
+warehouses can't do it at all. What the database stops policing moves into
+`sql/assertions.sql`, which runs once per load and reports what it finds.
 
-**Three levels of enforcement** — `varda generate mart.yaml --constraints
-asserted`. A constraint is two things at once: a claim about the data, and an
-instruction to check it on every write. Checking dominates a bulk load, and
-some warehouses cannot do it at all, so the two can be separated. What the
-database stops policing does not stop being checked — it moves into
-`sql/assertions.sql`, which runs once per load and reports what it finds
-instead of aborting a transaction. `--checks enforced` keeps each bound's and
-code list's `CHECK` at a weaker level, since a `CHECK` needs no index.
-
-**Expectations** — what the model says about its data that no constraint
-can: a type-2 dimension's versions do not overlap and only the latest is
-current, every member of a hierarchy has a parent, and — where the hierarchy
-says `strict: true` — only one.
-Each is a query in `sql/expectations.sql` returning the rows that break it.
-
-**Four dialects** — `varda generate mart.yaml --dialect sqlserver`. Named
-rather than assumed: there is no neutral SQL, and a `TIMESTAMP` emitted for
-`valid_from` is a row-version counter on SQL Server rather than a time.
+**Four dialects** — `postgres`, `duckdb`, `snowflake` and `sqlserver`.
 
 ## Extending it
 
-Varda's core is small on purpose. Anything specific to how *your*
-organization works — cost centers, retention, data classification, ownership
-— goes in an extension under your own prefix.
+Varda's core is small on purpose. What is specific to one project goes in its
+`fields/` folder. What several projects share, or what needs a rule or a
+generator of its own, goes in an extension: a Python package that imports
+`varda.ext` and nothing else.
 
-The smallest useful extension needs no Python at all. Write a LinkML schema
-declaring your vocabulary, then a `varda.toml`:
-
-```toml
-[[extension]]
-name = "acme"
-prefix = "acme"
-profile = "profiles/acme.yaml"
+```python
+@RULES.rule("ACME101", "error", "Every fact says how long its rows are kept")
+def acme101(model):
+    for table in model.facts:
+        if table.annotations.of("acme").get("retention_days") is None:
+            yield Finding(table, "no retention_days under acme:")
 ```
 
-From then on `acme:cost_center` is a first-class annotation: checked for
-typos, its enum values enforced, and listed by `varda ext`. Misspell it and
-you get
-
-```
-ERROR V001  DimStore
-        unknown table annotation 'acme:cost_center'; declare it in
-        acme.yaml or fix the typo
-```
-
-Full documentation: **<https://mluttikh.github.io/varda/>**
-
-An extension with code behind it adds rules and generators through
-`varda.ext`, and ships as an installable package advertising the
-`varda.extensions` entry point. See [`SPEC.md`](SPEC.md) for the interface
-and `tests/fixtures/acme_ext/` for a complete worked example.
-
-**One party, one namespace; extensions add, they never redefine.** An
-extension may introduce annotations, enums and rules under its own prefix. It
-may not add a value to `TableRole` or change what `SEMI_ADDITIVE` means —
-every generator dispatches exhaustively on those, and the registry refuses at
-load rather than warning.
+**One party, one namespace; extensions add, they never redefine.** An extension
+may add fields, rules, generators and claims under its own name. It may not
+change what `semi_additive` means. See
+[Extending](https://mluttikh.github.io/varda/extending/), and
+`tests/fixtures/acme_ext/` for a complete example.
 
 ## Commands
 
 | | |
 | --- | --- |
-| `varda check MODEL` | validate; `--strict` fails on warnings too, `--skip-imported` leaves another schema's findings to that schema |
-| `varda generate MODEL --out DIR` | validate, then write artifacts; `--force` to build from a model that does not conform |
-| `varda verify MODEL --out DIR` | fail if the files under `DIR` are not what `generate` would write; `--diff` to show how |
-| `varda bind enums [TERM]` | write the code lists `[bind.enums]` in `varda.toml` names, from the ontology's pinned digest; given a term (or a group of terms), add its list first |
-| `varda bind pull NAME VERSION` | pin a release of an ontology's digest, write the code lists again, and say what changed; `--model` says what changed for a model |
-| `varda bind suggest MODEL` | propose bindings for the tables and columns the model leaves unbound, each with its reason, from names, joins and codes; `--apply` writes them, `--accept` the ones you name |
-| `varda bind fix MODEL` | write the IRIs that replace renamed ones the model still binds, in the model and `[bind.enums]`; `--replaced` follows a deprecated term to its one replacement too |
-| `varda bind … PROJECT` | the same four, for [table files](docs/table-files.md#when-the-vocabulary-changes): `pull` and `enums` take the folder with `--model`, or work in the one you are in |
-| `varda rules` | list every rule, `-v` for reasoning |
-| `varda ext` | describe active extensions and their vocabulary |
-| `varda importmap` | print the LinkML import map |
+| `varda edit PROJECT` | edit the project in the browser |
+| `varda schema PROJECT` | make an editor complete and explain the files |
+| `varda check PROJECT` | say what is wrong, with the file and the line; `--strict` fails on warnings too, `--skip-imported` leaves shared tables to their owner |
+| `varda generate PROJECT --out DIR` | check, then write the SQL and the rest; `--force` to generate from a model with errors |
+| `varda verify PROJECT --out DIR` | fail if the files under `DIR` are not what `generate` would write; `--diff` shows how |
+| `varda site PROJECT --out DIR` | write the documentation site |
+| `varda codeowners PROJECT` | have GitHub ask a table's owner to review its changes |
+| `varda bind pull NAME VERSION` | pin a release of a vocabulary, and say what it changes |
+| `varda bind enums [TERM]` | bring the code lists up to date, or make one from a term |
+| `varda bind suggest PROJECT` | propose a term for what has none, each with its reason |
+| `varda bind fix PROJECT` | write the new name of each term that was renamed |
+| `varda rules` | list every rule, `-v` for the reasoning |
+| `varda ext` | describe the active extensions |
+| `varda convert MODEL --out PROJECT` | turn a LinkML model of Varda 0.4 or earlier into table files; needs `pip install "varda[linkml]"` |
 
-Exit codes are part of the contract: `0` success, `1` the model or run
+Exit codes are part of the contract: `0` success, `1` the model or the run
 failed, `2` the invocation was wrong.
 
 ## Status
 
-**0.4.0 — experimental.** Published so it can be tried, not because the design
-has settled. Expect the vocabulary to change, sometimes in ways that break a
-model written against an earlier version. No warehouse of real size has been
-modeled in it yet, and no third party has written an extension. Pin it:
+**0.5.0 — experimental.** Published so it can be tried, not because the design
+has settled. No warehouse of real size has been modeled in it yet, and no third
+party has written an extension. Pin it:
 
 ```
-varda~=0.4.0
+varda~=0.5.0
 ```
 
-The cost of a break is bounded. A Varda model is annotated YAML, so a break is
-a find-and-replace over your schema rather than a migration of anything you
-have loaded, and the model stays an ordinary LinkML schema either way —
-`gen-pydantic`, `gen-owl` and the rest carry on regardless.
+0.5 is the largest break so far. Until 0.4 a model was a LinkML schema with
+annotations. Now it is a folder of table files, and LinkML's own tools, such as
+`gen-owl` and `gen-pydantic`, can't read it. `varda convert` turns an old model
+into a new one and says what it changed or left behind. If you need the LinkML
+tools, stay on `varda~=0.4.0`. [Why the format
+changed](https://mluttikh.github.io/varda/design/#why-a-model-is-a-folder-of-table-files)
+is in the design notes.
 
-One thing is settled: Varda will not grow syntax or fork the metamodel. The
-annotation-only design is the premise, not a stage.
-
-Rule codes are not settled yet. They were all renumbered during 0.1 so that a
-code names its concern — `V6xx` is hierarchies, `V7xx` is measures — and more
-renumbering before 1.0 is possible if a band stops describing what is in it.
-A code is never reused for a different rule, and at 1.0 the numbers freeze.
+A rule code is never reused for a different rule. The numbers freeze at 1.0.
 
 ## Building the documentation
 
@@ -247,14 +212,11 @@ pip install -e ".[docs]"
 mkdocs serve
 ```
 
-Then open **<http://127.0.0.1:8000/varda/>** — note the `/varda/` path, which
-comes from `site_url` because this is a GitHub Pages project site rather than
-a user site. Plain `http://127.0.0.1:8000/` redirects there.
+Then open **<http://127.0.0.1:8000/varda/>**, with the `/varda/` path.
 
-The vocabulary, rules and command-line pages are generated from the package
-itself into a git-ignored `docs/reference/`, so they cannot drift from the
-code. `mkdocs serve` regenerates them on every rebuild and watches `src/` as
-well as `docs/` — edit a rule's docstring and the page updates.
+The fields, rules and command-line pages are generated from the package into a
+git-ignored `docs/reference/`, so they can't drift from the code. `mkdocs
+serve` regenerates them on every rebuild and watches `src/` as well as `docs/`.
 
 To build the static site the way CI does:
 
@@ -263,13 +225,6 @@ python scripts/gen_reference.py
 mkdocs build --strict
 ```
 
-`--strict` turns a broken internal link into a failed build. The generator is
-a standalone script rather than a plugin, so the site also builds under
-[Zensical](https://zensical.org) and [ProperDocs](https://properdocs.org) from
-the same `mkdocs.yml` — see `docs/design.md` for why that matters.
-
 ## License
 
-MIT for the code. The profile vocabulary in `src/varda/profile/varda.yaml` is
-CC0, so it can be reused anywhere without attribution — a vocabulary that
-constrains its own reuse is not much of a vocabulary.
+MIT.

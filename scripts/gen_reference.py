@@ -49,6 +49,15 @@ FAMILIES = (
         ),
     ),
     (
+        "P1",
+        "Example rows",
+        (
+            "Whether a table's own made-up rows agree with what it says: "
+            "that its grain tells them apart, and that each value fits its "
+            "column. A row that does not is a mistake in one of the two."
+        ),
+    ),
+    (
         "V2",
         "Grain",
         (

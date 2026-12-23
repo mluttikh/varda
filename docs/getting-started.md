@@ -1,341 +1,290 @@
 # Getting started
 
+This page builds a small mart with one fact and one dimension, checks it, and
+generates its SQL.
+
 ## Install
 
 ```console
 pip install varda
 ```
 
-Python 3.11 or newer. The only runtime dependency is `linkml-runtime`.
+Python 3.11 or newer. The only dependency is PyYAML.
 
-## Annotate a model
+## Make a project
 
-Varda reads an ordinary LinkML schema. Classes carrying `varda:` annotations
-are tables; anything else in the file is left alone.
+A project is a folder with a `varda.yaml` and one file per table. The first
+says what the model is called:
 
-```yaml title="mart.yaml"
-id: https://example.org/mart
+```yaml title="varda.yaml"
 name: mart
-prefixes:
-  linkml: https://w3id.org/linkml/
-  varda: https://w3id.org/varda/
-default_prefix: mart
-default_range: string
-imports:
-  - linkml:types
-
-classes:
-
-  DimCustomer:
-    annotations:
-      varda:role: DIMENSION
-      varda:scd: TYPE_2
-    attributes:
-      customer_key:
-        range: integer
-        annotations:
-          varda:role: SURROGATE_KEY
-      customer_id:
-        required: true
-        annotations:
-          varda:role: NATURAL_KEY
-      country:
-        annotations:
-          varda:role: ATTRIBUTE
-      region:
-        annotations:
-          varda:role: ATTRIBUTE
-      valid_from:
-        range: datetime
-        annotations:
-          varda:role: VERSION_START
-      is_current:
-        range: boolean
-        annotations:
-          varda:role: IS_CURRENT
-
-  FctOrder:
-    annotations:
-      varda:role: FACT
-      varda:fact_type: TRANSACTION
-      varda:grain: [order_line]
-      varda:grain_statement: one row per line of a customer order
-    attributes:
-      order_line:
-        required: true
-        annotations:
-          varda:role: DEGENERATE_DIMENSION
-      customer_key:
-        range: integer
-        required: true
-        annotations:
-          varda:role: FOREIGN_KEY
-          varda:references: DimCustomer
-      net_amount:
-        range: decimal
-        unit:
-          symbol: EUR
-        annotations:
-          varda:role: MEASURE
-          varda:additivity: ADDITIVE
-          varda:precision: 18
-          varda:scale: 2
+title: Orders
+description: What customers order, line by line.
+iri: https://example.org/mart
 ```
 
-Three things are doing the work here. `varda:role` on the class says what the
-table *is*; `varda:role` on each column says what the column *is*; and the
-grain pair says what one row of the fact represents — `varda:grain` as the
-columns at which rows are unique, `varda:grain_statement` as the sentence.
+Then a dimension:
 
-!!! tip "The grain is the most valuable thing in the file"
+```yaml title="tables/customer.yaml"
+dimension: Customer
+description: Somebody who orders from us.
+scd_type: 2
+natural_key: customer_number
+attributes:
+  customer_number: text(20)
+  customer_name: text(120)
+  region: text(60)
+  country: text(2)
+```
+
+And a fact that references it:
+
+```yaml title="tables/order_line.yaml"
+fact: OrderLine
+description: A line of a customer's order.
+fact_type: transaction
+grain: one row per line of a customer order
+grain_columns: [order_number, line_number]
+dimensions:
+  customer: Customer
+degenerate_dimensions:
+  order_number: text(20)
+  line_number: integer
+measures:
+  quantity:
+    type: integer
+    unit: count
+    additivity: additive
+  net_amount:
+    type: decimal(18,2)
+    unit: EUR
+    additivity: additive
+    description: Line total after discount, without tax.
+```
+
+That is all. Varda adds what follows from it: the surrogate key of *Customer*,
+the foreign key in *OrderLine*, and the version columns that type 2 needs.
+
+!!! tip "The grain is the most valuable line in the file"
     A fact table whose grain nobody can state in one sentence is one whose
     double counting nobody can rule out. If it takes two sentences, the table
     is usually doing two jobs.
 
-    The two halves check each other. The columns make the claim testable —
-    they become a `UNIQUE` constraint in the generated DDL, and a query in
-    the generated assertions — and the sentence carries the intent a column
-    list cannot.
+    `grain` is the sentence, for people. `grain_columns` says the same as
+    columns, so it can be tested: they become a `UNIQUE` constraint in the
+    SQL, and a query in the generated assertions.
+
+## Write it in a form instead
+
+```console
+$ varda edit mart
+```
+
+This opens the project in the browser, with a form for each table and an
+explanation behind every word. It writes the same files, and changes only the
+lines you changed. The documentation site of the project is a click away.
+
+To write the files by hand, let your editor help. In Visual Studio Code, with
+the *YAML* extension by Red Hat:
+
+```console
+$ varda schema mart
+$ code mart
+```
+
+The editor now completes each word, explains it when you point at it, and
+underlines what can't be right. Run `varda schema` again after you add a table,
+a type or a field of your own.
 
 ## Check it
 
 ```console
-$ varda check mart.yaml
-2 tables checked against 82 rules (varda 0.4.0): 0 errors, 0 warnings
+$ varda check mart
+2 tables checked against 51 rules (varda 0.5.0): 0 errors, 0 warnings
 ```
 
-Introduce a mistake — misspell `varda:grain` as `varda:grian`, say — and:
+Make a mistake, such as `addditive` for the additivity of `quantity` and
+`line_nr` in the grain, and each comes with its file, its line and what was
+probably meant:
 
 ```console
-$ varda check mart.yaml
-ERROR V001  FctOrder
-        unknown table annotation 'varda:grian'; declare it in varda.yaml or fix the typo
-ERROR V201  FctOrder
-        no varda:grain; name the columns at which rows are unique
+$ varda check mart
+ERROR P001  tables/order_line.yaml:5 grain_columns
+        line_nr is not a column of this table; did you mean line_number?
+ERROR P001  tables/order_line.yaml:15 quantity.additivity
+        addditive is not a choice here; did you mean additive?
 
-2 tables checked against 82 rules (varda 0.4.0): 2 errors, 0 warnings
+2 tables checked against 51 rules (varda 0.5.0): 2 errors, 0 warnings
 ```
 
-`--strict` also fails on warnings, and on an exemption that names a rule
-nobody registers — a suppression that has outlived the rule it suppressed.
+`--strict` also fails on warnings. `varda rules -v` lists every rule with the
+reasoning behind it.
 
 ## Generate from it
 
 ```console
-$ varda generate mart.yaml --out out/
+$ varda generate mart --out out --dialect duckdb
+wrote out/bindings.json
 wrote out/docs/model.md
+wrote out/python/mart.py
+wrote out/sql/assertions.sql
+wrote out/sql/binding_assertions.sql
+wrote out/sql/comments.sql
+wrote out/sql/expectations.sql
 wrote out/sql/mart.sql
 
-2 artifacts from 2 generators
+8 artifacts from 8 generators
 ```
 
-Generation **fails closed**, twice over. The model is checked first and
-errors refuse the run, because artifacts built from a model that does not
-conform look finished and are not — a grain naming a column that does not
-exist emits a table with no uniqueness at all. Then every generator runs and
-every result is collected before a single byte is written, so a generator
-that raises leaves no partial output tree behind. A half-generated estate is
-worse than none: it looks complete, and the stale parts are the ones nobody
-thinks to check.
+`sql/mart.sql` creates the tables:
 
-`--force` generates regardless, for somebody mid-refactor who wants to see
-the output. `--strict` refuses on warnings too, and `--exempt` skips a rule,
-both meaning exactly what they mean to `check`.
-
-Output is deterministic. Nothing is timestamped and nothing depends on the
-environment, so the same model produces the same bytes and generated files
-can be committed and diffed like any other source.
-
-`--dialect` says which database the DDL is for — `postgres` by default, or
-`duckdb`, `snowflake`, `sqlserver`. Worth setting rather than leaving: SQL
-Server has no `BOOLEAN` and reads `TIMESTAMP` as a row-version counter with
-no date in it, so `valid_from` on a type-2 dimension generated as PostgreSQL
-would hold a number there.
-
-```console
-$ varda generate mart.yaml --out out/ --dialect sqlserver
+```sql
+-- A line of a customer's order.
+-- Grain: one row per line of a customer order
+CREATE TABLE "mart"."fct_order_line" (
+    "customer_key" INTEGER NOT NULL,
+    "order_number" VARCHAR(20) NOT NULL,
+    "line_number" INTEGER NOT NULL,
+    "quantity" INTEGER NOT NULL,
+    "net_amount" NUMERIC(18, 2) NOT NULL,
+    UNIQUE ("order_number", "line_number"),
+    FOREIGN KEY ("customer_key")
+        REFERENCES "mart"."dim_customer" ("customer_key")
+);
 ```
 
-A run's options decide what is written, so `verify` has to be given the
-same ones as the `generate` that wrote the files, every time. Set them once
-in `varda.toml` instead, under the flags' names, and neither command needs
-them:
+The model is checked first, and an error stops the run before anything is
+written: SQL from a model that isn't right looks finished and isn't. `--force`
+generates anyway, for when you want to see the output halfway a change.
 
-```toml title="varda.toml"
-[options]
-dialect = "duckdb"
-schema = ""
-constraints = "asserted"
-surrogate-keys = "sequence"
-enums = "native"
+The output is deterministic. Nothing in it depends on the time or the machine,
+so you can commit it and compare it like any other source.
+
+`--dialect` says which database the SQL is for: `postgres` (the default),
+`duckdb`, `snowflake` or `sqlserver`. SQL Server, for one, has no `BOOLEAN`,
+and reads `TIMESTAMP` as a counter without a date in it.
+
+### Set the options once
+
+The options decide what is written, so `varda verify` needs the same ones as
+the `varda generate` that wrote the files. Set them in `varda.yaml`, and
+neither command needs them:
+
+```yaml
+options:
+  dialect: duckdb
+  schema: ""
+  constraints: asserted
+  surrogate-keys: sequence
+  enums: native
 ```
 
 The keys are `schema`, `dialect`, `constraints`, `checks`, `surrogate-keys`,
-`enums` and `imported-in`. A flag given on the command line overrides the file for
-that run. `--out`, `--only`, `--strict` and the others stay flags: they
-decide where a run writes or whether it may, not what it writes.
+`enums` and `imported-in`, spelled as the flags are. A flag on the command line
+goes before the file, for that run. The [command line](reference/cli.md) page
+says what each one does.
 
-Each file goes under `--out` by default. When a file has a reader that looks
-somewhere else, `[output]` in `varda.toml` moves it there. Two examples: a
-module your loaders import from a package, and a page your docs site
-builds. Each key is a generator, by the name `--only` takes, and each
-value is where its output goes, relative to `varda.toml`:
+### Put each file where it is read
 
-```toml title="varda.toml"
-[output]
-sqlalchemy = "src/warehouse/tables.py"
-docs = "site/reference/model.md"
-```
-
-```console
-$ varda generate mart.yaml --out out/
-wrote out/sql/mart.sql
-...
-wrote site/reference/model.md
-wrote src/warehouse/tables.py
-```
-
-`verify` looks for each file where `[output]` put it, so one `generate`
-and one `verify` cover all of them, from any directory. A file you write
-yourself beside a moved one, such as an `__init__.py`, is left alone.
-
-Every generator Varda ships writes one file. An extension's generator
-may write a directory of files, one per table, which moves as a whole to a
-directory: `acme-pages = "site/tables/"`. One that writes several
-separate files gets a table of its own, naming where each goes:
-
-```toml title="varda.toml"
-[output.acme-export]
-"acme/inventory.csv" = "data/inventory.csv"
-"acme/summary.md" = "docs/summary.md"
-```
-
-Varda refuses an `[output]` that cannot work before it generates anything:
-
-- a name no generator has, or a file the generator doesn't write;
-- a single path for a generator that writes several files;
-- a target outside the directory `varda.toml` is in;
-- a file moved to a directory, or a directory to a file;
-- two files moved onto one.
-
-A move onto a file still under `--out` is refused when the run starts, and
-nothing is written.
-
-## Share tables between models
-
-Several marts often use the same conformed dimensions, such as a date or a
-customer. Declare them once in a schema of their own, and import it by name.
-When it ships in a Python package, `[importmap]` finds it where the package
-is installed:
-
-```toml title="varda.toml"
-[importmap]
-core = "pkg:core_models/linkml/core"
-```
-
-```yaml title="mart.yaml"
-imports:
-  - linkml:types
-  - core
-```
-
-`pkg:` names a package and a path inside it. The YAML must be installed
-with the package, as package data. A value without `pkg:` is a path
-relative to `varda.toml`, such as `"../shared/core"`. Either may leave off
-`.yaml`. `varda importmap --json` includes these names, for LinkML's own
-generators.
-
-The imported tables are the model's tables: every rule checks them, and a
-finding about one says which file declared it. By default every run
-creates them too, in its own schema. When they already exist somewhere
-else, say where with `--imported-in`, as a schema or a database and a
-schema. Here, one DuckDB file holds the conformed dimensions, and another
-mart attaches it as `core`:
-
-```console
-$ varda generate mart.yaml --dialect duckdb --imported-in core.main
-```
-
-The run then creates only the mart's own tables. A foreign key into an
-imported table becomes a comment rather than a `FOREIGN KEY`, because no
-database enforces a key into another one. `sql/assertions.sql` checks it
-instead, joining `"core"."main"."dim_date"`. The SQLAlchemy module leaves
-the imported tables out of its `metadata`, and the key column's
-`info["referenced_in"]` says where the join goes. Comments, expectations
-and the bindings manifest cover only the mart's own tables, and name an
-imported one where it is. Pass the same flag to `verify`.
-
-## Add a drill path
-
-A dimension can say how it is drilled. Add this to `DimCustomer`, coarsest
-level first:
+Each file goes under `--out`. When something else reads it from another place,
+such as a module your loaders import from a package, `output:` moves it there.
+Each key is a generator, by the name `--only` takes, and each path starts at
+the folder of `varda.yaml`:
 
 ```yaml
-    annotations:
-      varda:role: DIMENSION
-      varda:scd: TYPE_2
-      varda:hierarchies:
-        - name: geography
-          levels: [country, region, customer_id]
+output:
+  sqlalchemy: src/warehouse/tables.py
+  docs: site/reference/model.md
 ```
 
-Regenerate, and `out/docs/model.md` gains a line:
+`verify` looks for each file where `output:` put it. A file you write yourself
+beside a moved one, such as an `__init__.py`, is left alone.
 
+Every generator Varda ships writes one file. An extension's generator may write
+a folder of files, which moves as a whole: `acme-pages: site/tables/`. One that
+writes several separate files says where each goes:
+
+```yaml
+output:
+  acme-export:
+    acme/inventory.csv: data/inventory.csv
+    acme/summary.md: docs/summary.md
 ```
-- **Drill path** (geography): `country` → `region` → `customer_id`
+
+Varda refuses an `output:` that can't work before it generates anything: a name
+no generator has, a path outside the project's folder, or two files moved onto
+one.
+
+## Add a hierarchy
+
+A dimension can say how people drill down in it, from coarse to fine. Add this
+to `tables/customer.yaml`:
+
+```yaml
+hierarchies:
+  geography: country > region > customer_number
 ```
 
-Varda checks that the levels are real columns, distinct, at least two of
-them, and the kind of column a reader can drill. The part that matters most —
-that every member has a parent, and only one — is a claim about data, so it
-is checked against the data: `sql/expectations.sql` reports a row holding a
-level without the one above it, and, where the hierarchy says `strict: true`,
-a member found under two parents.
+The site shows the path, and `sql/expectations.sql` gains a query that finds
+each customer with a region and no country.
 
-Optional, and there is more to it than a list of columns: weeks do not nest
-inside months, a level's name is not always what tells its members apart, and
-a snowflaked dimension reaches through a foreign key to find something
-readable. [Concepts](concepts.md#hierarchies-how-a-dimension-is-drilled)
-covers those, and `examples/snowflake.yaml` is a model that uses all of them.
+There is more to it than a list of columns. Weeks don't fit in months, two
+products may share a name, and a snowflaked dimension reaches its levels
+through a foreign key. [Concepts](concepts.md#hierarchies-how-a-dimension-is-drilled)
+covers those, and `examples/snowflake` uses all of them.
+
+## Share dimensions between marts
+
+Two marts can only be compared by customer when they use the same *Customer*.
+Keep such conformed dimensions in a project of their own, and name its folder in
+the `varda.yaml` of each mart:
+
+```yaml
+shared: [../conformed]
+```
+
+[Sharing conformed dimensions](table-files.md#sharing-conformed-dimensions)
+says what a mart gets, and how to generate SQL for a database where they
+already exist.
 
 ## In CI
 
-```yaml title=".github/workflows/model.yml"
+```yaml
 - run: pip install varda
-- run: varda check mart.yaml --strict
-- run: varda verify mart.yaml --out out/
+- run: varda check mart --strict
+- run: varda verify mart --out out
 ```
 
-If you commit the generated files, `verify` keeps them honest. It
-generates exactly as `generate` would with the same flags and the same
-`[options]`, writes nothing,
-and fails if anything under `--out` differs, is missing, or is left over from
-a run that no longer produces it:
+If you commit the generated files, `verify` keeps them honest. It generates as
+`generate` would, writes nothing, and fails if a file under `--out` differs, is
+missing, or is left over from a run that no longer produces it:
 
 ```console
-$ varda verify mart.yaml --out out/
+$ varda verify mart --out out
 out/sql/mart.sql differs
 
 1 of 8 artifacts from 8 generators out of date; run `varda generate` with the same options to update them
 ```
 
-Files moved by `[output]` are compared where they are. `--diff` prints
-how each file would change. Line endings are not compared,
-so a checkout with CRLF passes, and files no generator declares, such as a
-hand-written README beside the output, are left alone.
+`--diff` shows how each file would change. Line endings are not compared, and a
+file no generator writes, such as a README beside the output, is left alone.
 
 Exit codes are part of the contract: `0` success, `1` the model or the run
 failed, `2` the invocation was wrong.
 
 ## Next
 
-- [Concepts](concepts.md) — what Varda means by grain, role, additivity and SCD
-- [Vocabulary](reference/vocabulary.md) — all twenty-one annotations
-- [Binding to an ontology](binding.md) — code lists from the ontology's terms
-- [Extending](extending.md) — adding your organization's own metadata
+- [Concepts](concepts.md) — what Varda means by grain, additivity, history and
+  hierarchies
+- [Table files](table-files.md) — folders, required fields, your own metadata,
+  drafts and owners
+- [Fields](reference/fields.md) — every word a file can say
+- [Linking to a vocabulary](binding.md) — what the tables mean, and code lists
+  from the vocabulary's terms
+- [Extending](extending.md) — fields, rules and generators for several projects
 
-Two worked models ship with the source. `examples/retail.yaml` is a flat star
-touching every part of the core; `examples/snowflake.yaml` carries the forms a
-flat star has no use for — dimensions referencing dimensions, levels that
-reach through a foreign key, and a dimension two sources identify
-differently.
+Three examples ship with the source. `examples/retail` is a flat star that
+touches every part of the core. `examples/snowflake` has what a flat star has
+no use for: dimensions that reference dimensions, and a dimension that two
+sources identify differently. `examples/logistics` has folders, metadata of its
+own and a vocabulary.

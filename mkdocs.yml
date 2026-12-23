@@ -1,10 +1,10 @@
 site_name: Varda
-site_description: Dimensional modeling for LinkML — a profile, its rules, and the generators that hang off it
+site_description: Star schemas as short YAML files, checked, documented, linked to your vocabulary, and turned into SQL
 site_url: https://mluttikh.github.io/varda/
 repo_url: https://github.com/mluttikh/varda
 repo_name: mluttikh/varda
 edit_uri: edit/main/docs/
-copyright: MIT-licensed. The profile vocabulary is CC0.
+copyright: MIT-licensed.
 
 theme:
   name: material
@@ -63,8 +63,8 @@ plugins:
   - search
 
 # Local-development convenience only: regenerates the reference pages before
-# each build so `mkdocs serve` reflects a change to a rule docstring or the
-# profile without a manual step. `scripts/gen_reference.py` remains a
+# each build so `mkdocs serve` reflects a change to a rule docstring or a
+# field without a manual step. `scripts/gen_reference.py` remains a
 # standalone script, and CI runs it explicitly, so a generator that ignores
 # hooks loses nothing.
 hooks:
@@ -98,15 +98,16 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Getting started: getting-started.md
+  - Table files: table-files.md
   - Concepts: concepts.md
-  - Binding to an ontology: binding.md
-  - Table files (prototype): table-files.md
+  - Linking to a vocabulary: binding.md
   - Reference:
-      - Vocabulary: reference/vocabulary.md
+      - Fields: reference/fields.md
       - Rules: reference/rules.md
       - Command line: reference/cli.md
       - SQLAlchemy info: sqlalchemy-info.md
   - Extending: extending.md
+  - From 0.4 to 0.5: migrating.md
   - Design notes: design.md
 
 extra:
