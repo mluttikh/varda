@@ -211,15 +211,75 @@ def normal(value: Any) -> Any:
 
 def put(text: str, path: Path, value: str) -> str:
     """Put one word in place of another; leave everything around it."""
-    node: yaml.Node | None = yaml.compose(text, Loader=yaml.SafeLoader)
+    return edit(text, {path: value})
+
+
+def edit(
+    text: str,
+    values: Mapping[Path, str],
+    keys: Mapping[Path, str] | None = None,
+) -> str:
+    """Put other words in many places at once; leave everything around them.
+
+    ``values`` are what stands after a colon or in a list, and ``keys`` what
+    stands before one, each by its path in the text as it is.
+    """
+    top: yaml.Node | None = yaml.compose(text, Loader=yaml.SafeLoader)
+    # By where it starts, so a place two paths lead to is written once.
+    spans: dict[int, tuple[int, str]] = {}
+    for found, place in ((values, 1), (keys or {}, 0)):
+        for path, value in found.items():
+            node = _pair(top, path)[place]
+            if not isinstance(node, yaml.ScalarNode):
+                msg = f"there is no {'.'.join(path)} to change"
+                raise ValueError(msg)
+            spans[node.start_mark.index] = (node.end_mark.index, _inline(value))
+    for start in sorted(spans, reverse=True):
+        end, new = spans[start]
+        text = f"{text[:start]}{new}{text[end:]}"
+    return text
+
+
+def _pair(
+    node: yaml.Node | None, path: Path
+) -> tuple[yaml.Node | None, yaml.Node | None]:
+    """Find what is at a path: its key, when it has one, and its value."""
+    key: yaml.Node | None = None
     for step in path:
-        found = node.value if isinstance(node, yaml.MappingNode) else ()
-        node = next((v for k, v in found if str(k.value) == step), None)
+        pairs: list[tuple[yaml.Node | None, yaml.Node]] = []
+        if isinstance(node, yaml.MappingNode):
+            pairs = [(k, v) for k, v in node.value if str(k.value) == step]
+        elif isinstance(node, yaml.SequenceNode) and step.isdecimal():
+            pairs = [(None, v) for v in node.value[int(step) :][:1]]
+        key, node = pairs[0] if pairs else (None, None)
+    return key, node
+
+
+def titled(text: str, path: Path, title: str, short: str) -> str:
+    """Give a named entry a title, in the form the entry is written in.
+
+    ``short`` is what a short form stands for: ``order: code`` becomes
+    ``order: {title: Order no., type: code}``.
+    """
+    top: yaml.Node | None = yaml.compose(text, Loader=yaml.SafeLoader)
+    if _pair(top, (*path, "title"))[1] is not None:
+        return put(text, (*path, "title"), title)
+    node = _pair(top, path)[1]
+    new = f"title: {_inline(title)}"
+    if isinstance(node, yaml.MappingNode):
+        start = node.start_mark.index
+        if node.flow_style:
+            new = f"{new}, " if node.value else new
+            return f"{text[: start + 1]}{new}{text[start + 1 :]}"
+        indent = " " * node.start_mark.column
+        return f"{text[:start]}{new}\n{indent}{text[start:]}"
     if not isinstance(node, yaml.ScalarNode):
         msg = f"there is no {'.'.join(path)} to change"
         raise ValueError(msg)
     start, end = node.start_mark.index, node.end_mark.index
-    return f"{text[:start]}{_text(value)}{text[end:]}"
+    said = f", {short}: {_inline(str(node.value))}" if node.value else ""
+    gap = "" if text[:start].endswith((" ", "\n")) else " "
+    return f"{text[:start]}{gap}{{{new}{said}}}{text[end:]}"
 
 
 def replace(text: str, key: str, value: Any, after: str | None = None) -> str:

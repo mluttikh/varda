@@ -760,7 +760,7 @@ def _check_entries(
     """Check every dimension, column and measure of a table."""
     kind = kind_of(table) or ""
     everything = names_in(table)
-    derived = _derived(table)
+    made = derived(table)
     for section in ("dimensions", COLUMNS[kind], "measures"):
         value = table.get(section)
         if not isinstance(value, Mapping) or (
@@ -779,7 +779,7 @@ def _check_entries(
             if everything.count(name) > 1:
                 yield Problem(at, f"{name} is used twice in this table")
             said = _said_elsewhere(details, names, table)
-            if name in derived:
+            if name in made:
                 # A column varda makes, listed to describe it.
                 said = {*fields}
             place = _Place(at, section, names, needs, table, said)
@@ -834,7 +834,7 @@ def _additivity(details: Mapping[str, Any], at: Path) -> Iterator[Problem]:
                 )
 
 
-def _derived(table: Mapping[str, Any]) -> set[str]:
+def derived(table: Mapping[str, Any]) -> set[str]:
     """Name the columns varda adds to a dimension by itself."""
     kind = kind_of(table)
     if kind != "dimension":

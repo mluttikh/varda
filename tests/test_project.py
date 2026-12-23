@@ -19,7 +19,16 @@ import pytest
 import yaml
 
 from varda import api, cli
-from varda.project import convert, editor, fields, load, schema, server, site
+from varda.project import (
+    convert,
+    editor,
+    fields,
+    load,
+    reader,
+    schema,
+    server,
+    site,
+)
 from varda.project import source as files
 from varda.snapshot import ColumnRole, Place, UnboundReason
 
@@ -1076,6 +1085,110 @@ def test_a_table_in_use_is_not_deleted(project: pathlib.Path) -> None:
     with pytest.raises(editor.StaleError):
         edit.delete(SHIPMENT, "0")
     assert everything(project) == everything(LOGISTICS)
+
+
+@pytest.fixture
+def snowflake(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Convert the example with a tree, a bridge and levels in other tables."""
+    root = tmp_path / "snowflake"
+    model = str(EXAMPLES / "snowflake.yaml")
+    assert cli.main(["convert", model, "--out", str(root)]) == 0
+    return root
+
+
+def rename_column(
+    root: pathlib.Path, at: tuple[str, str, str], name: str, title: str = ""
+) -> dict[str, object]:
+    edit = editor.Editor(root)
+    file, section, old = at
+    given = {"section": section, "old": old, "name": name, "title": title}
+    return edit.rename_column(file, given, edit.table(file)["hash"])
+
+
+@pytest.mark.parametrize("example", ["project", "snowflake"])
+def test_any_column_can_have_another_name(
+    example: str, request: pytest.FixtureRequest
+) -> None:
+    """Nothing new is wrong with it, and back again is as it was."""
+    root = request.getfixturevalue(example)
+    before = everything(root)
+    findings = sorted(i.code for i in api.check(api.load(root)).issues)
+    for file, doc in reader.load(root).tables.items():
+        for section in ("dimensions", fields.columns_in(doc.data), "measures"):
+            for name, held in (doc.data.get(section) or {}).items():
+                if name in fields.derived(doc.data):
+                    continue
+                rename_column(root, (file, section, name), "another")
+                report = api.check(api.load(root))
+                found = sorted(i.code for i in report.issues)
+                assert found == findings, (file, name)
+                title = held.get("title", "") if isinstance(held, dict) else ""
+                rename_column(root, (file, section, "another"), name, title)
+                assert everything(root) == before, (file, name)
+
+
+def test_a_columns_new_name_goes_everywhere(snowflake: pathlib.Path) -> None:
+    """Into the levels of another table too, and into what goes by a key."""
+    at = ("tables/country.yaml", "attributes", "country_name")
+    found = rename_column(snowflake, at, "short_name")
+    assert found["physical"] == [("country_name", "short_name")]
+    assert found["users"] == ["City"]
+    city = (snowflake / "tables/city.yaml").read_text(encoding="utf-8")
+    assert "country.short_name > region.region_name > city_name" in city
+    at = ("tables/product.yaml", "attributes", "gtin")
+    rename_column(snowflake, at, "barcode")
+    product = (snowflake / "tables/product.yaml").read_text(encoding="utf-8")
+    assert "columns: [barcode]" in product
+    assert "path: brand > product_name by barcode" in product
+    at = ("tables/reporting.yaml", "dimensions", "manager")
+    assert rename_column(snowflake, at, "boss")["users"] == ["Employee"]
+    text = (snowflake / "tables/employee.yaml").read_text(encoding="utf-8")
+    assert "from: boss, to: employee" in text
+    # The employee's own link has the name too, and is another column.
+    assert "{tree: manager," in text
+
+
+def test_a_columns_title_is_kept(project: pathlib.Path) -> None:
+    """In each way an entry can be written, and beside its comments."""
+    change(project, SHIPMENT, "  shipper:", "  # who sends it\n  shipper:")
+    typed = "Number, on the label"
+    for section, name in {
+        "degenerate_dimensions": "shipment_number",
+        "dimensions": "shipper",
+        "measures": "unit_count",
+    }.items():
+        new = f"{name}_x"
+        rename_column(project, (SHIPMENT, section, name), new, typed)
+        data = reader.load(project).tables[SHIPMENT].data
+        assert data[section][new]["title"] == typed
+        assert name not in data[section]
+    text = (project / SHIPMENT).read_text(encoding="utf-8")
+    assert "  # who sends it\n  shipper_x:" in text
+    assert not said(project)
+
+
+@pytest.mark.parametrize(
+    ("at", "name", "expected"),
+    [
+        ((PARTY, "attributes", "party_code"), "party_name", "already has"),
+        ((PARTY, "attributes", "party_code"), "party_key", "already has"),
+        ((PARTY, "attributes", "party_code"), "Party code", "letters and"),
+        ((PARTY, "attributes", "nothing"), "other", "there is no nothing"),
+        ((PARTY, "examples", "0"), "other", "there is no 0"),
+        (
+            ("tables/shared/date.yaml", "attributes", "date_key"),
+            "day_key",
+            "varda names date_key itself",
+        ),
+    ],
+)
+def test_a_column_name_that_cannot_be_is_refused(
+    project: pathlib.Path, at: tuple[str, str, str], name: str, expected: str
+) -> None:
+    before = everything(project)
+    with pytest.raises(editor.EditError, match=expected):
+        rename_column(project, at, name)
+    assert everything(project) == before
 
 
 def test_what_is_deleted_can_come_back(project: pathlib.Path) -> None:

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 from varda import api, bind, suggest
 from varda.snapshot import Place, Table
 
-from . import changes, fields, reader, schema, site, source, words
+from . import changes, columns, fields, reader, schema, site, source, words
 from .source import Problem
 
 if TYPE_CHECKING:
@@ -423,6 +423,36 @@ class Editor:
             change.write(self.root)
         return {
             "file": change.file,
+            "physical": change.physical,
+            "users": change.users,
+        }
+
+    def rename_column(
+        self, file: str, given: Mapping[str, Any], opened: str | None
+    ) -> dict[str, Any]:
+        """Give a column, a measure or a role another name everywhere.
+
+        ``given`` is what the form sends: the section and the name it has, the
+        name and title it gets, and ``only_say`` to change nothing yet.
+        """
+        path = self._path(file)
+        if opened is None:
+            msg = f"there is no file {file}"
+            raise EditError(msg)
+        _unchanged(path, file, opened)
+        section, old, name, title = (
+            " ".join(str(given.get(key) or "").split())
+            for key in ("section", "old", "name", "title")
+        )
+        project = reader.load(self.root)
+        try:
+            change = columns.rename(project, file, section, old, name, title)
+        except changes.ChangeError as exc:
+            raise EditError(str(exc)) from exc
+        if given.get("only_say") is not True:
+            change.write(self.root)
+        return {
+            "file": file,
             "physical": change.physical,
             "users": change.users,
         }

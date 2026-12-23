@@ -240,10 +240,13 @@ mark the draft.
 ## Another name, and taking away
 
 In the form, *Rename* and *Delete* are at the top of a table, a code list or a
-folder.
+folder. A column, a measure or a dimension's role has *Rename* below its own
+fields.
 
 - **Rename** changes the name in the table's own file and in every file that
-  uses it, and nothing else in them, so comments stay. Before you confirm, it
+  uses it, and nothing else in them, so comments stay. A column's name also
+  changes in the grain, the keys, the hierarchies and the example rows. It
+  doesn't change in descriptions, so read those again. Before you confirm, it
   shows which tables follow and which names change in the database. To change
   only what people read, change the title.
 - **Delete** is refused while another table uses this one, and for a folder with
@@ -328,10 +331,9 @@ way is better than the other by a few points.
 
 - **Comments.** The form keeps the comment at the top of a file. It loses the
   ones between the lines, and warns you when a file has any.
-- **In the form**, you can't rename a column once it is saved, only change its
-  title. In `varda.yaml` it edits what is required and nothing else, and it
-  doesn't edit the files in `fields/`. Alternate keys, some hierarchies and a
-  folder in a folder can only be written by hand.
+- **In the form**, you can only change what is required in `varda.yaml`, and
+  nothing in `fields/`. Alternate keys, some hierarchies and a folder in a
+  folder can only be written by hand.
 - **Drafts** are tables only. A code list can't be one.
 - **Owners on GitHub** are for tables and their folders. Code lists have no
   metadata of your own, so nobody is asked about those.

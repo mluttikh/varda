@@ -51,6 +51,9 @@ QUESTIONS: dict[
         g.get("hash"),
         only_say=g.get("only_say") is True,
     ),
+    ("POST", "/api/rename-column"): lambda e, g: e.rename_column(
+        str(g.get("file")), g, g.get("hash")
+    ),
     ("POST", "/api/delete"): lambda e, g: e.delete(
         str(g.get("file")), g.get("hash")
     ),

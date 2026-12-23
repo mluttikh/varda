@@ -85,7 +85,7 @@ def title_of(project: Project, rel: str) -> str:
     return str(data.get("title") or words.spoken(name) or rel)
 
 
-def _readable(project: Project) -> None:
+def readable(project: Project) -> None:
     """Refuse while a file cannot be read: what it uses is not known."""
     for rel, doc in {**project.tables, **project.codes}.items():
         if doc.problems:
@@ -102,7 +102,7 @@ def rename(project: Project, file: str, name: str, title: str) -> Change:
     ``name`` is the one in the files, and ``title`` what people typed: it is
     kept as the title when the name alone does not read like it.
     """
-    _readable(project)
+    readable(project)
     doc = project.tables.get(file) or project.codes.get(file)
     kind, old = kind_and_name(doc.data if doc else {})
     if doc is None or not old:
@@ -131,9 +131,9 @@ def rename(project: Project, file: str, name: str, title: str) -> Change:
         change.texts[now] = new
         if rel != file:
             change.users.append(title_of(project, rel))
-    after = _after(project, change)
+    after = after_change(project, change)
     if kind != "codes":
-        change.physical = _physical(project, old, after, name)
+        change.physical = physical_names(project, old, after, name)
     return change
 
 
@@ -150,7 +150,7 @@ def _free(project: Project, file: str, kind: str, name: str) -> None:
             raise ChangeError(msg)
 
 
-def _after(project: Project, change: Change) -> Project:
+def after_change(project: Project, change: Change) -> Project:
     """Read the project with a change in it, and refuse one that breaks it."""
     texts = reader.texts(project.root)
     for rel in change.gone:
@@ -173,7 +173,7 @@ def _errors(project: Project) -> int:
     )
 
 
-def _physical(
+def physical_names(
     project: Project, old: str, after: Project, new: str
 ) -> list[tuple[str, str]]:
     """Compare a table's names in the database before and after."""
@@ -239,7 +239,7 @@ def delete(project: Project, file: str) -> Change:
             )
             raise ChangeError(msg)
         return Change(gone=[file], file=file)
-    _readable(project)
+    readable(project)
     users = [title_of(project, r) for r in used_by(project, file) if r != file]
     if users:
         msg = (

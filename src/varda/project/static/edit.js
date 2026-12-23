@@ -720,7 +720,8 @@
   };
 
   const nameField = (pair, section) => {
-    const label = { dimensions: "Role", values: "Code" }[section] || "Name";
+    const saved = section !== "values" && stored.has(pair);
+    const label = saved ? "Title" : { dimensions: "Role", values: "Code" }[section] || "Name";
     if (section === "values") {
       return box({ title: label, level: "none" }, [section, pair[0], "name"],
         input({ get: () => pair[0], set: (v) => { pair[0] = v.trim(); touch(); } }));
@@ -740,7 +741,8 @@
         touch();
       },
     };
-    const help = section === "dimensions" ? "What this fact uses the dimension as, such as order date and ship date for Date." : "";
+    const help = saved ? "What people read. To change the name itself, in the file and the database, choose Rename."
+      : section === "dimensions" ? "What this fact uses the dimension as, such as order date and ship date for Date." : "";
     return box({ title: label, help, level: "none" }, [section, pair[0], "title"], input(at, {
       onchange: () => later(), placeholder: { measures: "Net amount", attributes: "Customer segment", degenerate_dimensions: "Order number" }[section] }));
   };
@@ -845,7 +847,7 @@
         e.preventDefault();
         shift(section, pair, by);
       } }, S.data[section].length > 1 ? grip(pair, section) : null, summary(pair, section)),
-      h("div", { class: "inside" },
+      h("div", { class: "inside" }, S.asking === pair ? renamingEntry(pair, section) : null,
         h("div", { class: "two" }, section === "dimensions"
           ? [box(short, [...path, "to"], linkField(pair)), nameField(pair, section)]
           : [nameField(pair, section), draws(short)]),
@@ -856,6 +858,14 @@
         h("div", { class: "foot" }, S.data[section].length > 1 ? [["Move up", -1], ["Move down", 1]].map(([label, by]) =>
           h("button", { type: "button", class: "plain", disabled: !S.data[section][S.data[section].indexOf(pair) + by],
             onclick: () => shift(section, pair, by) }, label)) : null,
+        section !== "values" && stored.has(pair) ? h("button", { type: "button", class: "plain", "aria-expanded": String(S.asking === pair), onclick: () => {
+          if (S.dirty) { notice("Save your changes first."); return; }
+          notice("");
+          S.asking = S.asking === pair ? "" : pair;
+          opened.add(pair);
+          draw();
+          view.querySelector(".asking input")?.focus();
+        } }, "Rename") : null,
         h("button", { type: "button", class: "plain", onclick: () => {
           S.data[section] = S.data[section].filter((p) => p !== pair);
           swap(pair[0], "");
@@ -1008,29 +1018,30 @@
   const thing = () => ({ folder: "folder", codes: "code list" })[S.kind] || "table";
   const leaveFor = (to) => { S = null; if (location.hash === to) route(); else go(to); };
 
-  const renaming = () => {
+  // The panel that asks for another name, and says first what it changes: of
+  // the table, or of one entry in it.
+  const renamer = ({ what, url, now: current, more, after, done }) => {
     const effect = h("div", { class: "effect", role: "status" });
     const button = h("button", { type: "button", class: "main", disabled: true, onclick: () => rename() }, "Rename");
-    const name = h("input", { id: `f${++ids}`, value: called(), oninput: () => { button.disabled = true; clearTimeout(wait); wait = setTimeout(say, 200); },
+    const name = h("input", { id: `f${++ids}`, value: current, oninput: () => { button.disabled = true; clearTimeout(wait); wait = setTimeout(say, 200); },
       onkeydown: (e) => {
         if (e.key === "Enter" && !button.disabled) rename();
         if (e.key === "Escape") cancel();
       } });
     let wait = 0;
     let turn = 0;
-    const body = (more) => ({ file: target(), title: name.value.trim(), hash: S.hash,
-      name: S.kind === "folder" ? snake(name.value) : pascal(name.value), ...more });
+    const body = (rest) => ({ file: target(), title: name.value.trim(), hash: S.hash, ...more(name.value), ...rest });
     const say = async () => {
       const now = ++turn;
-      if (!name.value.trim() || name.value.trim() === called()) { effect.replaceChildren(); return; }
+      if (!name.value.trim() || name.value.trim() === current) { effect.replaceChildren(); return; }
       try {
-        const found = await ask("/api/rename", body({ only_say: true }));
+        const found = await ask(url, body({ only_say: true }));
         if (now !== turn) return;
         effect.replaceChildren(...[
           found.users.length ? h("p", {}, `${listed(found.users)} ${found.users.length > 1 ? "refer" : "refers"} to it, and will use the new name.`) : null,
           found.physical.length ? h("p", {}, "In the database: ", found.physical.flatMap(([a, b], i) =>
             [i ? ", " : "", h("code", {}, a), " becomes ", h("code", {}, b)]), ".") : null,
-          S.kind === "folder" ? h("p", {}, "Its tables stay in it, and nothing changes in the database.") : null].filter(Boolean));
+          after ? h("p", {}, after) : null].filter(Boolean));
         button.disabled = false;
       } catch (error) {
         if (now === turn) effect.replaceChildren(h("p", { class: "finding error" }, error.message));
@@ -1039,15 +1050,32 @@
     const rename = async () => {
       button.disabled = true;
       try {
-        const found = await ask("/api/rename", body());
-        leaveFor(`#/${found.file}`);
+        done(await ask(url, body()));
       } catch (error) {
         effect.replaceChildren(h("p", { class: "finding error" }, error.message));
       }
     };
-    return h("div", { class: "asking" }, h("label", { for: name.id }, `New name of the ${thing()}`), name, effect,
+    return h("div", { class: "asking" }, h("label", { for: name.id }, `New name of the ${what}`), name, effect,
       h("div", { class: "foot" }, button, h("button", { type: "button", onclick: cancel }, "Cancel")));
   };
+
+  const renaming = () => renamer({ what: thing(), url: "/api/rename", now: called(),
+    more: (text) => ({ name: S.kind === "folder" ? snake(text) : pascal(text) }),
+    after: S.kind === "folder" ? "Its tables stay in it, and nothing changes in the database." : "",
+    done: (found) => leaveFor(`#/${found.file}`) });
+
+  const ENTRY = { dimensions: "dimension's role", degenerate_dimensions: "degenerate dimension", attributes: "attribute", measures: "measure" };
+  const renamingEntry = (pair, section) => renamer({ what: ENTRY[section], url: "/api/rename-column",
+    now: pair[1].title || spoken(pair[0]), more: (text) => ({ section, old: pair[0], name: snake(text) }),
+    // The same page again, with the same entry open.
+    done: async () => {
+      const at = S.data[section].indexOf(pair);
+      await load();
+      await open(S.file);
+      opened.add(S.data[section][at]);
+      draw();
+      view.querySelectorAll(`section[data-path="${section}"] > .entries > .entry`)[at]?.querySelector("summary").focus();
+    } });
 
   const cancel = () => { S.asking = ""; draw(); };
   const listed = (words) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words.join(""));
