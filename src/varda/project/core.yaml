@@ -1,0 +1,220 @@
+# Varda's own fields, declared the way a project declares its own in fields/.
+# The editor's form, the JSON Schema and the checks are all made from this.
+
+table:
+  title:
+    title: Name to show
+    type: text
+    help: What people call it, if the name in the file is not good enough.
+  description:
+    title: Description
+    type: long text
+    required: true
+    essential: true
+    help: What this table holds, in a sentence somebody outside the team understands.
+  kind:
+    title: When is a row written?
+    for: fact
+    required: true
+    essential: true
+    help: Decides how the table is loaded, and what may be added up.
+    choices:
+      transaction: When something happens
+      snapshot: Once per period, as a measurement
+      accumulating: Once per process, and updated as it moves along
+      factless: When something happens, with nothing to measure
+  history:
+    title: When a value changes
+    for: dimension
+    required: true
+    essential: true
+    help: What happens to a row when the source changes it.
+    choices:
+      fixed: It never changes
+      overwrite: Keep only the latest value
+      versioned: Keep every version, with its period
+  grain:
+    title: What is one row?
+    for: [fact, bridge]
+    type: text
+    required: true
+    essential: true
+    help: Finish the sentence "one row per …".
+    example: one row per product per line of a receipt
+  unique:
+    title: What makes a row unique?
+    for: [fact, bridge]
+    type: columns
+    required: true
+    essential: true
+    help: The dimensions and columns that together appear only once. It should say the same as the sentence above.
+  key:
+    title: How do you recognize one?
+    for: dimension
+    type: columns
+    essential: true
+    help: The code or number the business uses to tell two apart, such as a customer number.
+  means:
+    title: Meaning
+    type: meaning
+    essential: true
+    help: What a row is, in the vocabulary.
+  dimensions:
+    title: Dimensions
+    type: links
+    essential: true
+    help: What you can group and filter by. Each links to a dimension table.
+  columns:
+    title: Columns
+    type: entries
+    essential: true
+    help: What is known about a row, apart from its dimensions and its numbers.
+  measures:
+    title: Measures
+    for: [fact, bridge]
+    type: entries
+    essential: true
+    help: The numbers you add up, average or compare.
+  drill:
+    title: Drill paths
+    for: dimension
+    type: drills
+    help: From coarse to fine, as in "category > brand > product".
+  examples:
+    title: Example rows
+    type: rows
+    help: Two or three made-up rows. They explain the table, and are checked against it.
+  durable_key:
+    title: Durable key
+    for: dimension
+    type: boolean or name
+    help: A key that stays the same across versions.
+  keys:
+    title: Alternative keys
+    for: dimension
+    type: keys
+    help: For a dimension whose sources recognize a row in different ways.
+  versioned_by:
+    title: Version columns
+    for: dimension
+    type: versions
+    help: Which columns mark the versions. Leave it out for valid_from, valid_to and is_current.
+  sum:
+    title: Measures without an answer
+    for: fact
+    help: What holds for a measure that does not say whether it may be added up.
+    choices:
+      never: May never be added up
+  also_called:
+    title: Other names
+    type: list
+    help: What else people call it. Search finds it by these.
+  surrogate_key:
+    title: Name of the row key
+    for: dimension
+    type: text
+    help: Varda names it after the table. Only needed for a table that exists already.
+  stored_as:
+    title: Name in the database
+    type: text
+    help: Varda makes one from the table's name. Only needed for a table that exists already.
+
+link:
+  to:
+    title: Dimension
+    type: dimension
+    required: true
+    essential: true
+    help: The dimension table it links to.
+  description:
+    title: Description
+    type: long text
+    help: Needed when the name does not say enough, such as two links to one dimension.
+  title: {title: Name to show, type: text}
+  required:
+    title: Always known?
+    type: boolean
+    help: A link is always known unless you say it is not.
+  by:
+    title: Links to
+    help: The version that held at the time, unless you choose the entity across all its versions.
+    choices:
+      durable_key: The entity, across all its versions
+  means: {title: Meaning, type: meaning, help: The relation this link stands for.}
+  also_called: {title: Other names, type: list}
+  stored_as: {title: Name in the database, type: text}
+
+column:
+  type:
+    title: Type
+    type: datatype
+    required: true
+    essential: true
+    help: "What it holds: text(20), date, integer, a named type or a code list."
+  description:
+    title: Description
+    type: long text
+    essential: true
+    help: What it holds, and anything surprising about it.
+  title: {title: Name to show, type: text}
+  means: {title: Meaning, type: meaning, essential: true, help: "What it holds, in the vocabulary."}
+  required:
+    title: Always filled in?
+    type: boolean
+    help: A column may be empty unless you say it may not. One that makes a row unique may never be.
+  unit: {title: Unit, type: unit, help: "EUR, kg, count …"}
+  at_least: {title: Lowest value, type: decimal}
+  at_most: {title: Highest value, type: decimal}
+  previous:
+    title: Holds the previous value of
+    type: column
+    help: The column whose value before its last change this one keeps.
+  also_called: {title: Other names, type: list}
+  stored_as: {title: Name in the database, type: text}
+
+measure:
+  type:
+    title: Type
+    type: datatype
+    required: true
+    essential: true
+    help: "What it holds: integer, or a named type such as money."
+  unit:
+    title: Unit
+    type: unit
+    essential: true
+    help: EUR, kg, count. Two currencies add up without complaint, and wrongly.
+  sum:
+    title: May it be added up?
+    type: sum
+    essential: true
+    help: Adding up prices or percentages gives a number with no meaning.
+    choices:
+      always: Yes, always
+      never: No, never
+  description:
+    title: Description
+    type: long text
+    essential: true
+    help: How it is measured, and what it leaves out.
+  title: {title: Name to show, type: text}
+  means: {title: Meaning, type: meaning, essential: true, help: "What it holds, in the vocabulary."}
+  required:
+    title: Always filled in?
+    type: boolean
+    help: A measure is always filled in unless you say it is not.
+  at_least: {title: Lowest value, type: decimal}
+  at_most: {title: Highest value, type: decimal}
+  also_called: {title: Other names, type: list}
+  stored_as: {title: Name in the database, type: text}
+
+codes:
+  description: {title: Description, type: long text, essential: true, help: What the codes stand for.}
+  title: {title: Name to show, type: text}
+  means: {title: Meaning, type: meaning, essential: true, help: The term whose kinds the codes are.}
+  values: {title: Codes, type: values, required: true, essential: true}
+
+value:
+  title: {title: Name, type: text, essential: true}
+  description: {title: Description, type: long text}
+  means: {title: Meaning, type: meaning, essential: true}

@@ -112,7 +112,7 @@ from varda.gen_sql import GenerationError
 from varda.gen_sql import generate as generate_sql
 from varda.registry import PROFILE, TYPES, Config, Registry
 from varda.rules import REPORTED_ELSEWHERE
-from varda.snapshot import Enumeration, PermissibleValue, table_of
+from varda.snapshot import Enumeration, PermissibleValue, Place, table_of
 
 if TYPE_CHECKING:
     import enum as enum_module
@@ -8777,7 +8777,7 @@ def test_every_finding_names_a_table_the_model_has(
     unattributed = sorted(
         f"{f.code}: {f.subject}"
         for f in found
-        if isinstance(f.subject, Enumeration | PermissibleValue)
+        if isinstance(f.subject, Enumeration | PermissibleValue | Place)
         or table_of(f.subject) not in model.tables
         or str(f.subject).split(".", 1)[0] != table_of(f.subject).name
     )

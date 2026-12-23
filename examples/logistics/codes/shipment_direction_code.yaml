@@ -1,0 +1,7 @@
+codes: ShipmentDirectionCode
+description: Which way a shipment goes.
+means: acme:shipment
+values:
+  IN: {title: Inbound, means: acme:inbound-shipment}
+  OUT: {title: Outbound, means: acme:outbound-shipment}
+  RET: {title: Return, means: acme:return-shipment}

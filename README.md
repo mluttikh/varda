@@ -12,6 +12,9 @@
 > design has settled. The vocabulary will change, sometimes in ways that break
 > a model written against an earlier version. Pin `varda~=0.4.0`.
 
+> **Being tried out:** a simpler way to write a model, with one short file per
+> table and a form in the browser. See [table files](docs/table-files.md).
+
 Varda is a *profile* of LinkML: a small vocabulary that lets you say a class
 is a fact table, that a column is a semi-additive measure, that a dimension
 keeps history. It then checks those claims and generates from them.

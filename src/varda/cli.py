@@ -1,6 +1,7 @@
 """The command line.
 
-Seven commands, each doing one thing, each a call into :mod:`varda.api` (or,
+One command for each thing to do, those for table files in
+:mod:`varda.project.commands`, each a call into :mod:`varda.api` (or,
 for ``bind``, :mod:`varda.bind`) and the printing around it. Exit codes are
 part of the contract because these run in CI: ``0`` success, ``1`` the
 model or the run failed, ``2`` the invocation was wrong. A tool that returns
@@ -17,8 +18,9 @@ import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from . import api, bind, fix, gen_sql, pin, suggest
+from . import api, bind, fix, gen_sql, pin, project, suggest
 from .ext import ExtensionError, Options, RuleError
+from .project import commands
 from .registry import Config, Registry, find_config
 from .vocabulary import TARGETS
 
@@ -72,12 +74,17 @@ def _registry(
     given: Registry | None = args.registry
     if given is not None:
         return given
+    if start is not None and project.is_project(start):
+        # A project's `varda.yaml` says what a `varda.toml` would.
+        return project.load(start).registry
     return Registry.discover(start, config=args.config)
 
 
 def _load(args: argparse.Namespace) -> Model:
     """Load the model a command names, under its extension set."""
     path = pathlib.Path(args.model)
+    if project.is_project(path):
+        return api.load(path)
     return api.load(path, _registry(args, path.parent))
 
 
@@ -303,9 +310,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         where = _shown(generation.where(rel, out))
         print(f"{where} is no longer generated; delete it")
     ran = f"from {len(generation.generators)} generators"
-    codes = _stale_codes(
-        _registry(args, pathlib.Path(args.model).parent).config
-    )
+    codes = _stale_codes(generation.report.model.registry.config)
     if codes is not None:
         print(codes)
     if drift.clean and codes is None:
@@ -339,6 +344,41 @@ def _stale_codes(config: Config) -> str | None:
 # ---------------------------------------------------------------------------
 # bind
 # ---------------------------------------------------------------------------
+
+
+#: What does the work of a command that writes LinkML, on table files.
+_IN_FORM = "`varda edit` proposes the same terms, to take over one by one"
+_INSTEAD = {
+    "enums": "`varda edit` fills in a code list from a term",
+    "pull": "put the new digest where vocabulary: pinned: in varda.yaml "
+    "points, and run `varda check`",
+    "fix": "`varda check` names each retired term and what replaces it",
+    "suggest": _IN_FORM,
+}
+
+
+def _refuses(args: argparse.Namespace) -> bool:
+    """Say that a command writes LinkML only, if it is run on table files.
+
+    It would find nothing to edit in them, or the wrong thing. ``suggest``
+    may propose, as long as it is not asked to write.
+    """
+    action = getattr(args, "action", None)
+    if args.command != "bind" or action not in _INSTEAD:
+        return False
+    if action == "suggest" and not (args.apply or args.accept):
+        return False
+    if action in {"fix", "suggest"}:
+        here = args.model
+    else:
+        here = "." if args.config is None else args.config.parent
+    if not project.is_project(here):
+        return False
+    print(
+        f"this does not work on table files yet; {_INSTEAD[action]}",
+        file=sys.stderr,
+    )
+    return True
 
 
 def cmd_bind_enums(args: argparse.Namespace) -> int:
@@ -593,10 +633,9 @@ def cmd_bind_suggest(args: argparse.Namespace) -> int:
         return EXIT_OK
     chosen = [s for s in found.found if args.apply or s.where in wanted]
     if not chosen:
-        print(
-            "\nwrite them with --apply, or the ones you choose with "
-            "--accept TABLE[.COLUMN]"
-        )
+        how = "write them with --apply, or the ones you choose with "
+        how += "--accept TABLE[.COLUMN]"
+        print(f"\n{_IN_FORM if project.is_project(path) else how}")
         return EXIT_OK
     source = path.read_text(encoding="utf-8")
     text, written, left = suggest.apply(source, chosen)
@@ -996,6 +1035,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_map.set_defaults(fn=cmd_importmap)
 
+    commands.add(sub)
     return parser
 
 
@@ -1013,7 +1053,7 @@ def main(
         print(f"no such file: {args.config}", file=sys.stderr)
         return EXIT_USAGE
     try:
-        result: int = args.fn(args)
+        result: int = EXIT_USAGE if _refuses(args) else args.fn(args)
     except ExtensionError as exc:
         print(f"extension error: {exc}", file=sys.stderr)
         return EXIT_FAIL

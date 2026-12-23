@@ -1,0 +1,8 @@
+codes: TransportModeCode
+description: Codes for the transport mode, as stored.
+means: acme:transport-mode
+values:
+  ROAD: {title: Road, means: acme:road-transport}
+  RAIL: {title: Rail, means: acme:rail-transport}
+  SEA: {title: Sea, means: acme:sea-transport}
+  AIR: {title: Air, means: acme:air-transport}

@@ -100,6 +100,7 @@ nav:
   - Getting started: getting-started.md
   - Concepts: concepts.md
   - Binding to an ontology: binding.md
+  - Table files (prototype): table-files.md
   - Reference:
       - Vocabulary: reference/vocabulary.md
       - Rules: reference/rules.md

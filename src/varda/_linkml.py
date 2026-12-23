@@ -157,6 +157,12 @@ def schema(path: pathlib.Path) -> SchemaView:
 
 @cache
 def _parsed(path: str, _mtime: int, _size: int) -> SchemaView:
+    # Imported here: the project package reads models through this one.
+    from .project import fields  # noqa: PLC0415
+
+    source = pathlib.Path(path)
+    if fields.is_field_file(source):
+        return SchemaView(fields.as_profile(source))
     return SchemaView(path)
 
 

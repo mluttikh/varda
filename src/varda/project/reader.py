@@ -1,0 +1,983 @@
+"""Building the model from table files.
+
+The one module that turns this format into a :class:`~varda.snapshot.Model`,
+as :mod:`varda._linkml` does for LinkML. Lenient in the same way: whatever is
+wrong stays a problem with a place, and as much of the model as can be read
+is built, so an editor can show a half-finished table.
+"""
+
+from __future__ import annotations
+
+import pathlib
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from functools import cached_property
+from typing import Any
+
+from varda import bind
+from varda.analysis import physical_name
+from varda.ext import Extension
+from varda.registry import (
+    CONFIG_KEYS,
+    Config,
+    Registry,
+    installed,
+    varda_extension,
+)
+from varda.snapshot import (
+    Additivity,
+    Annotations,
+    Column,
+    ColumnRole,
+    Enumeration,
+    FactType,
+    Hierarchy,
+    HierarchyKind,
+    Level,
+    Mappings,
+    Model,
+    PermissibleValue,
+    Ref,
+    ReferencedKey,
+    SemiAdditiveAggregate,
+    SlowlyChangingType,
+    Table,
+    TableRole,
+    UnboundReason,
+    UniqueKey,
+    Unit,
+    expand_iri,
+)
+
+from . import checks, fields, source
+from .fields import Group, Names
+from .source import Path, Problem, Source
+
+PROJECT = "varda.yaml"
+
+ROLES = {
+    "dimension": TableRole.DIMENSION,
+    "fact": TableRole.FACT,
+    "bridge": TableRole.BRIDGE,
+}
+#: What a table's name starts with in the database, unless ``naming:`` says.
+NAMING = {"dimension": "dim_", "fact": "fct_", "bridge": "bridge_"}
+FACT_TYPES = {
+    "transaction": FactType.TRANSACTION,
+    "snapshot": FactType.PERIODIC_SNAPSHOT,
+    "accumulating": FactType.ACCUMULATING_SNAPSHOT,
+    "factless": FactType.FACTLESS,
+}
+HISTORY = {
+    "fixed": SlowlyChangingType.TYPE_0,
+    "overwrite": SlowlyChangingType.TYPE_1,
+    "versioned": SlowlyChangingType.TYPE_2,
+}
+SUMS = {"always": Additivity.ADDITIVE, "never": Additivity.NON_ADDITIVE}
+REASONS = {
+    "technical": UnboundReason.TECHNICAL,
+    "external": UnboundReason.EXTERNAL,
+    "out_of_scope": UnboundReason.OUT_OF_SCOPE,
+}
+
+#: The columns varda adds to a versioned dimension: role, type, whether it
+#: is always filled in, and what to say when nobody described it.
+VERSIONS: dict[str, tuple[ColumnRole, str, bool, str]] = {
+    "valid_from": (
+        ColumnRole.VERSION_START,
+        "timestamp",
+        True,
+        "Start of this version's period, inclusive.",
+    ),
+    "valid_to": (
+        ColumnRole.VERSION_END,
+        "timestamp",
+        False,
+        "End of this version's period, exclusive; open if null.",
+    ),
+    "is_current": (
+        ColumnRole.IS_CURRENT,
+        "boolean",
+        True,
+        "Flags the version in force now.",
+    ),
+    "version_number": (
+        ColumnRole.VERSION_NUMBER,
+        "integer",
+        True,
+        "Counts this entity's versions, from 1.",
+    ),
+}
+VERSIONED_BY = ("valid_from", "valid_to", "is_current")
+
+PROJECT_KEYS = (
+    "name",
+    "title",
+    "description",
+    "iri",
+    "version",
+    "naming",
+    "types",
+    "defaults",
+    "vocabulary",
+    "prefixes",
+    "options",
+    "output",
+    "rules",
+    "extensions",
+)
+VOCABULARY_KEYS = ("pinned", "standard", "language", "ask_for")
+
+
+@dataclass
+class Project:
+    """A folder of table files, read, with everything wrong in it."""
+
+    root: pathlib.Path
+    settings: Source
+    groups: tuple[Group, ...]
+    #: Every table file, by its path from the root.
+    tables: dict[str, Source]
+    codes: dict[str, Source]
+    registry: Registry
+    #: What is wrong with the files themselves, by file.
+    problems: dict[str, list[Problem]] = field(default_factory=dict)
+    model: Model = field(init=False)
+    #: Each table's file, by the table's name.
+    files: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def types(self) -> dict[str, dict[str, Any]]:
+        """The named types, each as the column details it stands for."""
+        found = self.settings.data.get("types") or {}
+        return {
+            str(name): dict(raw) if isinstance(raw, Mapping) else {"type": raw}
+            for name, raw in found.items()
+        }
+
+    @property
+    def defaults(self) -> Mapping[str, Any]:
+        """What holds for every table that does not say otherwise."""
+        found = self.settings.data.get("defaults")
+        return found if isinstance(found, Mapping) else {}
+
+    @cached_property
+    def names(self) -> Names:
+        """What a field may refer to."""
+        return Names(
+            dimensions=[
+                str(s.data["dimension"])
+                for s in self.tables.values()
+                if isinstance(s.data.get("dimension"), str)
+            ],
+            types=[
+                *self.types,
+                *(
+                    str(s.data["codes"])
+                    for s in self.codes.values()
+                    if isinstance(s.data.get("codes"), str)
+                ),
+            ],
+            groups=self.groups,
+        )
+
+    def data_of(self, table: Table) -> Mapping[str, Any]:
+        """Return a table's file as written."""
+        return self.tables[self.files[table.name]].data
+
+    def path_of(self, column: Column) -> Path:
+        """Say where in its file a column is written, or comes from."""
+        return column_path(self.data_of(column.table), column.name)
+
+    def meaning(self, value: Any) -> list[tuple[str, str]]:
+        """Read ``means`` as pairs of how close, and which term."""
+        if isinstance(value, str):
+            return [("is", value)]
+        if not isinstance(value, Mapping):
+            return []
+        return [
+            (grade, term)
+            for grade in ("is", *fields.GRADES)
+            for term in _listed(value.get(grade))
+        ]
+
+
+def is_project(path: str | pathlib.Path) -> bool:
+    """Say whether a path is a project: its folder, or its ``varda.yaml``."""
+    found = pathlib.Path(path)
+    return found.name == PROJECT or (found / PROJECT).is_file()
+
+
+def load(path: str | pathlib.Path) -> Project:
+    """Read a project from its folder, or from its ``varda.yaml``."""
+    found = pathlib.Path(path)
+    root = found.parent if found.name == PROJECT else found
+    return build(root, source.read(root / PROJECT), texts(root))
+
+
+def texts(root: pathlib.Path) -> dict[str, str]:
+    """Read every table and code list file, by its path from the root."""
+    return {
+        p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
+        for folder in ("tables", "codes")
+        for p in sorted((root / folder).glob("*.yaml"))
+    }
+
+
+def build(
+    root: pathlib.Path, settings: Source, files: Mapping[str, str]
+) -> Project:
+    """Build a project from the text of its files.
+
+    Separate from :func:`load` so an editor can ask what a file would mean
+    before it is saved.
+    """
+    problems: dict[str, list[Problem]] = {}
+    groups: list[Group] = []
+    for path in sorted((root / "fields").glob("*.yaml")):
+        group, wrong = fields.own(source.read(path))
+        groups.append(group)
+        problems[f"fields/{path.name}"] = wrong
+    problems[PROJECT] = [*settings.problems, *_check_settings(settings.data)]
+    read = {rel: source.parse(root / rel, text) for rel, text in files.items()}
+    project = Project(
+        root=root,
+        settings=settings,
+        groups=tuple(groups),
+        tables={r: s for r, s in read.items() if r.startswith("tables/")},
+        codes={r: s for r, s in read.items() if r.startswith("codes/")},
+        registry=_registry(root, settings, groups),
+        problems=problems,
+    )
+    for rel, doc in project.tables.items():
+        _apply_defaults(doc.data, project.defaults)
+        wrong = list(doc.problems)
+        if doc.data or not wrong:
+            wrong += fields.check_table(doc.data, project.names)
+        problems[rel] = wrong
+    for rel, doc in project.codes.items():
+        problems[rel] = [*doc.problems, *fields.check_codes(doc.data)]
+    project.model = _model(project)
+    return project
+
+
+def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
+    """Check ``varda.yaml``'s own keys."""
+    out = [
+        Problem(
+            (key,),
+            f"there is no setting {key}{fields.closest(key, PROJECT_KEYS)}",
+        )
+        for key in data
+        if key not in PROJECT_KEYS
+    ]
+    if not data.get("name"):
+        out.append(Problem((), "give the project a name:"))
+    for name, raw in (data.get("types") or {}).items():
+        written = raw.get("type") if isinstance(raw, Mapping) else raw
+        found = fields.DATATYPE.fullmatch(str(written))
+        if found is None or found[1] not in fields.DATATYPES:
+            out.append(
+                Problem(("types", str(name)), f"{written} is not a type")
+            )
+    vocabulary = data.get("vocabulary") or {}
+    out += [
+        Problem(
+            ("vocabulary", key),
+            f"there is no setting {key}{fields.closest(key, VOCABULARY_KEYS)}",
+        )
+        for key in vocabulary
+        if key not in VOCABULARY_KEYS
+    ]
+    return out
+
+
+def _apply_defaults(data: dict[str, Any], defaults: Mapping[str, Any]) -> None:
+    """Fill in what ``defaults:`` gives and the table leaves out."""
+    if fields.kind_of(data) is None:
+        return
+    for group, values in defaults.items():
+        if isinstance(values, Mapping):
+            own = data.get(group)
+            if own is None or isinstance(own, Mapping):
+                data[group] = {**values, **(own or {})}
+
+
+def _registry(
+    root: pathlib.Path, settings: Source, groups: Sequence[Group]
+) -> Registry:
+    """Make the extension set: varda, these checks, and each field file.
+
+    ``varda.yaml`` stands in for ``varda.toml``: the same settings under the
+    names this format gives them.
+    """
+    data = settings.data
+    config: dict[str, Any] = {
+        k: data[k] for k in ("options", "output", "extensions") if k in data
+    }
+    rules = data.get("rules") or {}
+    config["exempt"] = [str(c) for c in rules.get("skip") or []]
+    config["severity"] = dict(rules.get("severity") or {})
+    vocabulary = data.get("vocabulary") or {}
+    if vocabulary:
+        bound = {
+            "ontologies": vocabulary.get("pinned"),
+            "standard": vocabulary.get("standard"),
+            "language": vocabulary.get("language"),
+            "require": vocabulary.get("ask_for"),
+        }
+        config["bind"] = {k: v for k, v in bound.items() if v is not None}
+    loaded = Config(
+        path=root / PROJECT,
+        data={k: v for k, v in config.items() if k in CONFIG_KEYS},
+    )
+    found = [
+        Extension(
+            name=group.name,
+            prefix=group.name,
+            profile=group.path,
+            origin=f"fields/{group.name}.yaml",
+        )
+        for group in groups
+        if group.table or group.column
+    ]
+    return Registry(
+        [varda_extension(), checks.EXTENSION, *installed(loaded), *found],
+        loaded,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Names
+# ---------------------------------------------------------------------------
+
+
+def snake(name: str) -> str:
+    """Turn ``CustomerSegment`` into ``customer_segment``."""
+    return physical_name(name)
+
+
+def key_names(data: Mapping[str, Any]) -> list[str]:
+    """Name a dimension's row key, and its durable key when it has one."""
+    base = snake(str(data.get("dimension") or ""))
+    out = [str(data.get("surrogate_key") or f"{base}_key")]
+    durable = data.get("durable_key")
+    if durable:
+        named = isinstance(durable, str)
+        out.append(str(durable) if named else f"{base}_durable_key")
+    return out
+
+
+def link_column(name: str) -> str:
+    """Name the column a link to a dimension becomes."""
+    return f"{name}_key"
+
+
+def column_path(data: Mapping[str, Any], name: str) -> Path:
+    """Find where in a file a column of the model comes from."""
+    for part in ("columns", "measures"):
+        if name in (data.get(part) or {}):
+            return (part, name)
+    for link in data.get("dimensions") or {}:
+        if link_column(str(link)) == name:
+            return ("dimensions", str(link))
+    return ()
+
+
+def _listed(value: Any) -> list[str]:
+    if value is None:
+        return []
+    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+
+
+def _section(data: Mapping[str, Any], part: str, short: str) -> dict[str, Any]:
+    """Read named entries, a short form as the details it stands for."""
+    found = data.get(part)
+    if not isinstance(found, Mapping):
+        return {}
+    return {
+        str(k): dict(v) if isinstance(v, Mapping) else {short: v}
+        for k, v in found.items()
+    }
+
+
+# ---------------------------------------------------------------------------
+# The model
+# ---------------------------------------------------------------------------
+
+
+def _set(obj: object, **values: Any) -> None:
+    """Set fields on a frozen element while it is still being built."""
+    for name, value in values.items():
+        object.__setattr__(obj, name, value)
+
+
+def _model(project: Project) -> Model:
+    data = project.settings.data
+    prefixes = dict(bind.WELL_KNOWN)
+    if project.registry.pinned is not None:
+        for digest in project.registry.pinned.digests:
+            prefixes.update(digest.prefixes)
+    prefixes |= {
+        str(k): str(v) for k, v in (data.get("prefixes") or {}).items()
+    }
+    enums = tuple(
+        sorted(
+            (_enum(s) for s in project.codes.values() if _named(s, "codes")),
+            key=lambda e: e.name,
+        )
+    )
+    reader = _Reader(project, {e.name: e for e in enums}, prefixes)
+    tables: list[Table] = []
+    seen: set[str] = set()
+    for rel, doc in project.tables.items():
+        kind = fields.kind_of(doc.data)
+        if kind is None or not _named(doc, kind):
+            continue
+        name = str(doc.data[kind])
+        if name in seen:
+            other = project.files[name]
+            project.problems[rel].append(
+                Problem((kind,), f"{other} already describes a table {name}")
+            )
+            continue
+        seen.add(name)
+        project.files[name] = rel
+        tables.append(reader.table(kind, name, doc.data))
+    # By their names in the database, so facts, dimensions and bridges stay
+    # together in every generated file, as they do for a LinkML model.
+    tables.sort(key=lambda t: t.physical)
+    name = str(data.get("name") or project.root.name)
+    model = Model(
+        source=project.root / PROJECT,
+        schema_id=str(data.get("iri") or f"https://varda.invalid/{name}"),
+        name=name,
+        title=str(data["title"]) if data.get("title") else None,
+        version=str(data["version"]) if data.get("version") else None,
+        tables=tuple(tables),
+        declared_prefixes=frozenset(prefixes),
+        prefixes=dict(sorted(prefixes.items())),
+        enums=enums,
+        declared_types=frozenset(t for t, _ in fields.DATATYPES.values()),
+        declared_classes=frozenset(t.name for t in tables),
+        declared_enums=frozenset(e.name for e in enums),
+        registry=project.registry,
+        project=project,
+    )
+    _set(model, _by_name={t.name: t for t in tables})
+    for table in tables:
+        _set(table, model=model)
+    for table in tables:
+        _resolve(model, table, project.data_of(table))
+    return model
+
+
+def _named(doc: Source, key: str) -> bool:
+    return isinstance(doc.data.get(key), str) and bool(doc.data[key])
+
+
+def _enum(doc: Source) -> Enumeration:
+    """Read one code list."""
+    data = doc.data
+    values = []
+    for code, details in _section(data, "values", "title").items():
+        means = details.get("means")
+        values.append(
+            PermissibleValue(
+                text=code,
+                description=str(details.get("description") or ""),
+                title=str(details["title"]) if details.get("title") else None,
+                meaning=means if isinstance(means, str) else None,
+                mappings=Mappings(),
+            )
+        )
+    means = data.get("means")
+    return Enumeration(
+        name=str(data["codes"]),
+        description=str(data.get("description") or ""),
+        uri=means if isinstance(means, str) else None,
+        values=tuple(values),
+    )
+
+
+def _resolve(model: Model, table: Table, data: Mapping[str, Any]) -> None:
+    """Fill in what names another table, now that every table is there."""
+    for column in table.columns:
+        reference = column.references
+        if reference is None:
+            continue
+        target = model.table(reference.name)
+        _set(column, references=Ref(reference.name, target))
+        if target is None:
+            continue
+        durable = column.lands_on == ReferencedKey.DURABLE_KEY
+        keys = target.durable_keys if durable else target.surrogate_keys
+        if keys:
+            # A link holds the value of the key it lands on, so it has its
+            # type; nobody writes it twice.
+            _set(column, range=keys[0].range, type_chain=keys[0].type_chain)
+    _set(table, hierarchies=_drills(model, table, data))
+
+
+def _drills(
+    model: Model, table: Table, data: Mapping[str, Any]
+) -> tuple[Hierarchy, ...]:
+    out: list[Hierarchy] = []
+    for name, details in _section(data, "drill", "path").items():
+        flat = details.get("flattened_in")
+        steps = [s.strip() for s in str(details.get("path") or "").split(">")]
+        kind = HierarchyKind.LEVELS
+        written = {"name", "kind"}
+        parent = bridge = ancestor = descendant = depth = None
+        if isinstance(flat, Mapping):
+            kind = HierarchyKind.BRIDGED
+            found = model.table(str(flat.get("bridge")))
+            bridge = Ref(str(flat.get("bridge")), found)
+            ancestor = _far(found, link_column(str(flat.get("from"))))
+            descendant = _far(found, link_column(str(flat.get("to"))))
+            written |= {"bridge", "ancestor", "descendant"}
+            if flat.get("depth"):
+                depth = _far(found, str(flat["depth"]))
+                written.add("depth")
+        elif details.get("tree"):
+            kind = HierarchyKind.PARENT_CHILD
+            column = link_column(str(details["tree"]))
+            parent = Ref(column, table.column(column))
+            written.add("parent")
+        else:
+            written.add("levels")
+        levels = (
+            tuple(_level(model, table, s) for s in steps if s)
+            if kind == HierarchyKind.LEVELS
+            else ()
+        )
+        hierarchy = Hierarchy(
+            name=name,
+            description=str(details.get("description") or ""),
+            kind=kind,
+            levels=levels,
+            parent=parent,
+            bridge=bridge,
+            ancestor=ancestor,
+            descendant=descendant,
+            depth=depth,
+            written=frozenset(written),
+            strict=details.get("strict") is True,
+            complete=details.get("complete") is not False,
+        )
+        _set(hierarchy, table=table)
+        for level in levels:
+            _set(level, hierarchy=hierarchy)
+        out.append(hierarchy)
+    return tuple(out)
+
+
+def _far(table: Table | None, name: str) -> Ref[Column]:
+    return Ref(name, table.column(name) if table is not None else None)
+
+
+def _level(model: Model, table: Table, step: str) -> Level:
+    """Read one step: a column, or ``country.name`` through a link."""
+    spec, _, key = (part.strip() for part in step.partition(" by "))
+    head, dot, tail = spec.partition(".")
+    via = None
+    owner = table
+    column = table.column(head)
+    if dot:
+        via = table.column(link_column(head))
+        spec = f"{link_column(head)}.{tail}"
+        column = None
+        if via is not None and via.references is not None:
+            found = model.table(via.references.name)
+            owner = found or table
+            column = found.column(tail) if found is not None else None
+    return Level(
+        spec=spec,
+        via=via,
+        column=column,
+        key=Ref(key, owner.column(key)) if key else None,
+    )
+
+
+@dataclass(frozen=True)
+class _Reader:
+    """What every table is read against."""
+
+    project: Project
+    enums: Mapping[str, Enumeration]
+    prefixes: Mapping[str, str]
+
+    def table(self, kind: str, name: str, data: Mapping[str, Any]) -> Table:
+        """Read one file as a table, all but what names another one."""
+        naming = self.project.settings.data.get("naming") or {}
+        stored = data.get("stored_as")
+        annotations: dict[str, Any] = {"varda:role": str(ROLES[kind])}
+        uri, mappings, unbound = self._means(data.get("means"), annotations)
+        unique = [
+            link_column(n) if n in (data.get("dimensions") or {}) else n
+            for n in _listed(data.get("unique"))
+        ]
+        if unique:
+            annotations["varda:grain"] = unique
+        if data.get("grain"):
+            annotations["varda:grain_statement"] = str(data["grain"])
+        fact_type = FACT_TYPES.get(str(data.get("kind")))
+        if fact_type is not None:
+            annotations["varda:fact_type"] = str(fact_type)
+        scd = HISTORY.get(str(data.get("history")))
+        if scd is not None:
+            annotations["varda:scd"] = str(scd)
+        default = SUMS.get(str(data.get("sum")))
+        if default is not None:
+            annotations["varda:default_additivity"] = str(default)
+        self._own(data, "table", annotations)
+        table = Table(
+            name=name,
+            physical=str(stored)
+            if stored
+            else f"{naming.get(kind, NAMING[kind])}{snake(name)}",
+            physical_declared=bool(stored),
+            role=ROLES[kind],
+            fact_type=fact_type,
+            scd=scd,
+            default_additivity=default,
+            grain=(),
+            grain_statement=str(data["grain"]) if data.get("grain") else None,
+            hierarchies=(),
+            unique_keys=(),
+            columns=(),
+            description=str(data.get("description") or ""),
+            title=str(data["title"]) if data.get("title") else None,
+            aliases=tuple(_listed(data.get("also_called"))),
+            uri=uri,
+            mappings=mappings,
+            unbound=unbound,
+            origin=None,
+            instantiates=(),
+            annotations=Annotations(annotations),
+        )
+        columns = tuple(self._columns(table, kind, data, unique))
+        by_name = {c.name: c for c in reversed(columns)}
+        _set(table, columns=columns, _by_name=by_name)
+        for column in columns:
+            _set(column, table=table)
+            raw = column.annotations.text("varda:previous_of")
+            if raw is not None:
+                _set(column, previous_of=Ref(raw, table.column(raw)))
+            over = column.annotations.get("varda:semi_additive_over") or ()
+            _set(
+                column,
+                semi_additive_keys=tuple(Ref(n, table.column(n)) for n in over),
+            )
+        _set(
+            table,
+            grain=tuple(Ref(n, by_name.get(n)) for n in unique),
+            unique_keys=_unique_keys(table, data),
+        )
+        return table
+
+    def _columns(
+        self,
+        table: Table,
+        kind: str,
+        data: Mapping[str, Any],
+        unique: Sequence[str],
+    ) -> list[Column]:
+        """Read every column, the ones nobody writes included.
+
+        In one order for every table: keys, dimensions, columns, measures,
+        versions. A dimension's links come after its own columns.
+        """
+        given = _section(data, "columns", "type")
+        links = [
+            self._link(table, name, details)
+            for name, details in _section(data, "dimensions", "to").items()
+        ]
+        keys: list[Column] = []
+        versions: list[Column] = []
+        plain = ColumnRole.DEGENERATE_DIMENSION
+        if kind != "fact":
+            plain = ColumnRole.ATTRIBUTE
+        if kind == "dimension":
+            several = isinstance(data.get("keys"), Mapping)
+            row_key, *durable = key_names(data)
+            keys.append(
+                self._column(
+                    table,
+                    row_key,
+                    {"type": "integer", **given.pop(row_key, {})},
+                    ColumnRole.SURROGATE_KEY,
+                    required=True,
+                )
+            )
+            keys += [
+                self._column(
+                    table,
+                    name,
+                    given.pop(name),
+                    ColumnRole.NATURAL_KEY,
+                    required=not several,
+                )
+                for name in _natural(data)
+                if name in given
+            ]
+            keys += [
+                self._column(
+                    table,
+                    name,
+                    {"type": "integer", **given.pop(name, {})},
+                    ColumnRole.DURABLE_KEY,
+                    required=True,
+                )
+                for name in durable
+            ]
+            for name in _versions(data):
+                role, typed, required, said = VERSIONS[name]
+                details = {
+                    "type": typed,
+                    "description": said,
+                    **given.pop(name, {}),
+                }
+                versions.append(
+                    self._column(table, name, details, role, required=required)
+                )
+        own = [
+            self._column(table, name, details, plain, required=name in unique)
+            for name, details in given.items()
+        ]
+        measures = [
+            self._column(
+                table, name, details, ColumnRole.MEASURE, required=True
+            )
+            for name, details in _section(data, "measures", "type").items()
+        ]
+        middle = [*own, *links] if kind == "dimension" else [*links, *own]
+        return [*keys, *middle, *measures, *versions]
+
+    def _link(
+        self, table: Table, name: str, details: Mapping[str, Any]
+    ) -> Column:
+        target = str(details.get("to") or "")
+        extra: dict[str, Any] = {"varda:references": target}
+        if details.get("by") == "durable_key":
+            extra["varda:lands_on"] = "DURABLE_KEY"
+        return self._column(
+            table,
+            link_column(name),
+            {**details, "type": "integer"},
+            ColumnRole.FOREIGN_KEY,
+            required=True,
+            extra=extra,
+        )
+
+    def _column(  # noqa: PLR0913
+        self,
+        table: Table,
+        name: str,
+        details: Mapping[str, Any],
+        role: ColumnRole,
+        *,
+        required: bool,
+        extra: Mapping[str, Any] | None = None,
+    ) -> Column:
+        """Read one column."""
+        typed = str(details.get("type") or "text")
+        named = self.project.types.get(typed)
+        if named is not None:
+            # What a named type says holds unless the column says otherwise.
+            details = {**named, **details}
+            typed = str(named.get("type") or "text")
+        found = fields.DATATYPE.fullmatch(typed)
+        base, first, second = found.groups() if found else (typed, None, None)
+        enum = self.enums.get(base)
+        rng = fields.DATATYPES.get(base, (base, ""))[0]
+        annotations: dict[str, Any] = {"varda:role": str(role)}
+        annotations.update(extra or {})
+        if first and rng == "string":
+            annotations["varda:max_length"] = int(first)
+        if first and rng == "decimal":
+            annotations["varda:precision"] = int(first)
+            annotations["varda:scale"] = int(second or 0)
+        additivity = self._sum(table, details, role, annotations)
+        if details.get("previous"):
+            annotations["varda:previous_of"] = str(details["previous"])
+        uri, mappings, unbound = self._means(details.get("means"), annotations)
+        self._own(details, "column", annotations)
+        stored = details.get("stored_as")
+        said = details.get("required")
+        description = str(details.get("description") or "")
+        wanted = details.get("means")
+        if not description and isinstance(wanted, Mapping):
+            description = str(wanted.get("wanted") or "")
+        chain = (rng, "string") if enum or rng in {"uuid", "uri"} else (rng,)
+        take = annotations.get("varda:semi_additive_aggregate")
+        return Column(
+            name=name,
+            physical=str(stored) if stored else physical_name(name),
+            physical_declared=bool(stored),
+            role=role,
+            range=rng,
+            type_chain=chain,
+            enum=enum,
+            required=required if said is None else said is True,
+            references=(
+                Ref(str(extra["varda:references"]), None)
+                if extra and "varda:references" in extra
+                else None
+            ),
+            lands_on=(
+                ReferencedKey.DURABLE_KEY
+                if extra and "varda:lands_on" in extra
+                else None
+            ),
+            previous_of=None,
+            additivity=additivity,
+            semi_additive_keys=(),
+            semi_additive_aggregate=(
+                SemiAdditiveAggregate(take)
+                if take in set(SemiAdditiveAggregate)
+                else None
+            ),
+            unit_of_measure=_unit(details.get("unit")),
+            max_length=annotations.get("varda:max_length"),
+            precision=annotations.get("varda:precision"),
+            scale=annotations.get("varda:scale"),
+            description=description,
+            title=str(details["title"]) if details.get("title") else None,
+            aliases=tuple(_listed(details.get("also_called"))),
+            uri=uri,
+            mappings=mappings,
+            unbound=unbound,
+            instantiates=(),
+            annotations=Annotations(annotations),
+            minimum_value=details.get("at_least"),
+            maximum_value=details.get("at_most"),
+        )
+
+    def _sum(
+        self,
+        table: Table,
+        details: Mapping[str, Any],
+        role: ColumnRole,
+        annotations: dict[str, Any],
+    ) -> Additivity | None:
+        """Read whether a measure may be added up."""
+        if role != ColumnRole.MEASURE:
+            return None
+        said = details.get("sum")
+        if isinstance(said, Mapping):
+            annotations["varda:additivity"] = "SEMI_ADDITIVE"
+            annotations["varda:semi_additive_over"] = [
+                link_column(n) for n in _listed(said.get("except"))
+            ]
+            if said.get("take"):
+                annotations["varda:semi_additive_aggregate"] = str(
+                    said["take"]
+                ).upper()
+            return Additivity.SEMI_ADDITIVE
+        found = SUMS.get(str(said))
+        if found is not None:
+            annotations["varda:additivity"] = str(found)
+            return found
+        return table.default_additivity
+
+    def _means(
+        self, value: Any, annotations: dict[str, Any]
+    ) -> tuple[str | None, Mappings, UnboundReason | None]:
+        """Read ``means``: what it is, what it is like, or why neither.
+
+        The pinned vocabulary says what kind of thing a term is, so nobody
+        has to know that a class is bound one way and a term another.
+        """
+        uri: str | None = None
+        graded: dict[str, list[str]] = {g: [] for g in fields.GRADES}
+        for grade, term in self.project.meaning(value):
+            if grade != "is":
+                graded[grade].append(term)
+            elif self._kind(term) in {"term", "individual", "group"}:
+                graded["exact"].append(term)
+            else:
+                # A wrong kind too: the rule that says so names it.
+                uri = term
+        reason: UnboundReason | None = None
+        if isinstance(value, Mapping):
+            reason = REASONS.get(str(value.get("nothing")))
+            if value.get("wanted"):
+                reason = UnboundReason.PENDING
+        if reason is not None:
+            annotations["varda:unbound"] = str(reason)
+        return uri, Mappings(**{g: tuple(t) for g, t in graded.items()}), reason
+
+    def _kind(self, term: str) -> str | None:
+        pinned = self.project.registry.pinned
+        iri = expand_iri(term, self.prefixes)
+        if pinned is None or iri is None:
+            return None
+        return pinned.kind(iri)
+
+    def _own(
+        self, data: Mapping[str, Any], part: str, annotations: dict[str, Any]
+    ) -> None:
+        """Carry the project's own fields to where the engine reads them."""
+        for group in self.project.groups:
+            values = data.get(group.name)
+            if not isinstance(values, Mapping):
+                continue
+            for name in getattr(group, part):
+                if values.get(name) not in (None, "", []):
+                    annotations[f"{group.name}:{name}"] = values[name]
+
+
+def _natural(data: Mapping[str, Any]) -> list[str]:
+    """List the columns a dimension's rows are recognized by."""
+    out = _listed(data.get("key"))
+    for details in _section(data, "keys", "columns").values():
+        out += _listed(details.get("columns"))
+    return list(dict.fromkeys(out))
+
+
+def _versions(data: Mapping[str, Any]) -> list[str]:
+    if data.get("history") != "versioned":
+        return []
+    said = _listed(data.get("versioned_by")) or list(VERSIONED_BY)
+    return [name for name in said if name in VERSIONS]
+
+
+def _unique_keys(
+    table: Table, data: Mapping[str, Any]
+) -> tuple[UniqueKey, ...]:
+    """Make the unique keys, with the version column where there is one."""
+    versions = [
+        n for n in _versions(data) if n in {"valid_from", "version_number"}
+    ][:1]
+    found: list[tuple[str, list[str], str]] = [
+        (
+            name,
+            [*_listed(details.get("columns")), *versions],
+            str(details.get("description") or ""),
+        )
+        for name, details in _section(data, "keys", "columns").items()
+    ]
+    key = _listed(data.get("key"))
+    if len(key) > 1:
+        found.append(("natural_key", [*key, *versions], ""))
+    out = []
+    for name, columns, description in sorted(found):
+        unique = UniqueKey(
+            name=name,
+            declared=tuple(Ref(c, table.column(c)) for c in columns),
+            description=description,
+        )
+        _set(unique, table=table)
+        out.append(unique)
+    return tuple(out)
+
+
+def _unit(value: Any) -> Unit | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        return Unit(symbol=str(value))
+    known = {k: v for k, v in value.items() if k in fields.UNIT_KEYS}
+    known["exact_mappings"] = tuple(_listed(known.get("exact_mappings")))
+    return Unit(**known)

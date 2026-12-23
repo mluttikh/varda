@@ -1,0 +1,7 @@
+codes: WarehouseTypeCode
+description: The kinds of building, by what happens in them.
+means: acme:warehouse
+values:
+  DC: {title: Distribution centre, means: acme:distribution-centre}
+  FC: {title: Fulfilment centre, means: acme:fulfilment-centre}
+  XD: {title: Cross-dock, means: acme:cross-dock}

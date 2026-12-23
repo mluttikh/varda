@@ -1,0 +1,6 @@
+codes: StorageLocationTypeCode
+description: The kinds of place where stock is kept.
+means: acme:storage-location
+values:
+  SHLF: {title: Shelf, means: acme:shelf-location}
+  RACK: {title: Pallet rack, means: acme:pallet-rack-location}

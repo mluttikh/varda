@@ -1,0 +1,23 @@
+name: logistics
+title: Acme Logistics data mart
+description: Acme's shipments and warehouse stock, one table per file.
+iri: https://example.org/acme/data/logistics
+
+# Types you can use in any table, so a weight is a weight everywhere.
+types:
+  weight:
+    type: decimal(12,1)
+    unit: {symbol: kg, ucum_code: kg}
+    at_least: 0
+  code: text(12)
+  name: text(120)
+
+# What holds for every table that does not say otherwise.
+defaults:
+  ownership: {refreshed: daily}
+
+# The vocabulary that `means:` picks its terms from.
+vocabulary:
+  pinned: {acme: meaning/acme.digest.json}
+  standard: [rdfs, dcterms]
+  ask_for: tables

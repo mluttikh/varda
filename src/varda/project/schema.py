@@ -1,0 +1,415 @@
+"""A JSON Schema of the files, so any editor completes and explains them.
+
+Made from the same field definitions as the checks and the form, a project's
+own included, and from the project itself: a link completes to the dimensions
+there are, and ``means`` to the terms of the vocabulary. It is for completion
+and help. The checks say what is wrong, in better words than a schema can.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any
+
+from . import fields, words
+
+if TYPE_CHECKING:
+    from varda.bind import Digest
+
+    from .fields import Field
+    from .reader import Project
+
+FOLDER = ".varda"
+DRAFT = "http://json-schema.org/draft-07/schema#"
+#: Which files each schema is for.
+FILES = {
+    "table": "tables/*.yaml",
+    "codes": "codes/*.yaml",
+    "fields": "fields/*.yaml",
+}
+
+
+def build(project: Project) -> dict[str, dict[str, Any]]:
+    """Build the schema of each kind of file."""
+    return _Builder(project).all()
+
+
+def files(project: Project) -> dict[str, str]:
+    """Write the schemas, and the settings that make VS Code use them."""
+    out = {
+        f"{FOLDER}/{name}.schema.json": _json(schema)
+        for name, schema in build(project).items()
+    }
+    out[".vscode/settings.json"] = _json(
+        {
+            "yaml.schemas": {
+                f"./{FOLDER}/{name}.schema.json": pattern
+                for name, pattern in FILES.items()
+            },
+            "yaml.format.enable": False,
+        }
+    )
+    return out
+
+
+def _json(data: Any) -> str:
+    return json.dumps(data, indent=1, ensure_ascii=False) + "\n"
+
+
+def _choices(found: Mapping[str, str]) -> list[dict[str, Any]]:
+    """Offer each choice with what it means beside it."""
+    return [{"const": k, "description": v} for k, v in found.items()]
+
+
+def _object(
+    properties: Mapping[str, Any], required: Iterable[str] = ()
+) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "type": "object",
+        "properties": dict(properties),
+        "additionalProperties": False,
+    }
+    needed = list(required)
+    return {**out, "required": needed} if needed else out
+
+
+class _Builder:
+    def __init__(self, project: Project) -> None:
+        self.project = project
+        self.definitions = {
+            "term": self._terms(),
+            "type": self._types(),
+            "dimension": {
+                "anyOf": [
+                    {"const": s.data["dimension"], "description": _said(s.data)}
+                    for s in project.tables.values()
+                    if isinstance(s.data.get("dimension"), str)
+                ]
+                or [{"type": "string"}]
+            },
+        }
+
+    def all(self) -> dict[str, dict[str, Any]]:
+        core = fields.core()
+        codes = self._fields(core["codes"], "")
+        codes["properties"] = {
+            "codes": {"type": "string", "description": "The code list's name."},
+            **codes["properties"],
+        }
+        return {
+            "table": self._document(self._table(), "A table"),
+            "codes": self._document(codes, "A code list"),
+            "fields": self._document(_field_file(), "Your own fields"),
+        }
+
+    def _document(self, schema: dict[str, Any], title: str) -> dict[str, Any]:
+        return {
+            "$schema": DRAFT,
+            "title": title,
+            **schema,
+            "definitions": self.definitions,
+        }
+
+    def _terms(self) -> dict[str, Any]:
+        """Offer every term the vocabulary has and still wants used."""
+        found = [
+            {
+                "const": t["curie"],
+                "title": t["name"],
+                "description": f"{t['name']}: {t['definition']}".strip(": "),
+            }
+            for t in terms(self.project)
+        ]
+        # A term may be new since the schema was made, so any text is fine.
+        return {"anyOf": [*found, {"type": "string"}]}
+
+    def _types(self) -> dict[str, Any]:
+        project = self.project
+        named = [
+            {"const": name, "description": type_help(details)}
+            for name, details in project.types.items()
+        ]
+        lists = [
+            {"const": s.data["codes"], "description": _said(s.data)}
+            for s in project.codes.values()
+            if isinstance(s.data.get("codes"), str)
+        ]
+        base = [
+            {"const": name, "description": label}
+            for name, (_, label) in fields.DATATYPES.items()
+        ]
+        sized = {
+            "type": "string",
+            "pattern": r"^(text\(\d+\)|decimal\(\d+(, *\d+)?\))$",
+        }
+        return {"anyOf": [*named, *lists, *base, sized]}
+
+    def _table(self) -> dict[str, Any]:
+        core = fields.core()["table"]
+        out = self._fields(core, "table")
+        heads = {
+            "dimension": "Something you group and filter by, such as a "
+            "customer or a product.",
+            "fact": "Something that happens or is measured, such as a sale.",
+            "bridge": "Links two dimensions that have many of each other.",
+        }
+        out["properties"] = {
+            **{
+                kind: {"type": "string", "description": text}
+                for kind, text in heads.items()
+            },
+            **out["properties"],
+        }
+        del out["required"]
+        rules = []
+        for kind in fields.KINDS:
+            needed = [
+                n for n, f in core.items() if f.required and f.applies(kind)
+            ]
+            needed += [
+                g.name
+                for g in self.project.groups
+                if any(f.required for f in g.table.values())
+                and g.name not in self.project.defaults
+            ]
+            others = [n for n, f in core.items() if not f.applies(kind)]
+            others += [k for k in fields.KINDS if k != kind]
+            rules.append(
+                {
+                    "if": {"required": [kind]},
+                    "then": {
+                        "required": needed,
+                        "properties": dict.fromkeys(others, False),
+                    },
+                }
+            )
+        return {**out, "allOf": rules}
+
+    def _fields(
+        self, declared: Mapping[str, Field], part: str
+    ) -> dict[str, Any]:
+        """Describe a set of fields, and the project's own beside them."""
+        properties = {n: self._field(f) for n, f in declared.items()}
+        for group in self.project.groups if part else ():
+            own = getattr(group, "table" if part == "table" else "column")
+            if own:
+                described = _object({n: self._field(f) for n, f in own.items()})
+                described["description"] = group.help or group.title
+                properties[group.name] = described
+        needed = [n for n, f in declared.items() if f.required]
+        out = _object(properties, needed)
+        out.setdefault("required", [])
+        return out
+
+    def _field(self, declared: Field) -> dict[str, Any]:
+        said = declared.help or declared.title
+        if declared.example:
+            said = f"{said} For example: {declared.example}"
+        return {"description": said, **self._shape(declared)}
+
+    def _shape(self, declared: Field) -> dict[str, Any]:
+        entry = {"dimensions": "link", "columns": "column"}
+        text: dict[str, Any] = {"type": ["string", "number"]}
+        names = {"type": ["string", "array"]}
+        if declared.type in {"links", "entries"}:
+            of = entry.get(declared.name, "measure")
+            described = self._fields(fields.core()[of], of)
+            short = "dimension" if of == "link" else "type"
+            described.pop("required")
+            return {
+                "type": "object",
+                "additionalProperties": {
+                    "anyOf": [
+                        {"$ref": f"#/definitions/{short}"},
+                        described,
+                    ]
+                },
+            }
+        shapes: dict[str, dict[str, Any]] = {
+            "choice": {"anyOf": _choices(declared.choices)},
+            "sum": {
+                "anyOf": [
+                    *_choices(declared.choices),
+                    _object(
+                        {
+                            "except": names,
+                            "take": {"enum": list(fields.TAKES)},
+                        },
+                        ["except"],
+                    ),
+                ]
+            },
+            "meaning": {"anyOf": [{"$ref": "#/definitions/term"}, _meaning()]},
+            "datatype": {"$ref": "#/definitions/type"},
+            "dimension": {"$ref": "#/definitions/dimension"},
+            "columns": names,
+            "list": names,
+            "versions": {
+                "type": "array",
+                "items": {"enum": list(fields.VERSION_COLUMNS)},
+            },
+            "boolean": {"type": "boolean"},
+            "boolean or name": {"type": ["boolean", "string"]},
+            "decimal": {"type": "number"},
+            "integer": {"type": "integer"},
+            "unit": {"type": ["string", "object"]},
+            "rows": {"type": "array", "items": {"type": "object"}},
+            "drills": {"type": "object"},
+            "keys": {"type": "object"},
+        }
+        if declared.type == "values":
+            value = self._fields(fields.core()["value"], "")
+            value.pop("required")
+            return {
+                "type": "object",
+                "additionalProperties": {
+                    "anyOf": [{"type": ["string", "null"]}, value]
+                },
+            }
+        out = shapes.get(declared.type, text)
+        if declared.pattern:
+            out = {**out, "pattern": f"^(?:{declared.pattern})$"}
+        return out
+
+
+def _meaning() -> dict[str, Any]:
+    term = {"$ref": "#/definitions/term"}
+    grades = {
+        "is": "It is exactly this.",
+        "exact": "The same thing, in another vocabulary.",
+        "close": "Almost the same thing.",
+        "related": "It has to do with this.",
+        "narrow": "This is one kind of it.",
+        "broad": "It is one kind of this.",
+    }
+    return _object(
+        {
+            **{
+                g: {
+                    "description": said,
+                    "anyOf": [term, {"type": "array", "items": term}],
+                }
+                for g, said in grades.items()
+            },
+            "wanted": {
+                "type": "string",
+                "description": "The vocabulary has no term for it yet: say "
+                "what it means, and it goes on the list.",
+            },
+            "nothing": {
+                "description": "It needs no term, and this is why.",
+                "anyOf": _choices(fields.REASONS),
+            },
+        }
+    )
+
+
+def _field_file() -> dict[str, Any]:
+    text = {"type": "string"}
+    field = _object(
+        {
+            "title": {**text, "description": "What people see."},
+            "type": {
+                "enum": list(fields.SIMPLE_TYPES),
+                "description": "What it holds; text when you leave it out.",
+            },
+            "help": {
+                **text,
+                "description": "Shown while somebody fills it in.",
+            },
+            "example": text,
+            "required": {
+                "type": "boolean",
+                "description": "Whether every table must have it.",
+            },
+            "choices": {
+                "type": "object",
+                "description": "Each choice, with what it means.",
+            },
+            "pattern": {
+                **text,
+                "description": "A regular expression the value must match.",
+            },
+            "show": {
+                "enum": list(fields.SHOWN),
+                "description": "Also show it as a badge beside the title, or "
+                "as a column in the list of columns.",
+            },
+        }
+    )
+    part = {"type": "object", "additionalProperties": field}
+    return _object(
+        {
+            "title": {**text, "description": "What people see."},
+            "help": {**text, "description": "What these fields are for."},
+            "table": {**part, "description": "Fields every table has."},
+            "column": {**part, "description": "Fields every column has."},
+        }
+    )
+
+
+def _said(data: Mapping[str, Any]) -> str:
+    return str(data.get("description") or "")
+
+
+def type_help(details: Mapping[str, Any]) -> str:
+    """Say what a named type holds: "Number, 1 decimal, in kg"."""
+    unit = details.get("unit")
+    if isinstance(unit, Mapping):
+        unit = unit.get("symbol") or unit.get("ucum_code")
+    held = words.held(str(details.get("type")))
+    return f"{held}, in {unit}" if unit else held
+
+
+def page_of(digest: Digest, entity: Mapping[str, Any]) -> str:
+    """Find a term's page on the vocabulary's own site, if it has one."""
+    page = entity.get("page")
+    return f"{digest.site}{page}" if digest.site and page else ""
+
+
+KIND_WORDS = {
+    "class": "kind of thing",
+    "term": "term",
+    "individual": "thing",
+    "group": "group of terms",
+    "object": "relation",
+}
+
+
+def terms(project: Project) -> list[dict[str, Any]]:
+    """List the vocabulary's terms for a picker, with names in its language.
+
+    One list for the schema, the form and the site, so all three offer and
+    call a term the same.
+    """
+    pinned = project.registry.pinned
+    if pinned is None:
+        return []
+    out = []
+    for digest in pinned.digests:
+        for iri, entity in digest.entities.items():
+            if entity.get("status") in {"deprecated", "withdrawn"}:
+                continue
+            short = digest.curie(iri)
+            kind = str(entity.get("kind"))
+            other = entity.get("otherNames") or {}
+            out.append(
+                {
+                    "curie": short,
+                    "iri": iri,
+                    "name": digest.text(entity.get("name")) or short,
+                    "definition": digest.text(entity.get("definition")),
+                    "kind": kind,
+                    "says": KIND_WORDS.get(kind, "property"),
+                    "status": entity.get("status") or "",
+                    "page": page_of(digest, entity),
+                    "also": [n for names in other.values() for n in names],
+                    #: The classes that model a term: for what a row is, the
+                    #: class says it better than the word.
+                    "classes": [
+                        digest.curie(c) for c in entity.get("classes", [])
+                    ],
+                }
+            )
+    return sorted(out, key=lambda t: (str(t["name"]).lower(), t["curie"]))
