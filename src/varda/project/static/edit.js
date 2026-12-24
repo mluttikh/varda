@@ -404,6 +404,15 @@
     view.querySelectorAll(".suggest").forEach((slot) => {
       const found = S.suggestions[slot.dataset.for];
       const term = found && P.terms.find((t) => t.curie === found.term);
+      if (found && "declined" in found) {
+        slot.replaceChildren(`The vocabulary said no${found.declined ? `: ${found.declined}` : "."}`);
+        return;
+      }
+      if (term && slot.asked) {
+        slot.replaceChildren(h("span", { class: "badge ok" }, "answered"), ` The vocabulary has it now: “${term.name}”. `,
+          h("button", { class: "plain", onclick: () => slot.use(found) }, "Use it"));
+        return;
+      }
       slot.replaceChildren(...(term
         ? [`Perhaps ${found.grade === "close" ? "close to " : ""}“${term.name}”: ${found.why}. `,
            h("button", { class: "plain", onclick: () => slot.use(found) }, "Use it")]
@@ -619,7 +628,8 @@
       return h("div", { class: "chosen" },
         h("div", { class: "pair" }, h("span", { class: "badge wanted" }, "wanted"), clear),
         h("p", { class: "help" }, "What should the term mean? It goes on the list for whoever keeps the vocabulary."),
-        input({ get: () => now.wanted, set: (v) => { now.wanted = v; touch(); } }));
+        input({ get: () => now.wanted, set: (v) => { now.wanted = v; touch(); } }),
+        proposal(redo, path, true));
     }
     if (typeof now === "object" && "nothing" in now) {
       return h("div", { class: "chosen" }, h("div", { class: "pair" },
@@ -649,6 +659,14 @@
       if (section === "codes") return t.codes ? 2 : t.kind === "term" ? 1 : -1;
       return first.includes(t.kind) ? 2 : t.kind === "term" ? 1 : section === "table" ? -1 : 0;
     };
+  };
+
+  // What the vocabulary offers here: filled in when the check comes back.
+  const proposal = (choose, path, asked = false) => {
+    const slot = h("p", { class: "suggest", "data-for": path.join(".") });
+    slot.asked = asked;
+    slot.use = (found) => choose(found.grade === "is" ? found.term : { [found.grade]: found.term });
+    return slot;
   };
 
   const picker = (choose, path) => {
@@ -699,9 +717,7 @@
         e.preventDefault();
       },
     });
-    const suggest = h("p", { class: "suggest", "data-for": path.join(".") });
-    suggest.use = (found) => choose(found.grade === "is" ? found.term : { [found.grade]: found.term });
-    return h("div", {}, h("div", { class: "picker" }, field, list), suggest);
+    return h("div", {}, h("div", { class: "picker" }, field, list), proposal(choose, path));
   };
 
   // --- lists of things -----------------------------------------------------

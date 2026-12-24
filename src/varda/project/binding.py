@@ -431,6 +431,19 @@ def renamed(project: Project, digest: bind.Digest) -> bool:
     return any(thing is not None and thing.get("renamed") for thing in things)
 
 
+def answered(project: Project, name: str) -> Iterator[str]:
+    """Say which requests of these files a pinned vocabulary has answered."""
+    for one in bind.answers(project.model):
+        if one.digest.name != name:
+            continue
+        if one.iri is None:
+            yield f"{one.element}: no: {one.why}"
+        else:
+            term = project.model.registry.pinned
+            label = term.label(one.iri) if term else one.iri
+            yield f"{one.element}: {label}"
+
+
 def moved(project: Project, pulled: pin.Pulled) -> Iterator[str]:
     """Say what a release changed about the terms the files name."""
     if pulled.old is None:

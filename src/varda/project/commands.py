@@ -470,21 +470,33 @@ def bind_pull(root: pathlib.Path, args: argparse.Namespace) -> int:
     print(f"pinned {pulled.name} {version}{was}")
     if pulled.old is not None:
         print(f"  {pin.summary(pulled.old, pulled.new)}")
+    return _pulled(root, pulled, done)
+
+
+def _pulled(root: pathlib.Path, pulled: pin.Pulled, done: binding.Done) -> int:
+    """Say what a release means for these files, and what to do next."""
     now = reader.load(root)
     lines = list(binding.moved(now, pulled))
+    answered = list(binding.answered(now, pulled.name))
     for title, said in (
         ("what changed for these files", lines),
+        ("answers to what these files ask for", answered),
         ("code lists", done.said),
         ("left as they are", done.left),
     ):
         if said:
             print("\n  ".join([f"\n{title}:", *said]))
-    if pulled.old is not None and not (lines or done.said or done.left):
+    if pulled.old is not None and not (
+        lines or answered or done.said or done.left
+    ):
         print("\nnone of the terms these files name has changed")
         return EXIT_OK
     follow = ""
     if binding.renamed(now, pulled.new):
-        follow = f"`varda bind fix {root}` to follow the renames, and "
+        follow = f"`varda bind fix {root}` to follow the renames, "
+    if any(one.answer for one in suggest.plan(now.model).found):
+        follow += f"`varda bind suggest {root}` to take over the terms, "
+    follow += "and " if follow else ""
     print(f"\nrun {follow}`varda check {root}` to see what is left")
     return EXIT_OK
 
@@ -546,6 +558,10 @@ def bind_suggest(root: pathlib.Path, args: argparse.Namespace) -> int:
         for code_list in lists:
             print(f"  {code_list.enum}: {code_list.why}")
             print(f"    {code_list.command} --model {root}")
+    if found.declined:
+        print("\nasked for, and the vocabulary said no:")
+        for where, why in found.declined:
+            print(f"  {where}: {why}")
     if found.left:
         more = ", …" if len(found.left) > SHOWN else ""
         print(f"\nnothing found for {', '.join(found.left[:SHOWN])}{more}")

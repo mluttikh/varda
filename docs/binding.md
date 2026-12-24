@@ -35,7 +35,8 @@ vocabulary says so, and Varda checks that it fits.
 `wanted` is a request to whoever keeps the vocabulary. Write what the term should
 mean, as the start of its definition. The `description` can then say what this
 column holds. The site lists the requests, and so does
-[the manifest](#publish-what-the-model-means).
+[the manifest](#publish-what-the-model-means). The answer
+[comes back to this place](#get-an-answer-to-a-request).
 
 `nothing` takes one of three reasons:
 
@@ -169,6 +170,37 @@ Nothing is written until you say so. `--apply` writes every proposal, and
 `--accept Shipment.carrier_key` (once for each) the ones you name. The form
 shows the same proposals beside the field.
 
+## Get an answer to a request
+
+A request goes to the vocabulary with the manifest, under the name of its table
+or column. Whoever keeps the vocabulary answers with a term, or says why there
+will be none. The next digest you pull has the answers:
+
+```console
+$ varda bind pull acme 1.5.0
+pinned acme 1.5.0 (was 1.4.0)
+  1 added, 0 changed, 0 retired, 0 removed
+
+answers to what these files ask for:
+  Party.country_code: no: Use the ISO country codes.
+  InventorySnapshot.quantity_on_hand: "Quantity on hand" (acme:quantity-on-hand)
+```
+
+Take a term over with one command. It writes `means: acme:quantity-on-hand` in
+place of `wanted`:
+
+```console
+$ varda bind suggest --accept InventorySnapshot.quantity_on_hand
+```
+
+In `varda edit`, *Use it* beside the field does the same. After a no, name
+another term, or say why it means nothing with `nothing:`. Until then
+`varda check` reminds you of either answer, and the site shows it with the
+request. Neither stops a run.
+
+An answer is to the words of your request. If you change them, it is a new
+request. The digest needs termloom 0.14 or later.
+
 ## Code lists
 
 A column that holds a code (`ROAD`, `RAIL`, `SEA`) holds one of a list somebody
@@ -245,6 +277,7 @@ With a digest pinned, `varda check` holds every meaning to it:
 | [V907](reference/rules.md#v907) | error | A retired term, with what replaced it |
 | [V908](reference/rules.md#v908) | warning | A code list that disagrees with the vocabulary |
 | [V910](reference/rules.md#v910) | info | A term that is still a draft |
+| [V911](reference/rules.md#v911) | info | A request that the vocabulary has answered |
 
 ## Move to a new release
 

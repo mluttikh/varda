@@ -341,23 +341,27 @@ def _wanted(
     a term the ontology does not have yet. The request is what the term
     should mean, in the words after ``wanted``, or else what the table or
     column is said to hold. termloom starts a term's definition with it.
+    ``id`` is the name people use, which the answer comes back with.
     """
     out: list[dict[str, str]] = []
     for table in tables:
         name = place.dotted(table)
         if table.unbound == UnboundReason.PENDING:
-            out.append({"table": name, "description": _request(table)})
+            out.append(
+                {
+                    "id": str(table),
+                    "table": name,
+                    "description": bind.request(table),
+                }
+            )
         for column in table.columns:
             if column.unbound != UnboundReason.PENDING:
                 continue
             out.append(
                 {
+                    "id": str(column),
                     "column": f"{name}.{column.physical}",
-                    "description": _request(column),
+                    "description": bind.request(column),
                 }
             )
     return out
-
-
-def _request(element: Table | Column) -> str:
-    return element.wanted or element.description

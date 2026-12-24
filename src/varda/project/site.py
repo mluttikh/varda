@@ -20,6 +20,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
+from varda import bind
 from varda.snapshot import (
     Column,
     Enumeration,
@@ -1151,6 +1152,7 @@ can be compared by it; a number says it is used in several roles.</p>
         """List each term with where it is used, and the ones still wanted."""
         used: dict[str, tuple[dict[str, str], list[str]]] = {}
         wanted: list[str] = []
+        answers = {str(a.element): a for a in bind.answers(self.model)}
         for table in self.model.tables:
             elements: list[Table | Column] = [table, *table.columns]
             for element in elements:
@@ -1161,7 +1163,8 @@ can be compared by it; a number says it is used in several roles.</p>
                     entry[1].append(where + _e(grade))
                 if element.unbound == UnboundReason.PENDING:
                     said = _e(_first(_wish(element)))
-                    wanted.append(f"<li>{said} <br>{where}</li>")
+                    answer = self._answer(answers.get(str(element)))
+                    wanted.append(f"<li>{said} <br>{where}{answer}</li>")
         rows = _join(
             f"<tr><th scope=row>{_term(term)}"
             f"{_said(term['definition'])}"
@@ -1172,8 +1175,8 @@ can be compared by it; a number says it is used in several roles.</p>
         )
         missing = (
             f"""<section><h2>Terms still wanted</h2>
-<p class="muted">The tables hold these, and the vocabulary has no word for
-them yet.</p><ul class="wanted">{_join(wanted)}</ul></section>"""
+<p class="muted">The tables hold these, and use no term of the vocabulary
+for them yet.</p><ul class="wanted">{_join(wanted)}</ul></section>"""
             if wanted
             else ""
         )
@@ -1184,6 +1187,15 @@ holds what each one means.</p></div></header>
 <section><h2>Terms in use</h2>
 <table class="columns"><thead><tr><th>Term</th><th>Used by</th></tr></thead>
 <tbody>{rows}</tbody></table></section>"""
+
+    def _answer(self, answer: bind.Answer | None) -> str:
+        """Say what the vocabulary's keepers answered to a request."""
+        if answer is None:
+            return ""
+        if answer.iri is None:
+            return f"<br><b>The vocabulary said no:</b> {_e(answer.why)}"
+        term = words.entry(self.model, answer.iri)
+        return f"<br><b>The vocabulary has it now:</b> {_term(term)}"
 
     def _where(self, table: Table, element: Table | Column) -> str:
         if isinstance(element, Table):

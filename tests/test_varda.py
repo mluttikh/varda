@@ -10328,6 +10328,7 @@ def test_the_manifest_says_what_each_column_means(
     assert columns["temp_c"]["model"] == "temperature"
     assert manifest["wanted"] == [
         {
+            "id": "FctShipment.temperature",
             "column": "mart.fct_shipment.temp_c",
             "description": "The temperature the goods were kept at.",
         }

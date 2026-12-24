@@ -1684,3 +1684,32 @@ def v910(model: Model) -> Iterator[Finding]:
                 bound.element,
                 f"{bound.said} is still a draft in the vocabulary",
             )
+
+
+@RULES.rule("V911", "info", "An answered request is said")
+def v911(model: Model) -> Iterator[Finding]:
+    """Note a term asked for that the vocabulary has answered.
+
+    `means: {wanted: …}` asks for a term. When the vocabulary has one for it
+    since, its digest says which, and `varda bind suggest` writes it. When
+    its keepers said no, the digest says why, and the model has to mean
+    another term, or nothing. An answer is to the words of the request:
+    change them, and it is a new request.
+    """
+    pinned = model.registry.pinned
+    for answer in bind.answers(model):
+        element = answer.element
+        if answer.iri is None or pinned is None:
+            why = f": {answer.why.rstrip('.')}" if answer.why else ""
+            yield Finding(
+                element,
+                f"the vocabulary will not have the term asked for{why}; name "
+                "another, or say why it means nothing (`nothing: …`)",
+            )
+            continue
+        yield Finding(
+            element,
+            f"the vocabulary has the term asked for: "
+            f"{pinned.label(answer.iri)}; `varda bind suggest --accept "
+            f"{element}` writes it",
+        )
