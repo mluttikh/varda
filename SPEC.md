@@ -1,6 +1,6 @@
 # Varda — implementation specification
 
-**Version 0.5.0 · status: experimental. The format is new and may still
+**Version 0.6.0 · status: experimental. The format is new and may still
 change; 1.0 is where that stops.**
 
 This document is the brief for whoever takes Varda forward. It says what
@@ -227,7 +227,7 @@ so the plan does not carry one.
 
 ### Shipped
 
-**After 0.5 — the mart as RDF.** A ninth generator, `r2rml`, writes how an RDF
+**0.6 — the mart as RDF.** A ninth generator, `r2rml`, writes how an RDF
 tool reads the tables as things of the vocabulary, in the W3C's R2RML. It needs
 an address for each row, which only a project can give, so it writes nothing
 until `generators: r2rml: rows:` does. An address has the natural key or the
@@ -240,7 +240,7 @@ there are per kind of transport, in Dutch. Reasoning in `docs/design.md`.
 `test_a_shared_row_has_the_address_its_own_project_gives`,
 `test_a_dimension_with_history_is_one_thing`*
 
-**After 0.5 — two editors on the web.** On one computer the editors find each
+**0.6 — two editors on the web.** On one computer the editors find each
 other by asking; on websites nothing can answer, so the files say it. The
 digest and the manifest have `links`: a URI template for each link relation,
 the same as the `Link-Template` header has, relative to the site as a page is.
@@ -252,7 +252,7 @@ went to sign in, as anybody could send a link with their own.
 *`test_the_vocabularys_website_has_an_editor_too`,
 `test_the_manifest_says_how_to_open_a_column_on_the_site`.*
 
-**After 0.5 — saving and proposing from a website.** Who may write to the
+**0.6 — saving and proposing from a website.** Who may write to the
 repository signs in with a token, and each save is then also a commit on a
 branch of their own; proposing opens a pull request. The part that every such
 editor needs is termloom's own file, `static/kit/github.js`, which comes with
@@ -267,7 +267,7 @@ that is accepted while the page is open.
 `test_a_change_from_elsewhere_waits_for_a_choice`,
 `test_the_page_may_only_run_and_reach_what_it_needs`.*
 
-**After 0.5 — the editor on a website.** Who misses a column is seldom who has
+**0.6 — the editor on a website.** Who misses a column is seldom who has
 Git. With `web_editor: true`, `varda site` puts the form on the site, and varda
 itself with it: `project/web.py` packs the package, PyYAML, the project's files
 and one exact version of Pyodide, and `project/browser.py` answers the page
@@ -285,7 +285,7 @@ in three browsers, in CI too.
 `test_git_applies_a_request`,
 `test_a_newer_website_goes_on_with_the_work`.*
 
-**After 0.5 — what changed, and finding your way.** The form had no way to see
+**0.6 — what changed, and finding your way.** The form had no way to see
 what somebody had done since the last commit, and none to go to a column but by
 opening its table. *Changes* lists the files that Git calls different, in the
 words of a model: `project/pending.py` sees a file that went and one that came
@@ -300,7 +300,7 @@ editor knows the other. The editor also has the site's theme button.
 `test_a_new_name_is_not_a_table_less_and_one_more`,
 `test_every_column_can_be_found_and_gone_to`*
 
-**After 0.5 — two editors that know each other.** `varda edit` and
+**0.6 — two editors that know each other.** `varda edit` and
 `termloom edit` on one computer each open the right thing in the other.
 `project/beside.py` fetches the digest that the vocabulary's editor serves and
 reads from its `Link-Template` header (RFC 9652) how to open a term there
@@ -314,7 +314,7 @@ further away), and the page never waits for it.
 *`test_the_vocabularys_editor_says_what_no_release_has`,
 `test_the_local_file_names_an_editor_on_this_computer`*
 
-**After 0.5 — a request gets its answer.** `means: {wanted: …}` sent a request
+**0.6 — a request gets its answer.** `means: {wanted: …}` sent a request
 to the vocabulary, and nothing came back: somebody had to notice the new term
 and type it. Each request now has an `id` in the manifest, the name people use
 (`Party.country_code`), and termloom's digest has the answers under `requests`:
@@ -327,7 +327,7 @@ proposals, the pull, the form and the site all read it.
 *`test_an_answer_is_offered_where_it_was_asked_for`,
 `test_an_answer_to_other_words_is_no_answer`*
 
-**After 0.5 — the documentation has termloom's menu.** The site is built with
+**0.6 — the documentation has termloom's menu.** The site is built with
 Zensical, as termloom's is, because Material for MkDocs gets no updates after
 5 May 2027. The menu has the same parts: Getting started, Guides, Concepts and
 Reference. Every page kept its address. termloom's site has a tutorial for both
@@ -336,7 +336,7 @@ has the test that follows it.
 *`test_every_page_is_in_the_menu`,
 `test_nothing_installs_from_github_after_the_release`*
 
-**After 0.5 — the same commands as termloom.** Somebody who describes data and
+**0.6 — the same commands as termloom.** Somebody who describes data and
 its vocabulary had two sets of commands to learn. `varda init` starts a project
 with the workflow that publishes it, `varda serve` shows the site, and each
 command finds the project it is in, or takes it from `-C`. `varda upgrade`
@@ -352,7 +352,7 @@ five commands.
 `test_the_project_is_named_once_or_found`,
 `test_the_tutorial_starts_as_termlooms_does`*
 
-**After 0.5 — the same frame as the vocabulary's website.** The design kit now
+**0.6 — the same frame as the vocabulary's website.** The design kit now
 has what is around a page too, and the site uses it: a top bar with a switch
 between Vocabulary and Data, the search and the theme, where you are, a box with
 what a reader looks up (folder, owner, source system, the name in the database),
@@ -365,7 +365,7 @@ repository has the check that compares the two websites in a browser.
 `test_what_a_reader_looks_up_is_beside_the_table`,
 `test_on_this_page_leads_to_each_part`*
 
-**After 0.5 — one design kit.** The site's stylesheet had termloom's colours
+**0.6 — one design kit.** The site's stylesheet had termloom's colours
 copied in by hand, and nothing kept them equal. termloom now publishes its
 colours, shared parts and icons as a folder, and `static/kit/` is a copy of it
 that `scripts/design_kit.py` brings. The site and the editor take every colour,
@@ -376,7 +376,7 @@ would have tied their releases together.
 *`test_the_copy_is_as_termloom_made_it`,
 `test_no_colour_corner_or_font_size_of_our_own`*
 
-**After 0.5 — the manifest is RDF too.** `bindings.json` has a line `@context`,
+**0.6 — the manifest is RDF too.** `bindings.json` has a line `@context`,
 the address of a JSON-LD context that termloom publishes beside the format's
 schema. With it an RDF tool reads the same file as statements, in the words of
 CSVW, R2RML, SKOS and Dublin Core, and can join them to the vocabulary's
@@ -384,7 +384,7 @@ digest. Varda writes the line and reads nothing with it, so it needs neither an
 RDF library nor a connection.
 *`test_the_manifest_can_be_read_as_rdf`*
 
-**After 0.5 — the vocabulary in the site.** The site named a term and linked to
+**0.6 — the vocabulary in the site.** The site named a term and linked to
 it, and a reader had to follow the link to learn more. A term now has a card
 with its status, module and definition, and what replaces it when it is no
 longer in use. The search finds the terms the model uses, by all their names,
@@ -395,7 +395,7 @@ the whole vocabulary, which has a search of its own.
 *`test_the_search_finds_a_term_and_the_table_that_holds_it`,
 `test_a_term_no_longer_in_use_says_so_beside_the_column`*
 
-**After 0.5 — answers for AI assistants.** An assistant with a connection to the
+**0.6 — answers for AI assistants.** An assistant with a connection to the
 database had its names, and guessed the rest. `varda mcp` serves the tables over
 the Model Context Protocol with two tools, `list_tables` and `get_table`, which
 have the names and answers of termloom's. Varda's say more, since there may be
@@ -408,7 +408,7 @@ result, with a small model: 98% right with the tools, and 89% without.
 `test_it_finds_a_table_by_the_words_people_use`,
 `test_the_rows_tell_a_mistake_apart`*
 
-**After 0.5 — a join in the vocabulary's words.** The vocabulary knows how many
+**0.6 — a join in the vocabulary's words.** The vocabulary knows how many
 each side of a relationship has, and the site showed only its name. A digest can
 now say it (`relationship`, optional in `ontology-digest/1`), and a table's page
 shows it with each foreign key that means a relationship: "Many-to-one: exactly
@@ -416,7 +416,7 @@ one Shipper per Shipment; any number of Shipments per Shipper". The sentence is
 the digest's own, so both sites say the same.
 *`test_a_join_is_explained_in_the_words_of_the_vocabulary`*
 
-**After 0.5 — links from the vocabulary to a table.** The site linked each table
+**0.6 — links from the vocabulary to a table.** The site linked each table
 to its terms, and nothing led back: `bindings.json` did not say where a table's
 page is. A project can now say where its site is published, `site:` in
 `varda.yaml`. The manifest then has `source.site`, and a `page` for every table
@@ -427,7 +427,7 @@ the one `generators: bindings: owner:` names. All of it is optional in
 *`test_every_page_in_the_manifest_is_on_the_site`,
 `test_the_manifest_says_who_answers_for_a_table`*
 
-**After 0.5 — a request in its own words.** `bindings.json` listed the terms a
+**0.6 — a request in its own words.** `bindings.json` listed the terms a
 project wants, but with the column's description: what this column holds, and
 not what the term should mean. It now carries the text of `means: {wanted: …}`,
 and the description only where there is none. The manifest's format is the same,
