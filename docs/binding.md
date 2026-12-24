@@ -583,6 +583,7 @@ DuckDB. Tell it where the mapping and the database are, in `rows.ini`:
 ```ini
 [CONFIGURATION]
 output_file: rows.nt
+number_of_processes: 1
 
 [mart]
 mappings: out/rdf/mart.r2rml.ttl
@@ -593,8 +594,10 @@ db_url: duckdb:///acme.duckdb
 $ uvx --python 3.12 --with duckdb-engine "morph-kgc[sqlite]" rows.ini
 ```
 
-Don't name a DuckDB file after the schema: in `mart.duckdb`, DuckDB can't tell
-the schema `mart` from the database `mart`, and refuses the query.
+DuckDB lets one process at a time open a file, so the engine gets one; with
+another database it can have more. And don't name a DuckDB file after the
+schema: in `mart.duckdb`, DuckDB can't tell the schema `mart` from the database
+`mart`, and refuses the query.
 
 Load `rows.nt` together with the vocabulary, which termloom publishes as Turtle
 under `downloads/` on its site. This asks how many shipments there are per kind

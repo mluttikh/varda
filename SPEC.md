@@ -74,7 +74,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 970 tests in
-15,984 lines.
+15,986 lines.
 
 ### The five seams
 

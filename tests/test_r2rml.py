@@ -114,6 +114,8 @@ def triples(root: pathlib.Path) -> Any:
     file = root / "mart.ttl"
     file.write_text(mapping(root), encoding="utf-8")
     return engine.materialize(
+        # DuckDB lets one process at a time open a file.
+        "[CONFIGURATION]\nnumber_of_processes: 1\n"
         f"[mart]\nmappings: {file.as_posix()}\n"
         f"db_url: duckdb:///{(root / 'acme.duckdb').as_posix()}\n"
     )
