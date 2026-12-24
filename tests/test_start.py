@@ -177,11 +177,11 @@ def test_upgrade_writes_only_what_git_can_undo(
     assert main(["upgrade", str(mart)]) == 1  # nobody to ask
     assert not git(mart, "status", "--porcelain")
     flow = mart / FLOW
-    before = flow.read_text(encoding="utf-8")
-    flow.write_text(before + "\n", encoding="utf-8")
+    before = flow.read_bytes()
+    flow.write_bytes(before + b"\n")
     assert main(["upgrade", str(mart), "--yes"]) == 1
     assert "aren't committed" in capsys.readouterr().err
-    flow.write_text(before, encoding="utf-8")
+    flow.write_bytes(before)
     assert main(["upgrade", str(mart), "--yes"]) == 0
     assert newer in flow.read_text(encoding="utf-8")
 
