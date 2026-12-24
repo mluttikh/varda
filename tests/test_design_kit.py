@@ -66,7 +66,7 @@ def test_a_kind_colours_its_badge_and_nothing_else() -> None:
 def test_a_page_has_the_kit_and_needs_nothing_from_elsewhere() -> None:
     pages = site.build(api.load(ROOT / "examples" / "logistics"))
     css = pages["assets/site.css"]
-    for name in ("tokens.css", "parts.css"):
+    for name in ("tokens.css", "parts.css", "frame.css"):
         assert (site.KIT / name).read_text(encoding="utf-8") in css
     assert "url(" not in css
     assert "@import" not in css

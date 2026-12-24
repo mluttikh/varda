@@ -45,7 +45,8 @@ KIT = STATIC / "kit"
 @functools.cache
 def styles() -> str:
     """Give the one stylesheet of every page: the kit, then varda's own."""
-    files = (KIT / "tokens.css", KIT / "parts.css", STATIC / "site.css")
+    kit = [KIT / f"{name}.css" for name in ("tokens", "parts", "frame")]
+    files = (*kit, STATIC / "site.css")
     return "\n".join(f.read_text(encoding="utf-8") for f in files)
 
 
@@ -56,15 +57,67 @@ def _icons() -> dict[str, Any]:
     return found
 
 
+def _icon(name: str) -> str:
+    return (
+        '<svg class="icon" viewBox="0 0 24 24" width="16" height="16" '
+        'fill="none" stroke="currentColor" stroke-width="1.75" '
+        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        f"{_icons()['icons'][name]}</svg>"
+    )
+
+
 def _status(status: str) -> str:
     """Mark a term's status as its own page does, with the same icon."""
-    kit = _icons()
+    icon = _icon(_icons()["statuses"][status])
+    return f'<span class="badge s-{status}">{icon}{status.capitalize()}</span>'
+
+
+#: The themes to choose from: what the kit's script calls each, its name,
+#: and its icon.
+THEMES = (
+    ("", "System", "monitor"),
+    ("light", "Light", "sun"),
+    ("dark", "Dark", "moon"),
+)
+
+
+@functools.cache
+def _theme_button() -> str:
+    """Write the top bar's button, which goes to the next theme."""
+    names = _join(
+        f'<span data-for="{key}">{_icon(icon)}{name}</span>'
+        for key, name, icon in THEMES
+    )
     return (
-        f'<span class="badge s-{status}"><svg class="icon" '
-        'viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-        'stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" '
-        f'aria-hidden="true">{kit["icons"][kit["statuses"][status]]}</svg>'
-        f"{status.capitalize()}</span>"
+        '<button type="button" class="theme-toggle js-only" '
+        f'data-theme-now="" hidden>{names}</button>'
+    )
+
+
+@functools.cache
+def _theme_switch() -> str:
+    """Write the footer's three buttons."""
+    buttons = _join(
+        f'<button type="button" data-theme-choice="{key}" '
+        f'aria-pressed="{str(not key).lower()}">{_icon(icon)}{name}</button>'
+        for key, name, icon in THEMES
+    )
+    return (
+        '<div class="theme-switch js-only" role="group" aria-label="Theme">'
+        f"{buttons}</div>"
+    )
+
+
+#: How a page with a fact box beside it begins.
+PAGE = '<div class="page">\n<div class="start">\n'
+
+
+def _crumbs(up: str, inside: str) -> str:
+    """Say where a page is: the way back to the overview, and its folder."""
+    home = f'<a href="{up}index.html">Home</a>'
+    more = f" &rsaquo; {inside}" if inside else ""
+    return (
+        f'<nav class="crumbs" aria-label="Where you are">{home}{more}</nav>\n'
     )
 
 
@@ -128,7 +181,7 @@ class Site:
         out = {
             "index.html": self._page("", self._title, self._home(), "home"),
             "vocabulary.html": self._page(
-                "", "Vocabulary", self._vocabulary(), "vocabulary"
+                "", "Terms used", self._vocabulary(), "vocabulary"
             ),
             "model.json": json.dumps(self.data(), indent=1, ensure_ascii=False)
             + "\n",
@@ -138,11 +191,19 @@ class Site:
         }
         for table in model.tables:
             out[self._at(table)] = self._page(
-                "../", words.title(table), self.table(table), table.name
+                "../",
+                words.title(table),
+                self.table(table),
+                table.name,
+                self._inside(table),
             )
         for enum in model.enums:
             out[f"codes/{_slug(enum.name)}.html"] = self._page(
-                "../", words.spoken(enum.name), self.codes(enum), enum.name
+                "../",
+                words.spoken(enum.name),
+                self.codes(enum),
+                enum.name,
+                "Code lists",
             )
         for folder, _ in self.folders:
             if folder.path:
@@ -156,10 +217,11 @@ class Site:
                 f"Tables by {field.title.lower()}",
                 self._by_field(group, field),
                 name,
+                f"By {_e(field.title.lower())}",
             )
         out["assets/site.css"] = styles()
-        script = (STATIC / "site.js").read_text(encoding="utf-8")
-        out["assets/site.js"] = script
+        for script in (KIT / "theme.js", STATIC / "site.js"):
+            out[f"assets/{script.name}"] = script.read_text(encoding="utf-8")
         return out
 
     # --- the frame ---------------------------------------------------------
@@ -181,8 +243,16 @@ class Site:
             if field.show == "badge"
         ]
 
-    def _page(self, up: str, title: str, body: str, here: str) -> str:
+    def _page(
+        self, up: str, title: str, body: str, here: str, inside: str = ""
+    ) -> str:
+        """Put the frame around a page: the one termloom's website has."""
         head = title if here == "home" else f"{title} · {self._title}"
+        crumbs = "" if here == "home" else _crumbs(up, inside)
+        if body.startswith(PAGE):
+            # Beside the fact box, so that it starts where the page does.
+            body, crumbs = body.replace(PAGE, PAGE + crumbs, 1), ""
+        finds = "terms and tables" if self._terms() else "tables"
         return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -190,29 +260,81 @@ class Site:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_e(head)}</title>
 <link rel="stylesheet" href="{up}assets/site.css">
+<script src="{up}assets/theme.js"></script>
 </head>
 <body data-up="{up}">
 <a class="skip" href="#main">Skip to the page</a>
-<aside class="side">
-<details class="menu" open>
-<summary>{_e(self._title)}</summary>
-<div class="search" role="search">
-<input id="q" type="search" placeholder="Search" aria-label="Search tables,
- columns and terms" autocomplete="off">
-<kbd>/</kbd>
-<ol id="hits" hidden></ol>
+<header class="top">
+<div class="wrap top-inner">
+<a class="brand" href="{up}index.html">{_e(self._title)}</a>
+{self._switch(up, here)}
+<div class="search js-only" role="search">
+<input class="input" id="q" type="search" placeholder="Search {finds}"
+ aria-label="Search {finds}" autocomplete="off" role="combobox"
+ aria-autocomplete="list" aria-expanded="false" aria-controls="results">
+<div class="search-pop" hidden><ol id="results" class="results"
+ role="listbox" aria-label="Search results"></ol></div>
 </div>
+{_theme_button()}
+</div>
+</header>
+<div class="wrap body">
+<details class="menu" open>
+<summary>All tables</summary>
 {self._nav(up, here)}
 </details>
-</aside>
 <main id="main">
-{body}
+{crumbs}{body}
 </main>
+</div>
+{self._foot()}
 <script src="{up}assets/search.js"></script>
 <script src="{up}assets/site.js"></script>
 </body>
 </html>
 """
+
+    def _switch(self, up: str, here: str) -> str:
+        """Switch to the vocabulary: its website, when there is one.
+
+        With several vocabularies it is the page of the terms used, which
+        links to each. termloom's website has the same switch, to here.
+        """
+        pinned = self.model.registry.pinned
+        if pinned is None or not pinned.digests:
+            return ""
+        [first, *more] = pinned.digests
+        away = None if more else first.site
+        at = away or f"{up}vocabulary.html"
+        title = first.title if away else "The terms these tables use"
+        there = not away and here == "vocabulary"
+        mark = ' aria-current="true"'
+        return (
+            '<nav class="site-switch" aria-label="Vocabulary or data">'
+            f'<a href="{_e(at)}" title="{_e(title)}"{mark if there else ""}>'
+            f'Vocabulary</a><a href="{up}index.html"'
+            f"{'' if there else mark}>Data</a></nav>"
+        )
+
+    def _foot(self) -> str:
+        """End each page with the versions of what it was made from."""
+        from varda import __version__  # noqa: PLC0415 — it imports this module
+
+        model = self.model
+        pinned = model.registry.pinned
+        made = [
+            self._title + (f" · version {v}" if (v := model.version) else "")
+        ]
+        made += [
+            f"meaning from {digest.title}"
+            + (f" {digest.version}" if digest.version else "")
+            for digest in (pinned.digests if pinned else ())
+        ]
+        return (
+            f'<footer class="wrap foot"><span>{_e(" · ".join(made))}</span>'
+            f"{_theme_switch()}<span>made with varda {__version__}</span>"
+            "</footer>"
+        )
 
     def _nav(self, up: str, here: str) -> str:
         def item(at: str, name: str, key: str, lead: str = "") -> str:
@@ -251,7 +373,7 @@ class Site:
             (
                 "Look up",
                 [
-                    item("vocabulary.html", "Vocabulary", "vocabulary"),
+                    item("vocabulary.html", "Terms used", "vocabulary"),
                     *(
                         item(
                             f"fields/{g.name}-{f.name}.html",
@@ -263,7 +385,7 @@ class Site:
                 ],
             ),
         ]
-        return "<nav>{}</nav>".format(
+        return '<nav aria-label="Tables">{}</nav>'.format(
             _join(
                 (f"<h2>{_e(name)}</h2>" if name else "")
                 + f"<ul>{_join(items)}</ul>"
@@ -308,7 +430,7 @@ class Site:
                 for name, found in self._kinds()
                 if found
             )
-        return f"""<header class="top">
+        return f"""<header class="intro">
 <h1>{_e(self._title)}</h1>
 <div class="lead">{lead}</div>
 <p class="muted">{_e(words.listed(counts))}</p>
@@ -371,7 +493,7 @@ class Site:
         )
         cards = self._cards(found, up="../")
         tables = f"<section><h2>Tables</h2>{cards}</section>" if found else ""
-        return f"""<header class="top">
+        return f"""<header class="intro">
 <p class="kind"><span class="badge">Folder</span>
 <code>tables/{_e(folder.path)}</code></p>
 <h1>{_e(folder.title)}</h1>
@@ -427,24 +549,12 @@ can be compared by it; a number says it is used in several roles.</p>
             if table.aliases
             else ""
         )
-        project = self.model.project
-        inside = ""
-        if table.is_imported:
-            inside = f"<span>Shared by {_e(self._lender(table))}</span>"
-        elif project and (folder := project.folder(table)).path:
-            inside = (
-                f'<a href="../{_folder_page(folder)}">{_e(folder.title)}</a>'
-            )
-        badges = self._badges(table)
-        parts = [
-            f"""<header class="top">
-<p class="kind">{_chip(table)}
-{inside}<code>{_e(table.physical)}</code></p>
-<h1>{_e(words.title(table))}</h1>
-<div class="lead">{_prose(table.description)}</div>
-{also}{f'<ul class="badges">{badges}</ul>' if badges else ""}
-</header>""",
-            self._row_facts(table),
+        draft = (
+            ' <span class="badge wanted">Draft</span>'
+            if self._is_draft(table)
+            else ""
+        )
+        sections = [
             self._star(table),
             self._examples(table),
             self._measures(table),
@@ -453,7 +563,64 @@ can be compared by it; a number says it is used in several roles.</p>
             self._own(table),
             self._database(table),
         ]
-        return "\n".join(p for p in parts if p)
+        rest, rail = _contents(
+            "\n".join(p for p in sections if p),
+            {c.name for c in table.columns},
+        )
+        return f"""{PAGE}<header class="intro sheet">
+<p class="kind">{_chip(table)}</p>
+<h1>{_e(words.title(table))}{draft}</h1>
+<div class="lead">{_prose(table.description)}</div>
+{also}
+{self._row_facts(table)}
+</header>
+</div>
+<div class="page-side">
+{self._facts_box(table)}
+{rail}
+</div>
+<div class="rest">
+{rest}
+</div>
+</div>"""
+
+    def _inside(self, table: Table, up: str = "../") -> str:
+        """Say which folder a table is in, or which project shares it."""
+        project = self.model.project
+        if table.is_imported:
+            return f"Shared by {_e(self._lender(table))}"
+        if project and (folder := project.folder(table)).path:
+            return (
+                f'<a href="{up}{_folder_page(folder)}">{_e(folder.title)}</a>'
+            )
+        return ""
+
+    def _facts_box(self, table: Table) -> str:
+        """Put beside the page what a reader looks up: whose it is, where."""
+        rows = []
+        inside = self._inside(table)
+        if inside:
+            shared = table.is_imported
+            rows.append(
+                ("Project", _e(self._lender(table)))
+                if shared
+                else ("Folder", inside)
+            )
+        for group, field in self._indexed():
+            value = table.annotations.get(f"{group.name}:{field.name}")
+            at = f"../fields/{group.name}-{field.name}.html"
+            links = ", ".join(
+                f'<a href="{at}#{_slug(str(one))}">{_e(_named(field, one))}</a>'
+                for one in field.values(value)
+            )
+            if links:
+                rows.append((_e(field.title), links))
+        rows.append(("In the database", f"<code>{_e(table.physical)}</code>"))
+        said = _join(f"<dt>{name}</dt><dd>{what}</dd>" for name, what in rows)
+        return (
+            '<aside class="facts-box" aria-label="About this table">'
+            f"<dl>{said}</dl></aside>"
+        )
 
     def _badges(self, table: Table, up: str = "../") -> str:
         """Show the fields a project wants seen first."""
@@ -883,7 +1050,7 @@ can be compared by it; a number says it is used in several roles.</p>
             f"</code></td><td>{'not null' if c.required else ''}</td></tr>"
             for c in table.columns
         )
-        return f"""<details class="database">
+        return f"""<details class="database" id="physical-table">
 <summary>Physical table</summary>
 <p><code>{_e(table.physical)}</code></p>
 <div class="scroll"><table class="rows"><thead><tr><th>Column</th>
@@ -927,7 +1094,7 @@ can be compared by it; a number says it is used in several roles.</p>
         where = _join(
             f"<li>{self._link(t)}, {_e(words.within(c))}</li>" for t, c in used
         )
-        return f"""<header class="top">
+        return f"""<header class="intro">
 <p class="kind"><span class="badge">Code list</span></p>
 <h1>{_e(_short(enum))}</h1>
 <div class="lead">{_prose(enum.description)}</div>
@@ -975,7 +1142,7 @@ can be compared by it; a number says it is used in several roles.</p>
             + "</ul></section>"
             for value in order
         )
-        return f"""<header class="top">
+        return f"""<header class="intro">
 <h1>Tables by {_e(field.title.lower())}</h1>
 <div class="lead">{_prose(field.help)}</div></header>
 {sections}"""
@@ -1010,7 +1177,7 @@ them yet.</p><ul class="wanted">{_join(wanted)}</ul></section>"""
             if wanted
             else ""
         )
-        return f"""<header class="top"><h1>Vocabulary</h1>
+        return f"""<header class="intro"><h1>Terms used</h1>
 <div class="lead"><p>The terms these tables use, and which table or column
 holds what each one means.</p></div></header>
 {missing}
@@ -1224,6 +1391,28 @@ def preview(model: Model, shown: Table | Enumeration | Folder) -> str:
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         f"<style>{styles()}</style></head>"
         f'<body class="preview"><main id="main">{body}</main></body></html>'
+    )
+
+
+def _contents(body: str, taken: set[str]) -> tuple[str, str]:
+    """Give each part of a page an address, and list them beside it."""
+    parts: list[tuple[str, str]] = []
+
+    def named(found: re.Match[str]) -> str:
+        at = _slug(html.unescape(found[2]))
+        while at in taken or at in dict(parts):
+            at += "-part"
+        parts.append((at, found[2]))
+        return f'<section{found[1]} id="{at}">\n<h2>{found[2]}</h2>'
+
+    body = re.sub(r"<section([^>]*)>\s*<h2>([^<]+)</h2>", named, body)
+    parts.append(("physical-table", "Physical table"))
+    if len(parts) < 3:  # noqa: PLR2004 - two need no list
+        return body, ""
+    items = _join(f'<li><a href="#{at}">{name}</a></li>' for at, name in parts)
+    return body, (
+        '<nav class="rail" aria-label="On this page">'
+        f'<p class="rail-head">On this page</p><ol>{items}</ol></nav>'
     )
 
 

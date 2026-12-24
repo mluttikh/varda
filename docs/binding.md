@@ -332,7 +332,10 @@ site: https://data.example.org/logistics/
 The manifest then has that address, and the page of every table and column on
 it. termloom uses them on its own website: a term's page links to the tables
 that hold it, on your site. Your site already links each table to its terms, so
-people can go both ways.
+people can go both ways. Both sites also have a switch between *Vocabulary* and
+*Data* in the same place, and the same frame around each page, so they read as
+one. Yours goes to the site of the vocabulary you pin. If you pin several, it
+goes to a page with every term your tables use.
 
 The manifest also says who answers for a table. It takes that from the field
 `ownership.owner`, if your project has [one](table-files.md#your-own-metadata).

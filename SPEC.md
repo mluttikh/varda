@@ -62,18 +62,18 @@ table files*, has the reasoning.
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
 | `suggest.py` | ~770 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `cli.py` | ~740 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~8360 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
+| `project/` | ~8570 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**22,541 lines of source**: 15,338 of code, 3,151 of docstrings, 1,082 of
-comment, 2,970 blank. The prose share is deliberate and is house style —
+**22,730 lines of source**: 15,489 of code, 3,163 of docstrings, 1,086 of
+comment, 2,992 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 846 tests in
-13,752 lines.
+checks and the reference page are all made from it. And 854 tests in
+13,896 lines.
 
 ### The five seams
 
@@ -224,6 +224,19 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — the same frame as the vocabulary's website.** The design kit now
+has what is around a page too, and the site uses it: a top bar with a switch
+between Vocabulary and Data, the search and the theme, where you are, a box with
+what a reader looks up (folder, owner, source system, the name in the database),
+On this page, and a footer with the versions a page was made from. The list of
+tables stays at the left, and folds away on a phone. The page called Vocabulary
+is now Terms used, because Vocabulary is where the switch goes. termloom's
+repository has the check that compares the two websites in a browser.
+*`test_every_page_has_the_frame`,
+`test_the_switch_goes_to_the_vocabularys_website`,
+`test_what_a_reader_looks_up_is_beside_the_table`,
+`test_on_this_page_leads_to_each_part`*
 
 **After 0.5 — one design kit.** The site's stylesheet had termloom's colours
 copied in by hand, and nothing kept them equal. termloom now publishes its
