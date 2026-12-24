@@ -24,6 +24,7 @@ from . import (
     columns,
     fields,
     merge,
+    pending,
     reader,
     schema,
     site,
@@ -43,15 +44,7 @@ FILE = re.compile(
     rf"|codes/{_NAME}\.yaml"
 )
 
-#: The sections that are names with details, and each one's short form.
-ENTRIES = {
-    "dimensions": "to",
-    "degenerate_dimensions": "type",
-    "attributes": "type",
-    "measures": "type",
-    "hierarchies": "path",
-    "values": "title",
-}
+ENTRIES = fields.SHORT
 
 #: The order a table's fields are written in; a project's own groups come
 #: before the dimensions, columns and measures.
@@ -104,6 +97,24 @@ class StaleError(EditError):
     """The file changed since it was opened."""
 
 
+@dataclasses.dataclass(frozen=True)
+class _Kept:
+    """What some files held before a change and after it."""
+
+    before: dict[str, str | None]
+    after: dict[str, str | None]
+
+
+def _codes(data: Mapping[str, Any]) -> list[str]:
+    """List the codes of a code list, and what people call each."""
+    out = []
+    values = data.get("values")
+    for code, said in values.items() if isinstance(values, Mapping) else ():
+        title = said.get("title") if isinstance(said, Mapping) else said
+        out += [str(code), str(title or "")]
+    return [text for text in out if text]
+
+
 class Editor:
     """Answers for one project, read from its folder every time.
 
@@ -115,7 +126,7 @@ class Editor:
         """Edit the project in ``root``."""
         self.root = root
         #: What was deleted since the editor started, to put it back.
-        self._removed: dict[str, str] = {}
+        self._kept: dict[str, _Kept] = {}
 
     # --- reading -----------------------------------------------------------
 
@@ -567,23 +578,107 @@ class Editor:
         if opened is None or not path.is_file():
             msg = f"there is no file {file}"
             raise EditError(msg)
-        self._removed[file] = _unchanged(path, file, opened)
-        change.write(self.root)
+        _unchanged(path, file, opened)
+        self._do(file, change)
         if path.name == reader.FOLDER and not any(path.parent.iterdir()):
             path.parent.rmdir()
         return {"file": file}
 
+    def _do(self, file: str, change: changes.Change) -> None:
+        """Make a change, and remember what was there to put it back."""
+        paths = {*change.texts, *change.gone}
+        before = {rel: self._now(rel) for rel in paths}
+        change.write(self.root)
+        self._kept[file] = _Kept(before, {rel: self._now(rel) for rel in paths})
+
+    def _now(self, rel: str) -> str | None:
+        path = self.root / rel
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+
     def restore(self, file: str) -> dict[str, Any]:
-        """Put back what was deleted, just as it was."""
-        path = self._path(file)
-        text = self._removed.get(file)
-        if text is None or path.exists():
+        """Put back what was deleted or undone, just as it was."""
+        kept = self._kept.get(file)
+        if kept is None or any(
+            self._now(rel) != text for rel, text in kept.after.items()
+        ):
             msg = f"{file} cannot be put back"
             raise EditError(msg)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-        del self._removed[file]
-        return {"file": file, "hash": _hash(text)}
+        back = {r: t for r, t in kept.before.items() if t is not None}
+        gone = [
+            r
+            for r, text in kept.after.items()
+            if r not in back and text is not None
+        ]
+        changes.Change(texts=back, gone=gone).write(self.root)
+        del self._kept[file]
+        return {"file": file, "now": file}
+
+    # --- since the last commit ---------------------------------------------
+
+    def changes(self) -> dict[str, Any]:
+        """List what differs from the last commit, by table."""
+        found = pending.since_commit(self.root)
+        if found is None:
+            return {"committed": False, "changes": []}
+        groups = reader.load(self.root).groups if found else ()
+        return {
+            "committed": True,
+            "changes": [
+                {
+                    "file": p.file,
+                    "title": p.title,
+                    "kind": p.kind,
+                    "state": p.state,
+                    "once": p.once,
+                    "what": pending.differences(p, groups),
+                }
+                for p in found
+            ],
+        }
+
+    def undo(self, file: str, *, only_say: bool = False) -> dict[str, Any]:
+        """Put a file back as it was in the last commit.
+
+        ``now`` is where it is afterwards. ``with`` are the titles of what
+        goes back with it, as one would be a mistake without the other.
+        """
+        found = pending.since_commit(self.root) or []
+        project = reader.load(self.root)
+        try:
+            change, also = pending.undo(project, found, file)
+        except changes.ChangeError as exc:
+            raise EditError(str(exc)) from exc
+        if not only_say:
+            self._do(file, change)
+        now = next(p.was for p in found if p.file == file)
+        return {"file": file, "now": now, "with": [p.title for p in also]}
+
+    def places(self) -> dict[str, Any]:
+        """List every column to go to, with all that people call it."""
+        project = reader.load(self.root)
+        model = project.model
+        also: dict[str, list[str]] = {
+            file: _codes(doc.data) for file, doc in project.codes.items()
+        }
+        columns = []
+        for table in model.tables:
+            if table.is_imported or table.name not in project.files:
+                continue
+            file = project.files[table.name]
+            also[file] = [table.physical, *words.known_as(model, table)]
+            columns += [
+                {
+                    "title": words.title(column),
+                    "in": words.title(table),
+                    "file": file,
+                    "path": list(project.path_of(column)),
+                    "also": [column.physical, *words.known_as(model, column)],
+                    "about": " ".join(column.description.split()),
+                }
+                for column in table.columns
+                if not words.is_machinery(column)
+            ]
+        return {"also": also, "columns": columns}
 
     def save_requirements(
         self, said: Mapping[str, Any], opened: str

@@ -15,8 +15,6 @@ import hashlib
 import json
 import pathlib
 import re
-import shutil
-import subprocess
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -24,7 +22,7 @@ import yaml
 
 from varda import __version__
 
-from . import reader
+from . import git, reader
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -132,24 +130,10 @@ def _repin(text: str) -> str:
 # --- starting --------------------------------------------------------------
 
 
-def _git(folder: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """Ask Git; one that isn't installed knows nothing of the folder."""
-    if shutil.which("git") is None:
-        return subprocess.CompletedProcess(args, 1, "", "")
-    return subprocess.run(  # noqa: S603 - our own arguments
-        ["git", *args],  # noqa: S607 - the git people have
-        cwd=folder,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-
-
 def _top(root: pathlib.Path) -> pathlib.Path:
     """Find where GitHub reads ``.github``: the top of the repository."""
-    found = _git(root, "rev-parse", "--show-toplevel")
-    return pathlib.Path(found.stdout.strip()) if not found.returncode else root
+    found = git.text(root, "rev-parse", "--show-toplevel")
+    return root if found is None else pathlib.Path(found.strip())
 
 
 def _places(root: pathlib.Path, name: str) -> tuple[pathlib.Path, str, str]:
@@ -356,15 +340,17 @@ def write(root: pathlib.Path, changes: Iterable[Change]) -> None:
     changes = list(changes)
     paths = [str(c.path) for c in changes if c.before]
     if paths:
-        status = _git(root, "status", "--porcelain", "--ignored", "--", *paths)
-        if status.returncode:
+        status = git.text(
+            root, "status", "--porcelain", "--ignored", "--", *paths
+        )
+        if status is None:
             msg = (
                 "The project isn't in Git, so this couldn't be undone. Run "
                 "git init and commit everything first."
             )
             raise MakingError(msg)
-        if status.stdout.strip():
-            names = ", ".join(x[3:] for x in status.stdout.splitlines())
+        if status.strip():
+            names = ", ".join(x[3:] for x in status.splitlines())
             msg = f"These files have changes that aren't committed: {names}."
             raise MakingError(msg)
     for change in changes:

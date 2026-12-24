@@ -6,17 +6,24 @@
 <title>varda</title>
 <link rel="stylesheet" href="/site.css">
 <link rel="stylesheet" href="/edit.css">
+<script src="/theme.js"></script>
 </head>
 <body class="edit" data-token="{{token}}">
 <header class="bar">
 <a href="#/" id="home">varda</a>
 <span id="status" role="status"></span>
 <button id="todo" class="plain" hidden></button>
+<button type="button" id="find" aria-haspopup="dialog" aria-label="Find a table, column or action">{{search}}<span>Find<span class="more"> a table, column or action</span>…</span> <kbd>⌘K</kbd></button>
+<button type="button" id="changes" aria-haspopup="dialog" hidden>{{file-diff}}Changes <span class="number">0</span></button>
 <a href="/site/index.html" target="_blank" rel="noopener">Documentation</a>
+{{theme}}
 <button id="save" class="main" hidden>Save</button>
 </header>
 <div id="notice" role="alert" hidden></div>
 <div id="view"></div>
+<dialog id="palette" aria-label="Find"></dialog>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<script src="/palette.js"></script>
 <script src="/edit.js"></script>
 </body>
 </html>
