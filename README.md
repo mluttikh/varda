@@ -182,7 +182,7 @@ change what `semi_additive` means. See
 | `varda schema` | make an editor complete and explain the files |
 | `varda generate --out DIR` | check, then write the SQL and the rest; `--force` to generate from a model with errors |
 | `varda verify --out DIR` | fail if the files under `DIR` are not what `generate` would write; `--diff` shows how |
-| `varda site --out DIR` | write the documentation site |
+| `varda site --out DIR` | write the documentation site; `--editor` puts the form on it too, to propose a change from the browser |
 | `varda codeowners` | have GitHub ask a table's owner to review its changes |
 | `varda bind pull NAME [VERSION]` | pin a release of a vocabulary, and say what it changes; `--check` says whether there is a newer one |
 | `varda bind enums [TERM]` | bring the code lists up to date, or make one from a term |

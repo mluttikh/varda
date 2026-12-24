@@ -97,6 +97,24 @@ jobs:
       - name: pytest
         run: python -m pytest -q
 
+  browsers:
+    name: the editor on a website
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -e . playwright
+
+      # There varda runs on Pyodide, in whatever browser somebody has. Only a
+      # browser can say whether that works, so this has one of each kind.
+      - run: playwright install --with-deps chromium webkit firefox
+      - run: python scripts/web_check.py
+        timeout-minutes: 5
+
   gate:
     name: full gate
     runs-on: ubuntu-latest

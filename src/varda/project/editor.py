@@ -122,9 +122,15 @@ class Editor:
     in another editor is never missed.
     """
 
-    def __init__(self, root: pathlib.Path) -> None:
-        """Edit the project in ``root``."""
+    def __init__(
+        self, root: pathlib.Path, before: Mapping[str, str] | None = None
+    ) -> None:
+        """Edit the project in ``root``.
+
+        ``before`` are the files to compare with, where there is no Git.
+        """
         self.root = root
+        self.before = before
         #: What was deleted since the editor started, to put it back.
         self._kept: dict[str, _Kept] = {}
 
@@ -615,9 +621,15 @@ class Editor:
 
     # --- since the last commit ---------------------------------------------
 
+    def differing(self) -> list[pending.Pending] | None:
+        """List what differs from the last commit, or from what was given."""
+        if self.before is None:
+            return pending.since_commit(self.root)
+        return pending.since(self.root, self.before)
+
     def changes(self) -> dict[str, Any]:
         """List what differs from the last commit, by table."""
-        found = pending.since_commit(self.root)
+        found = self.differing()
         if found is None:
             return {"committed": False, "changes": []}
         groups = reader.load(self.root).groups if found else ()
@@ -642,7 +654,7 @@ class Editor:
         ``now`` is where it is afterwards. ``with`` are the titles of what
         goes back with it, as one would be a mistake without the other.
         """
-        found = pending.since_commit(self.root) or []
+        found = self.differing() or []
         project = reader.load(self.root)
         try:
             change, also = pending.undo(project, found, file)

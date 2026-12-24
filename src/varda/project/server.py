@@ -15,61 +15,18 @@ import secrets
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from varda import api
 
-from . import beside, site
-from .editor import EditError, Editor, StaleError
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from . import beside, questions, site
+from .editor import Editor
 
 STATIC = pathlib.Path(__file__).parent / "static"
 HOST = "127.0.0.1"
 #: More than any table file, and little enough to read at once.
 LARGEST = 2_000_000
-
-
-#: What the page can ask, and which part of the editor answers.
-QUESTIONS: dict[
-    tuple[str, str], Callable[[Editor, dict[str, Any]], dict[str, Any]]
-] = {
-    ("GET", "/api/project"): lambda e, _: e.project(),
-    ("GET", "/api/beside"): lambda e, _: e.beside(),
-    ("GET", "/api/place"): lambda e, g: e.place(str(g.get("name"))),
-    ("GET", "/api/places"): lambda e, _: e.places(),
-    ("GET", "/api/changes"): lambda e, _: e.changes(),
-    ("GET", "/api/table"): lambda e, g: e.table(str(g.get("file"))),
-    ("POST", "/api/preview"): lambda e, g: e.preview(
-        str(g.get("file")), g["data"], g.get("was")
-    ),
-    ("POST", "/api/save"): lambda e, g: e.save(
-        str(g.get("file")), g["data"], g.get("hash"), g.get("was")
-    ),
-    ("POST", "/api/rename"): lambda e, g: e.rename(
-        str(g.get("file")),
-        str(g.get("name") or ""),
-        str(g.get("title") or ""),
-        g.get("hash"),
-        only_say=g.get("only_say") is True,
-    ),
-    ("POST", "/api/rename-column"): lambda e, g: e.rename_column(
-        str(g.get("file")), g, g.get("hash")
-    ),
-    ("POST", "/api/delete"): lambda e, g: e.delete(
-        str(g.get("file")), g.get("hash")
-    ),
-    ("POST", "/api/restore"): lambda e, g: e.restore(str(g.get("file"))),
-    ("POST", "/api/undo"): lambda e, g: e.undo(
-        str(g.get("file")), only_say=g.get("only_say") is True
-    ),
-    ("POST", "/api/requirements"): lambda e, g: e.requirements(g["said"]),
-    ("POST", "/api/requirements/save"): lambda e, g: e.save_requirements(
-        g["said"], str(g.get("hash"))
-    ),
-}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -100,11 +57,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._allowed():
             self._say(HTTPStatus.FORBIDDEN, "this address is not the editor's")
         elif url.path == "/":
-            text = (STATIC / "edit.html").read_text(encoding="utf-8")
-            page = text.replace("{{token}}", self.server.token)
-            page = page.replace("{{theme}}", site.theme_button())
-            for name in ("search", "file-diff"):
-                page = page.replace(f"{{{{{name}}}}}", site.picture(name))
+            page = site.editor(token=self.server.token)
             self._send(page.encode(), "text/html; charset=utf-8")
         elif url.path == "/site.css":
             self._file("site.css", site.styles().encode())
@@ -137,18 +90,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _answer(self, path: str, given: dict[str, Any]) -> None:
         """Answer one question of the page's, or say why not."""
-        ask = QUESTIONS.get((self.command, path))
-        if ask is None:
-            self._say(HTTPStatus.NOT_FOUND, "there is nothing here")
-            return
-        try:
-            found = ask(self.server.editor, given)
-        except StaleError as exc:
-            self._say(HTTPStatus.CONFLICT, str(exc))
-        except (EditError, ValueError, OSError) as exc:
-            self._say(HTTPStatus.BAD_REQUEST, str(exc))
-        else:
-            self._json(HTTPStatus.OK, found)
+        self._json(
+            *questions.answer(self.server.editor, self.command, path, given)
+        )
 
     def _manifest(self) -> None:
         """Give the vocabulary's editor what is bound here, and the way in."""
@@ -229,6 +173,8 @@ class Server(ThreadingHTTPServer):
     """The editor's server, for one project."""
 
     daemon_threads = True
+    #: A page asks for all its files at once; five, as usual, refuses some.
+    request_queue_size = 128
 
     def __init__(
         self,

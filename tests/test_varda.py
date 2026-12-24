@@ -6577,7 +6577,7 @@ def _unencoded(path: pathlib.Path) -> list[int]:
         ):
             continue
         name = getattr(node.func, "attr", None) or getattr(node.func, "id", "")
-        if ast.unparse(node.func) == "webbrowser.open":
+        if ast.unparse(node.func) in {"webbrowser.open", "tarfile.open"}:
             continue
         mode = node.args[0] if node.args else None
         binary = (

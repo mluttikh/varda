@@ -138,7 +138,7 @@ strict = true
 # mistake this arrangement exists to catch. Do not switch it off to make a
 # stubborn line pass.
 [[tool.mypy.overrides]]
-module = ["linkml_runtime.*", "jsonasobj2"]
+module = ["linkml_runtime.*", "jsonasobj2", "playwright.*"]
 ignore_missing_imports = true
 
 [tool.ruff]

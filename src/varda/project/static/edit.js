@@ -6,6 +6,15 @@
   const token = document.body.dataset.token;
   const $ = (id) => document.getElementById(id);
   const view = $("view");
+  const site = document.body.dataset.site; // where the documentation is
+  // On a website varda runs in this browser, and nothing is sent anywhere
+  // until somebody asks for their changes (web.js).
+  const web = window.vardaWeb;
+  const SAYS = web
+    ? { saved: "Saved in this browser", since: "differ from the website", back: "Put back what the website has", none: "No changes yet.",
+        deleted: "You can put it back under Changes, at the top." }
+    : { saved: "Saved", since: "differ from the last commit in Git", back: "Put back what the last commit has",
+        none: "This project has no commit in Git yet, so there is nothing to compare it with.", deleted: "You can undo it as long as the editor runs." };
 
   // --- small things --------------------------------------------------------
 
@@ -29,7 +38,7 @@
     return node;
   };
 
-  const ask = async (path, body) => {
+  const ask = web?.ask || (async (path, body) => {
     const answer = await fetch(path, {
       method: body ? "POST" : "GET",
       headers: { "X-Varda-Token": token, "Content-Type": "application/json" },
@@ -38,7 +47,7 @@
     const found = await answer.json();
     if (!answer.ok) throw Object.assign(new Error(found.error), { status: answer.status });
     return found;
-  };
+  });
 
   const empty = (value) =>
     value === undefined || value === null || value === "" ||
@@ -140,7 +149,7 @@
   };
 
   // What another project shares is changed there, so it leads to its page.
-  const tableLink = (t) => (t.page ? h("a", { href: `/site/${t.page}`, target: "_blank", rel: "noopener" }, t.title) : h("a", { href: `#/${t.file}` }, t.title));
+  const tableLink = (t) => (t.page ? h("a", { href: `${site}${t.page}`, target: "_blank", rel: "noopener" }, t.title) : h("a", { href: `#/${t.file}` }, t.title));
 
   const home = () => {
     S = null;
@@ -384,7 +393,7 @@
       const placed = S.kind !== "requirements" && S.file !== found.file;
       Object.assign(S, { hash: found.hash, file: found.file, dirty: false, isNew: false, saved: true });
       keep();
-      notice("");
+      notice(web?.isFull() ? "This browser has no room left to keep your changes. Ask for them before you close this page." : "");
       await load();
       if (S !== mine) return;
       if (placed) {
@@ -409,7 +418,7 @@
     const wrong = S ? S.findings.filter((f) => f.severity !== "info") : [];
     $("save").hidden = !S;
     $("save").disabled = !S?.dirty;
-    $("status").textContent = !S ? "" : S.dirty ? "Not saved yet" : S.saved ? "Saved" : "";
+    $("status").textContent = !S ? "" : S.dirty ? "Not saved yet" : S.saved ? SAYS.saved : "";
     $("todo").hidden = !wrong.length;
     const gone = (level) => wrong.filter((f) => f.missing && f.severity === level).length;
     const rest = wrong.filter((f) => !f.missing).length;
@@ -1183,7 +1192,7 @@
         effect.replaceChildren(h("p", { class: "finding error" }, error.message));
       }
     };
-    return h("div", { class: "asking" }, h("p", {}, `Delete the ${thing()} `, h("strong", {}, called()), "? Its file goes away. You can undo it as long as the editor runs."),
+    return h("div", { class: "asking" }, h("p", {}, `Delete the ${thing()} `, h("strong", {}, called()), `? Its file goes away. ${SAYS.deleted}`),
       effect, h("div", { class: "foot" }, h("button", { type: "button", class: "main", onclick: remove }, "Delete"),
         h("button", { type: "button", onclick: cancel }, "Cancel")));
   };
@@ -1353,12 +1362,14 @@
   let C = { committed: false, changes: [] };
   // Not waited for: Git may be slow, and nothing else here needs it.
   const count = async () => {
+    const before = JSON.stringify(C);
     try {
       C = await ask("/api/changes");
     } catch { return; }
     $("changes").hidden = !C.committed;
     $("changes").querySelector(".number").textContent = C.changes.length;
-    if ($("dialog").open && $("dialog").querySelector(".changed")) drawChanges();
+    // Only for something new: somebody may be typing in it.
+    if (JSON.stringify(C) !== before && $("dialog").open && $("dialog").querySelector(".changed")) drawChanges();
   };
 
   const STATES = { new: "new", changed: "changed", deleted: "deleted", renamed: "renamed from", moved: "moved from" };
@@ -1398,7 +1409,7 @@
         link ? h("a", { href: link, onclick: () => $("dialog").close() }, c.title) : h("span", {}, c.title),
         h("span", { class: "muted" }, [STATES[c.state], c.once || (c.state === "moved" && "no folder")].filter(Boolean).join(" ")),
         h("button", { type: "button", class: "plain", disabled: Boolean(S?.dirty), "aria-label": `Undo the changes to ${c.title}`,
-          title: "Put back what the last commit has", onclick: async (e) => {
+          title: SAYS.back, onclick: async (e) => {
             e.target.disabled = true;
             try {
               const also = (await ask("/api/undo", { file: c.file, only_say: true })).with;
@@ -1418,14 +1429,44 @@
     };
     const back = undone;
     dialog("Your changes",
-      C.committed && h("p", { class: "muted" }, "The tables, code lists, folders and settings that differ from the last commit in Git."),
+      C.committed && h("p", { class: "muted" }, `The tables, code lists, folders and settings that ${SAYS.since}.`),
       S?.dirty && h("p", { class: "finding warning" }, "What you haven't saved yet isn't in this list. Save it first, and then you can undo things here."),
       refused ? h("p", { class: "done wrong", role: "alert" }, refused)
         : back && h("p", { class: "done", role: "status" }, `The changes to ${back.title} are undone.`,
           h("button", { type: "button", class: "plain", disabled: Boolean(S?.dirty), onclick: () => { undone = null; act("/api/restore", back.file); } }, "Put them back")),
       C.changes.length ? h("ul", { class: "changed" }, C.changes.map(line))
-        : h("p", { class: "changed" }, C.committed ? "No changes yet." : "This project has no commit in Git yet, so there is nothing to compare it with."),
-      C.changes.length > 0 && h("p", { class: "muted" }, "They are in your project folder. Commit them with Git and open a pull request, as usual."));
+        : h("p", { class: "changed" }, C.committed ? "No changes yet." : SAYS.none),
+      C.changes.length > 0 && (web ? requesting() : h("p", { class: "muted" }, "They are in your project folder. Commit them with Git and open a pull request, as usual.")));
+  };
+
+  // On a website: a GitHub issue with all of it, for the people who keep the
+  // tables. It opens in a tab of its own, where somebody still has to send it.
+  let why = "";
+  const requesting = () => {
+    if (S?.dirty) return h("p", { class: "muted" }, "Save what you are working on to ask for it.");
+    const said = h("p", { role: "status" });
+    const text = h("textarea", { id: "why", rows: 2, oninput: (e) => { why = e.target.value; said.replaceChildren(); } });
+    text.value = why;
+    const button = h("button", { type: "button", class: "main", disabled: true }, "Ask for these changes");
+    // Written before the click: a browser opens a tab and copies only at once.
+    web.request().then((send) => {
+      button.disabled = false;
+      button.onclick = async () => {
+        const { opened, copying, text: all, to } = send(why);
+        if (opened) {
+          said.replaceChildren("GitHub opens in a new tab. Read it through and choose Create there.");
+          return;
+        }
+        const copied = await copying;
+        said.replaceChildren(to ? "It is too long to fill in on GitHub for you. " : "",
+          copied ? "The request is copied. " : "Copy the request below. ",
+          to ? h("a", { href: to, target: "_blank", rel: "noopener" }, "Open GitHub and paste it there") : "Send it to the people who keep these tables.",
+          copied ? "" : h("textarea", { rows: 8, readonly: true, "aria-label": "The request" }, all));
+      };
+    }).catch((error) => said.replaceChildren(error.message));
+    return h("section", { class: "request" },
+      h("p", {}, "Only you can see these changes: they are kept in this browser. Ask for them, and the people who keep these tables can take them over."),
+      h("label", { for: "why" }, "Why is it needed? ", h("span", { class: "muted" }, "optional")), text, button, said);
   };
   const showChanges = async () => {
     undone = null;
@@ -1457,7 +1498,7 @@
       ...P.codes.map((t) => ({ ...at(t), sub: KIND_NAMES.codes, weight: 0.8 })),
       ...P.folders.filter((f) => f.path).map((f) => ({ ...at({ ...f, file: `tables/${f.path}/${FOLDER}` }), sub: KIND_NAMES.folder, weight: 0.7 })),
       ...P.shared.filter((t) => t.page).map((t) => ({ title: t.title, about: t.description, sub: `Shared by ${t.by}`, weight: 0.6,
-        run: () => window.open(`/site/${t.page}`, "_blank", "noopener") })),
+        run: () => window.open(`${site}${t.page}`, "_blank", "noopener") })),
       ...(places?.columns || []).map((c) => ({ title: c.title, about: c.about, also: c.also, sub: `in ${c.in}`, run: () => visit(c.file, c.path.join(".")) })),
       ...allTerms().map((t) => {
         const v = besideOf(t);
@@ -1490,10 +1531,10 @@
       }
     }
     for (const [kind, label] of MAKE) add(label, () => go(`#/new/${kind}`), { also: "add create make table", rare: ["bridge", "folder"].includes(kind) });
-    add("Your changes", showChanges, { also: "changed diff undo git commit pending", rare: false });
+    add("Your changes", showChanges, { also: `changed diff undo git commit pending${web ? " request ask send propose issue github" : ""}`, rare: false });
     add("Every table", () => go("#/"), { also: "home start overview bus matrix list", rare: false, when: Boolean(S) });
     add("Required fields", () => go("#/requirements"), { also: "settings requirements recommended optional policy rules", rare: false });
-    add("Documentation", () => window.open("/site/index.html", "_blank", "noopener"), { also: "website site published pages", rare: false });
+    add("Documentation", () => window.open(`${site}index.html`, "_blank", "noopener"), { also: "website site published pages", rare: false });
     for (const [w, label] of ways()) add(`Group the tables by ${label.toLowerCase()}`, () => { remember("way", w); if (S) go("#/"); else home(); }, { also: "sort order overview" });
     if (window.termloomTheme && !window.termloomTheme.locked) {
       for (const [theme, label] of [["light", "light"], ["dark", "dark"], ["", "as your computer is set"]]) {
@@ -1559,10 +1600,11 @@
     notice("");
     window.scrollTo(0, 0);
     const at = here.replace(/^#\/?/, "");
-    view.replaceChildren();
+    if (!web || P) view.replaceChildren(); // else it says that varda starts
     try {
       await load();
       if (here !== now) return;
+      view.replaceChildren();
       if (at.startsWith("new/")) make(at.slice(4));
       else if (at === "requirements") requirements();
       else if (at.endsWith(`/${FOLDER}`) && !P.folders.find((f) => f.path === folderOf(at))?.described) await describe(at);
@@ -1616,4 +1658,9 @@
   $("changes").addEventListener("click", showChanges);
   for (const node of [$("palette"), $("dialog")]) node.addEventListener("click", (e) => { if (e.target === node) node.close(); });
   route();
+  web?.started.then(({ crossed }) => {
+    if (crossed.length) {
+      notice(`${listed(crossed)} changed on the website after you changed ${crossed.length > 1 ? "them" : "it"} here. Your own version is shown: look under Changes before you ask for it.`);
+    }
+  });
 })();
