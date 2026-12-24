@@ -963,7 +963,7 @@ can be compared by it; a number says it is used in several roles.</p>
                     grade = f" ({term['grade']})" if term["grade"] else ""
                     entry[1].append(where + _e(grade))
                 if element.unbound == UnboundReason.PENDING:
-                    said = _e(_first(self._wish(table, element)))
+                    said = _e(_first(_wish(element)))
                     wanted.append(f"<li>{said} <br>{where}</li>")
         rows = _join(
             f"<tr><th scope=row>{_term(term)}"
@@ -987,19 +987,6 @@ holds what each one means.</p></div></header>
 <section><h2>Terms in use</h2>
 <table class="columns"><thead><tr><th>Term</th><th>Used by</th></tr></thead>
 <tbody>{rows}</tbody></table></section>"""
-
-    def _wish(self, table: Table, element: Table | Column) -> str:
-        """Read what a wanted term should mean, as the file says it."""
-        project = self.model.project
-        if project is None:
-            return element.description
-        data: Any = project.data_of(table)
-        if isinstance(element, Column):
-            for key in project.path_of(element):
-                data = data.get(key) if isinstance(data, Mapping) else None
-        means = data.get("means") if isinstance(data, Mapping) else None
-        said = means.get("wanted") if isinstance(means, Mapping) else None
-        return str(said or element.description or words.title(element))
 
     def _where(self, table: Table, element: Table | Column) -> str:
         if isinstance(element, Table):
@@ -1197,6 +1184,11 @@ def _count(number: int, word: str) -> str:
 
 def _clip(text: str, most: int = 24) -> str:
     return text if len(text) <= most else f"{text[: most - 1].rstrip()}…"
+
+
+def _wish(element: Table | Column) -> str:
+    """Say what a wanted term should mean."""
+    return element.wanted or element.description or words.title(element)
 
 
 def _first(text: str) -> str:

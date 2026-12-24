@@ -174,6 +174,7 @@ What an element *means* is there too:
 table.uri  # the term from `means:`, or None
 table.mappings.close  # from `means: {close: …}`; also exact, related, …
 table.unbound  # why there is none: PENDING for `wanted`, TECHNICAL, …
+table.wanted  # what the term it asks for should mean
 column.unit_of_measure  # every part of `unit`; column.unit is its label
 model.enum("TransportModeCode")  # a code list, and the meaning of each code
 model.expand("acmeo:Shipment")  # the IRI in full

@@ -65,15 +65,15 @@ table files*, has the reasoning.
 | `project/` | ~8190 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**22,262 lines of source**: 15,147 of code, 3,116 of docstrings, 1,065 of
-comment, 2,934 blank. The prose share is deliberate and is house style —
+**22,273 lines of source**: 15,146 of code, 3,119 of docstrings, 1,069 of
+comment, 2,939 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 826 tests in
-13,379 lines.
+checks and the reference page are all made from it. And 827 tests in
+13,411 lines.
 
 ### The five seams
 
@@ -224,6 +224,15 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — a request in its own words.** `bindings.json` listed the terms a
+project wants, but with the column's description: what this column holds, and
+not what the term should mean. It now carries the text of `means: {wanted: …}`,
+and the description only where there is none. The manifest's format is the same,
+because `wanted`'s `description` was always the request: termloom's Review room
+starts a term's definition with it. `Table.wanted` and `Column.wanted` have the
+text in the snapshot, so the site no longer goes back to the file for it.
+*`test_a_request_goes_to_the_vocabulary_in_its_own_words`*
 
 **0.5 — table files.** The largest break so far. A model is a folder with one
 short YAML file per table, in Kimball's words, and no longer a LinkML schema.
@@ -1008,11 +1017,6 @@ table removed from the model is caught; one left by a generator since
 removed still needs a manifest of what the last run wrote, which `write`
 could keep and prune against. Neither is worth building before the case
 that needs it.
-
-**Send wanted terms to the vocabulary.** `means: {wanted: …}` says what a
-vocabulary lacks. The site lists those, and `bindings.json` names the columns,
-but with the column's description rather than the text of the request. Carry
-that text, in a form termloom can turn into a proposal.
 
 **Exports to where models are used.** dbt (sources, models and tests) and the
 Open Data Contract Standard, each from the snapshot, each with the project's own

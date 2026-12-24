@@ -205,6 +205,38 @@ def test_the_vocabulary_says_how_a_term_is_bound() -> None:
     country = party.column("country_code")
     assert country is not None
     assert country.unbound == UnboundReason.PENDING
+    assert country.wanted == "The country a party is established in"
+    assert party.wanted is None
+
+
+def test_a_request_goes_to_the_vocabulary_in_its_own_words(
+    project: pathlib.Path,
+) -> None:
+    """What the term should mean, not what this one column holds."""
+
+    def wanted() -> dict[str, str]:
+        text = api.generate(api.load(project)).artifacts["bindings.json"]
+        return {
+            w.get("column") or w["table"]: w["description"]
+            for w in json.loads(text)["wanted"]
+        }
+
+    place = "mart.dim_party.country_code"
+    assert wanted()[place] == "The country a party is established in"
+    party = "tables/shared/party.yaml"
+    # A table asks as a column does, and its text may run over lines.
+    change(
+        project,
+        party,
+        "means: acmeo:Party",
+        "means:\n  wanted: >-\n    A person or company\n    Acme deals with",
+    )
+    assert wanted()["mart.dim_party"] == "A person or company Acme deals with"
+    # The column has a description of its own, and keeps it.
+    text = api.generate(api.load(project)).artifacts["bindings.json"]
+    tables = {t["name"]: t for t in json.loads(text)["tables"]}
+    columns = {c["name"]: c for c in tables["mart.dim_party"]["columns"]}
+    assert columns["country_code"]["description"].endswith("alpha-2.")
 
 
 def test_a_field_file_is_an_extension() -> None:
