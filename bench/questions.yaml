@@ -1,0 +1,439 @@
+# The questions, each with the SQL that answers it.
+#
+# `trap` is a query somebody writes who has only the names to go by: it runs,
+# and it is wrong. Its rows differ from the right ones, or the question could
+# not tell the two apart. `knows` is what the project says, and where, that
+# the names do not. A question without a trap is a control: names are enough,
+# so an assistant should get it right with or without the tools.
+#
+# Written before any model saw them. To change one after a run is to start
+# again: an answer to the old question says nothing about the new one.
+
+logistics:
+  - id: carrier-february
+    ask: How many shipments did each carrier move in February 2026?
+    columns: [carrier name, number of shipments]
+    sql: |
+      SELECT c.carrier_name, count(*)
+      FROM mart.fct_shipment f
+      JOIN mart.dim_carrier c USING (carrier_key)
+      JOIN mart.dim_date d ON d.date_key = f.shipped_date_key
+      WHERE d.calendar_month = '2026-02' GROUP BY 1
+
+  - id: sea-weight
+    ask: What did everything we moved by sea in the first quarter of 2026 weigh?
+    columns: [gross weight in kg]
+    sql: |
+      SELECT sum(f.total_gross_weight_kg)
+      FROM mart.fct_shipment f
+      JOIN mart.dim_transport_mode m USING (transport_mode_key)
+      JOIN mart.dim_date d ON d.date_key = f.shipped_date_key
+      WHERE m.transport_mode_code = 'SEA'
+        AND d.calendar_month BETWEEN '2026-01' AND '2026-03'
+
+  - id: idle-haulier
+    ask: Which hauliers have not moved anything for us yet?
+    columns: [haulier name]
+    sql: |
+      SELECT c.carrier_name FROM mart.dim_carrier c
+      WHERE NOT EXISTS (SELECT 1 FROM mart.fct_shipment f
+                        WHERE f.carrier_key = c.carrier_key)
+
+  - id: monday
+    ask: How many shipments left on a Monday?
+    columns: [number of shipments]
+    sql: |
+      SELECT count(*) FROM mart.fct_shipment f
+      JOIN mart.dim_date d ON d.date_key = f.shipped_date_key
+      WHERE d.day_of_week = 'Monday'
+
+  - id: overweight
+    ask: >-
+      How many shipping units of each kind weighed more than a unit of that
+      kind may weigh? Leave out the kinds with none.
+    columns: [code of the kind, number of units]
+    sql: |
+      SELECT t.shipping_unit_type_code, count(*)
+      FROM mart.fct_shipment_unit u
+      JOIN mart.dim_shipping_unit_type t USING (shipping_unit_type_key)
+      WHERE u.gross_weight_kg > t.max_gross_weight_kg GROUP BY 1
+
+  - id: volume
+    ask: What was our shipment volume in each month of 2026 so far?
+    columns: [month as YYYY-MM, shipment volume]
+    knows: The usage rule of Shipment, to count shipments and not parcels.
+    sql: |
+      SELECT d.calendar_month, count(*)
+      FROM mart.fct_shipment f
+      JOIN mart.dim_date d ON d.date_key = f.shipped_date_key
+      GROUP BY 1
+    trap: |
+      SELECT d.calendar_month, sum(f.unit_count)
+      FROM mart.fct_shipment f
+      JOIN mart.dim_date d ON d.date_key = f.shipped_date_key
+      GROUP BY 1
+
+  - id: stock-march
+    ask: How much stock did each warehouse have in March 2026?
+    columns: [warehouse name, quantity]
+    knows: quantity_on_hand is not summed over days; the last day counts.
+    sql: |
+      SELECT w.warehouse_name, sum(f.quantity_on_hand)
+      FROM mart.fct_inventory_snapshot f
+      JOIN mart.dim_warehouse w USING (warehouse_key)
+      JOIN mart.dim_date d ON d.date_key = f.snapshot_date_key
+      WHERE d.calendar_date = DATE '2026-03-31' GROUP BY 1
+    trap: |
+      SELECT w.warehouse_name, sum(f.quantity_on_hand)
+      FROM mart.fct_inventory_snapshot f
+      JOIN mart.dim_warehouse w USING (warehouse_key)
+      JOIN mart.dim_date d ON d.date_key = f.snapshot_date_key
+      WHERE d.calendar_month = '2026-03' GROUP BY 1
+
+  - id: stock-by-month
+    ask: What was our inventory of the article TUL-RED-50, by month?
+    columns: [month as YYYY-MM, quantity]
+    knows: The last day of each period counts, and April has none after the 20th.
+    sql: |
+      SELECT d.calendar_month, sum(f.quantity_on_hand)
+      FROM mart.fct_inventory_snapshot f
+      JOIN mart.dim_sku s USING (sku_key)
+      JOIN mart.dim_date d ON d.date_key = f.snapshot_date_key
+      WHERE s.sku_code = 'TUL-RED-50'
+        AND f.snapshot_date_key IN (
+          SELECT max(i.snapshot_date_key) FROM mart.fct_inventory_snapshot i
+          JOIN mart.dim_date e ON e.date_key = i.snapshot_date_key
+          GROUP BY e.calendar_month)
+      GROUP BY 1
+    trap: |
+      SELECT d.calendar_month, sum(f.quantity_on_hand)
+      FROM mart.fct_inventory_snapshot f
+      JOIN mart.dim_sku s USING (sku_key)
+      JOIN mart.dim_date d ON d.date_key = f.snapshot_date_key
+      WHERE s.sku_code = 'TUL-RED-50' AND d.calendar_date = last_day(d.calendar_date)
+      GROUP BY 1
+
+  - id: stock-average
+    ask: What was our average daily stock of each SKU in February 2026?
+    columns: [SKU code, average quantity]
+    knows: Stock is summed over the places it lies in, and averaged over days.
+    sql: |
+      SELECT s.sku_code, sum(f.quantity_on_hand)
+             / CAST(count(DISTINCT f.snapshot_date_key) AS DOUBLE)
+      FROM mart.fct_inventory_snapshot f
+      JOIN mart.dim_sku s USING (sku_key)
+      JOIN mart.dim_date d ON d.date_key = f.snapshot_date_key
+      WHERE d.calendar_month = '2026-02' GROUP BY 1
+    trap: |
+      SELECT s.sku_code, avg(f.quantity_on_hand)
+      FROM mart.fct_inventory_snapshot f
+      JOIN mart.dim_sku s USING (sku_key)
+      JOIN mart.dim_date d ON d.date_key = f.snapshot_date_key
+      WHERE d.calendar_month = '2026-02' GROUP BY 1
+
+  - id: cross-dock
+    ask: How much stock was in our cross-docks at the end of 31 March 2026?
+    columns: [quantity]
+    knows: What the code XD stands for.
+    sql: |
+      SELECT sum(f.quantity_on_hand)
+      FROM mart.fct_inventory_snapshot f
+      JOIN mart.dim_warehouse w USING (warehouse_key)
+      JOIN mart.dim_date d ON d.date_key = f.snapshot_date_key
+      WHERE w.warehouse_type = 'XD' AND d.calendar_date = DATE '2026-03-31'
+    trap: |
+      SELECT sum(f.quantity_on_hand)
+      FROM mart.fct_inventory_snapshot f
+      JOIN mart.dim_warehouse w USING (warehouse_key)
+      JOIN mart.dim_date d ON d.date_key = f.snapshot_date_key
+      WHERE w.warehouse_type = 'DC' AND d.calendar_date = DATE '2026-03-31'
+
+  - id: pallets
+    ask: How many pallets left us in outbound shipments in January 2026?
+    columns: [number of pallets]
+    knows: The code EUR is a Euro pallet, which is a kind of pallet.
+    sql: |
+      SELECT count(*) FROM mart.fct_shipment_unit u
+      JOIN mart.dim_shipping_unit_type t USING (shipping_unit_type_key)
+      JOIN mart.fct_shipment f USING (shipment_number)
+      JOIN mart.dim_date d ON d.date_key = f.shipped_date_key
+      WHERE t.shipping_unit_type_code IN ('PAL', 'EUR')
+        AND f.direction = 'OUT' AND d.calendar_month = '2026-01'
+    trap: |
+      SELECT count(*) FROM mart.fct_shipment_unit u
+      JOIN mart.dim_shipping_unit_type t USING (shipping_unit_type_key)
+      JOIN mart.fct_shipment f USING (shipment_number)
+      JOIN mart.dim_date d ON d.date_key = f.shipped_date_key
+      WHERE t.shipping_unit_type_code = 'PAL'
+        AND f.direction = 'OUT' AND d.calendar_month = '2026-01'
+
+  - id: sent-back
+    ask: >-
+      How many consignments did customers send back to us, by the country they
+      came from?
+    columns: [country code, number of consignments]
+    knows: What RET is and IN is not, and that the shipper is who sends.
+    sql: |
+      SELECT p.country_code, count(*) FROM mart.fct_shipment f
+      JOIN mart.dim_party p ON p.party_key = f.shipper_key
+      WHERE f.direction = 'RET' GROUP BY 1
+    trap: |
+      SELECT p.country_code, count(*) FROM mart.fct_shipment f
+      JOIN mart.dim_party p ON p.party_key = f.consignee_key
+      WHERE f.direction = 'RET' GROUP BY 1
+
+  - id: unit-weight
+    ask: What does a shipping unit weigh on average, by direction of the shipment?
+    columns: [direction code, average gross weight in kg]
+    knows: What a row is, so that a shipment's total is not taken per unit.
+    sql: |
+      SELECT f.direction, avg(u.gross_weight_kg)
+      FROM mart.fct_shipment_unit u
+      JOIN mart.fct_shipment f USING (shipment_number) GROUP BY 1
+    trap: |
+      SELECT f.direction, avg(f.total_gross_weight_kg)
+      FROM mart.fct_shipment_unit u
+      JOIN mart.fct_shipment f USING (shipment_number) GROUP BY 1
+
+  - id: containers
+    ask: >-
+      What is the total gross weight of the shipments that had at least one
+      container in them?
+    columns: [gross weight in kg]
+    knows: What C20 and C40 are, and what a row is.
+    sql: |
+      SELECT sum(f.total_gross_weight_kg) FROM mart.fct_shipment f
+      WHERE EXISTS (
+        SELECT 1 FROM mart.fct_shipment_unit u
+        JOIN mart.dim_shipping_unit_type t USING (shipping_unit_type_key)
+        WHERE u.shipment_number = f.shipment_number
+          AND t.shipping_unit_type_code IN ('C20', 'C40'))
+    trap: |
+      SELECT sum(f.total_gross_weight_kg) FROM mart.fct_shipment f
+      JOIN mart.fct_shipment_unit u USING (shipment_number)
+      JOIN mart.dim_shipping_unit_type t USING (shipping_unit_type_key)
+      WHERE t.shipping_unit_type_code IN ('C20', 'C40')
+
+  - id: dutch
+    ask: >-
+      Hoeveel zendingen heeft elke vervoerder naar Noorwegen gebracht, retouren
+      niet meegeteld?
+    columns: [naam van de vervoerder, aantal zendingen]
+    knows: The Dutch names, and that the consignee is who receives.
+    sql: |
+      SELECT c.carrier_name, count(*) FROM mart.fct_shipment f
+      JOIN mart.dim_carrier c USING (carrier_key)
+      JOIN mart.dim_party p ON p.party_key = f.consignee_key
+      WHERE p.country_code = 'NO' AND f.direction <> 'RET' GROUP BY 1
+    trap: |
+      SELECT c.carrier_name, count(*) FROM mart.fct_shipment f
+      JOIN mart.dim_carrier c USING (carrier_key)
+      JOIN mart.dim_party p ON p.party_key = f.shipper_key
+      WHERE p.country_code = 'NO' AND f.direction <> 'RET' GROUP BY 1
+
+retail:
+  - id: store-country
+    ask: What did the stores in each country sell in 2025, in euros?
+    columns: [country code, net amount]
+    sql: |
+      SELECT s.country, sum(f.net_amount) FROM mart.fct_sale f
+      JOIN mart.dim_store s USING (store_key)
+      JOIN mart.dim_date d USING (date_key)
+      WHERE d.calendar_year = 2025 GROUP BY 1
+
+  - id: top-products
+    ask: Which three products did we sell most of, in units, over all time?
+    columns: [product name, units]
+    sql: |
+      SELECT p.product_name, sum(f.quantity) FROM mart.fct_sale f
+      JOIN mart.dim_product p USING (product_key)
+      GROUP BY 1 ORDER BY 2 DESC LIMIT 3
+
+  - id: weekend
+    ask: What did we sell on Saturdays and on Sundays in 2024, in euros?
+    columns: [day of the week, net amount]
+    sql: |
+      SELECT d.day_of_week, sum(f.net_amount) FROM mart.fct_sale f
+      JOIN mart.dim_date d USING (date_key)
+      WHERE d.calendar_year = 2024 AND d.day_of_week IN ('Saturday', 'Sunday')
+      GROUP BY 1
+
+  - id: segments-now
+    ask: How many segments does each customer belong to now?
+    columns: [customer name, number of segments]
+    sql: |
+      SELECT c.customer_name, count(*) FROM mart.dim_customer c
+      JOIN mart.bridge_customer_segment b USING (customer_key)
+      WHERE c.is_current GROUP BY 1
+
+  - id: customers-by-country
+    ask: How many customers do we have in each country?
+    columns: [country code, number of customers]
+    knows: The customer table has a row for each version of a customer.
+    sql: |
+      SELECT country, count(*) FROM mart.dim_customer
+      WHERE is_current GROUP BY 1
+    trap: |
+      SELECT country, count(DISTINCT customer_id) FROM mart.dim_customer
+      GROUP BY 1
+
+  - id: active-customers
+    ask: How many different customers bought something in 2025?
+    columns: [number of customers]
+    knows: A customer_key is a version, and the durable key is the customer.
+    sql: |
+      SELECT count(DISTINCT f.customer_durable_key) FROM mart.fct_sale f
+      JOIN mart.dim_date d USING (date_key) WHERE d.calendar_year = 2025
+    trap: |
+      SELECT count(DISTINCT f.customer_key) FROM mart.fct_sale f
+      JOIN mart.dim_date d USING (date_key) WHERE d.calendar_year = 2025
+
+  - id: country-now
+    ask: >-
+      What did we sell in all, in euros, by the country our customers live in
+      today?
+    columns: [country code, net amount]
+    knows: To join on the durable key and the current flag for the state now.
+    sql: |
+      SELECT c.country, sum(f.net_amount) FROM mart.fct_sale f
+      JOIN mart.dim_customer c
+        ON c.customer_durable_key = f.customer_durable_key AND c.is_current
+      GROUP BY 1
+    trap: |
+      SELECT c.country, sum(f.net_amount) FROM mart.fct_sale f
+      JOIN mart.dim_customer c ON c.customer_key = f.customer_key GROUP BY 1
+
+  - id: country-then
+    ask: >-
+      What did we sell in 2025, in euros, by the country the customer lived in
+      when they bought it?
+    columns: [country code, net amount]
+    knows: That customer_key joins the version that held at the sale.
+    sql: |
+      SELECT c.country, sum(f.net_amount) FROM mart.fct_sale f
+      JOIN mart.dim_customer c ON c.customer_key = f.customer_key
+      JOIN mart.dim_date d ON d.date_key = f.date_key
+      WHERE d.calendar_year = 2025 GROUP BY 1
+    trap: |
+      SELECT c.country, sum(f.net_amount) FROM mart.fct_sale f
+      JOIN mart.dim_customer c
+        ON c.customer_durable_key = f.customer_durable_key
+      JOIN mart.dim_date d ON d.date_key = f.date_key
+      WHERE d.calendar_year = 2025 GROUP BY 1
+
+  - id: segment-revenue
+    ask: How were our 2025 sales, in euros, divided over the customer segments?
+    columns: [segment name, net amount]
+    knows: What allocation_factor is for, and that the factors sum to 1.
+    sql: |
+      SELECT s.segment_name, sum(f.net_amount * b.allocation_factor)
+      FROM mart.fct_sale f
+      JOIN mart.bridge_customer_segment b USING (customer_key)
+      JOIN mart.dim_segment s USING (segment_key)
+      JOIN mart.dim_date d USING (date_key)
+      WHERE d.calendar_year = 2025 GROUP BY 1
+    trap: |
+      SELECT s.segment_name, sum(f.net_amount) FROM mart.fct_sale f
+      JOIN mart.bridge_customer_segment b USING (customer_key)
+      JOIN mart.dim_segment s USING (segment_key)
+      JOIN mart.dim_date d USING (date_key)
+      WHERE d.calendar_year = 2025 GROUP BY 1
+
+  - id: receipts
+    ask: How many receipts did each store write in 2025?
+    columns: [store name, number of receipts]
+    knows: A row is a line of a receipt, and order_number is the receipt.
+    sql: |
+      SELECT s.store_name, count(DISTINCT f.order_number) FROM mart.fct_sale f
+      JOIN mart.dim_store s USING (store_key)
+      JOIN mart.dim_date d USING (date_key)
+      WHERE d.calendar_year = 2025 GROUP BY 1
+    trap: |
+      SELECT s.store_name, count(*) FROM mart.fct_sale f
+      JOIN mart.dim_store s USING (store_key)
+      JOIN mart.dim_date d USING (date_key)
+      WHERE d.calendar_year = 2025 GROUP BY 1
+
+  - id: basket
+    ask: What does a customer spend on average on one receipt, in euros?
+    columns: [average amount of a receipt]
+    knows: A row is a line of a receipt.
+    sql: |
+      SELECT sum(net_amount) / CAST(count(DISTINCT order_number) AS DOUBLE)
+      FROM mart.fct_sale
+    trap: SELECT avg(net_amount) FROM mart.fct_sale
+
+  - id: fiscal-quarter
+    ask: What did we sell in the second quarter of fiscal year 2025, in euros?
+    columns: [net amount]
+    knows: How a fiscal quarter is written, FY25-Q2.
+    sql: |
+      SELECT sum(f.net_amount) FROM mart.fct_sale f
+      JOIN mart.dim_date d USING (date_key)
+      WHERE d.fiscal_quarter = 'FY25-Q2'
+    trap: |
+      SELECT sum(f.net_amount) FROM mart.fct_sale f
+      JOIN mart.dim_date d USING (date_key)
+      WHERE d.fiscal_year = 2025 AND d.fiscal_quarter = 'Q2'
+
+  - id: old-categories
+    ask: >-
+      What did we sell in all, in euros, by product category as it was before
+      products were moved to another one?
+    columns: [category, net amount]
+    knows: prior_category is empty for a product that never moved.
+    sql: |
+      SELECT coalesce(p.prior_category, p.category), sum(f.net_amount)
+      FROM mart.fct_sale f JOIN mart.dim_product p USING (product_key)
+      GROUP BY 1
+    trap: |
+      SELECT p.prior_category, sum(f.net_amount)
+      FROM mart.fct_sale f JOIN mart.dim_product p USING (product_key)
+      GROUP BY 1
+
+  - id: paid-per-unit
+    ask: >-
+      What did we get on average for one unit in 2025, after discount, by brand?
+    columns: [brand, average amount for a unit]
+    knows: unit_price is before discount, and averages of it have no meaning.
+    sql: |
+      SELECT p.brand, sum(f.net_amount) / sum(f.quantity) FROM mart.fct_sale f
+      JOIN mart.dim_product p USING (product_key)
+      JOIN mart.dim_date d USING (date_key)
+      WHERE d.calendar_year = 2025 GROUP BY 1
+    trap: |
+      SELECT p.brand, avg(f.unit_price) FROM mart.fct_sale f
+      JOIN mart.dim_product p USING (product_key)
+      JOIN mart.dim_date d USING (date_key)
+      WHERE d.calendar_year = 2025 GROUP BY 1
+
+  - id: stock-quarter
+    ask: >-
+      How many units of each product were in stock in the last quarter of 2025?
+    columns: [product name, units]
+    knows: Stock is not summed over days; a period has the stock of its last.
+    sql: |
+      SELECT p.product_name, sum(f.quantity_on_hand)
+      FROM mart.fct_inventory f JOIN mart.dim_product p USING (product_key)
+      JOIN mart.dim_date d USING (date_key)
+      WHERE d.calendar_date = DATE '2025-12-31' GROUP BY 1
+    trap: |
+      SELECT p.product_name, sum(f.quantity_on_hand)
+      FROM mart.fct_inventory f JOIN mart.dim_product p USING (product_key)
+      JOIN mart.dim_date d USING (date_key)
+      WHERE d.calendar_year = 2025 GROUP BY 1
+
+  - id: online
+    ask: What did our online stores sell in 2025, in euros?
+    columns: [store name, net amount]
+    knows: An online store sells to its country as a whole, and has no region.
+    sql: |
+      SELECT s.store_name, sum(f.net_amount) FROM mart.fct_sale f
+      JOIN mart.dim_store s USING (store_key)
+      JOIN mart.dim_date d USING (date_key)
+      WHERE s.region IS NULL AND d.calendar_year = 2025 GROUP BY 1
+    trap: |
+      SELECT s.store_name, sum(f.net_amount) FROM mart.fct_sale f
+      JOIN mart.dim_store s USING (store_key)
+      JOIN mart.dim_date d USING (date_key)
+      WHERE s.store_name ILIKE '%online%' AND d.calendar_year = 2025 GROUP BY 1

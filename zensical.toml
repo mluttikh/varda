@@ -28,6 +28,7 @@ nav = [
     { "Table files" = "table-files.md" },
     { "Linking to a vocabulary" = "binding.md" },
     { "Publish the site" = "publishing.md" },
+    { "Give AI assistants the tables" = "agents.md" },
     { "Extending varda" = "extending.md" },
     { "From 0.4 to 0.5" = "migrating.md" },
   ] },

@@ -12,6 +12,9 @@ dist/
 out/
 *.DS_Store
 
+# What a model answered to the questions of bench/.
+bench/results/
+
 # Written by scripts/gen_reference.py at build time.
 docs/reference/
 site/

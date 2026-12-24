@@ -336,6 +336,7 @@ failed, `2` the invocation was wrong.
 - [Fields](reference/fields.md) — every word a file can say
 - [Linking to a vocabulary](binding.md) — what the tables mean, and code lists
   from the vocabulary's terms
+- [Give AI assistants the tables](agents.md) — so they write SQL that is right
 - [Extending](extending.md) — fields, rules and generators for several projects
 
 Three examples ship with the source. `examples/retail` is a flat star that

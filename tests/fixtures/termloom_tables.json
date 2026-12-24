@@ -1,0 +1,585 @@
+[
+ {
+  "tool": "list_tables",
+  "arguments": {},
+  "answer": {
+   "tables": [
+    {
+     "source": "logistics-mart",
+     "version": "logistics",
+     "table": "mart.dim_carrier",
+     "title": "Carrier",
+     "role": "dimension",
+     "row_is": {
+      "iri": "https://example.org/acme/def/ontology/Carrier",
+      "name": "Carrier"
+     },
+     "description": "A transport company that moves shipments for Acme.",
+     "columns": 3
+    },
+    {
+     "source": "logistics-mart",
+     "version": "logistics",
+     "table": "mart.dim_date",
+     "title": "Date",
+     "role": "dimension",
+     "description": "The calendar, one row per day.",
+     "columns": 5
+    },
+    {
+     "source": "logistics-mart",
+     "version": "logistics",
+     "table": "mart.dim_party",
+     "title": "Party",
+     "role": "dimension",
+     "row_is": {
+      "iri": "https://example.org/acme/def/ontology/Party",
+      "name": "Party"
+     },
+     "description": "A person or organisation that sends or receives shipments.",
+     "columns": 4
+    },
+    {
+     "source": "logistics-mart",
+     "version": "logistics",
+     "table": "mart.dim_shipping_unit_type",
+     "title": "Shipping unit type",
+     "role": "dimension",
+     "description": "The kind of physical unit goods travel in.",
+     "columns": 3
+    },
+    {
+     "source": "logistics-mart",
+     "version": "logistics",
+     "table": "mart.dim_sku",
+     "title": "SKU",
+     "role": "dimension",
+     "description": "A product as Acme stocks it.",
+     "columns": 3
+    },
+    {
+     "source": "logistics-mart",
+     "version": "logistics",
+     "table": "mart.dim_storage_location",
+     "title": "Storage location",
+     "role": "dimension",
+     "description": "A place in a warehouse where stock is kept.",
+     "columns": 3
+    },
+    {
+     "source": "logistics-mart",
+     "version": "logistics",
+     "table": "mart.dim_transport_mode",
+     "title": "Transport mode",
+     "role": "dimension",
+     "row_is": {
+      "iri": "https://example.org/acme/def/ontology/TransportMode",
+      "name": "Transport mode"
+     },
+     "description": "The means by which a shipment is moved.",
+     "columns": 3
+    },
+    {
+     "source": "logistics-mart",
+     "version": "logistics",
+     "table": "mart.dim_warehouse",
+     "title": "Warehouse",
+     "role": "dimension",
+     "description": "A building where Acme stores and handles goods.",
+     "columns": 4
+    },
+    {
+     "source": "logistics-mart",
+     "version": "logistics",
+     "table": "mart.fct_inventory_snapshot",
+     "title": "Stock per day",
+     "role": "fact",
+     "description": "Stock of each SKU in each storage location, at the close of each day.",
+     "columns": 5
+    },
+    {
+     "source": "logistics-mart",
+     "version": "logistics",
+     "table": "mart.fct_shipment",
+     "title": "Shipment",
+     "role": "fact",
+     "row_is": {
+      "iri": "https://example.org/acme/def/ontology/Shipment",
+      "name": "Shipment"
+     },
+     "description": "A shipment handed to a carrier.",
+     "columns": 10
+    },
+    {
+     "source": "logistics-mart",
+     "version": "logistics",
+     "table": "mart.fct_shipment_unit",
+     "title": "Shipment unit",
+     "role": "fact",
+     "row_is": {
+      "iri": "https://example.org/acme/def/ontology/ShippingUnit",
+      "name": "Shipping unit"
+     },
+     "description": "A physical unit (pallet, container, parcel) in a shipment.",
+     "columns": 4
+    }
+   ]
+  }
+ },
+ {
+  "tool": "get_table",
+  "arguments": {
+   "table": "mart.dim_shipping_unit_type"
+  },
+  "answer": {
+   "source": "logistics-mart",
+   "version": "logistics",
+   "name": "mart.dim_shipping_unit_type",
+   "title": "Shipping unit type",
+   "role": "dimension",
+   "description": "The kind of physical unit goods travel in.",
+   "owner": "Transport",
+   "page": "https://mluttikh.github.io/acme-logistics-mart-demo/tables/shipping-unit-type.html",
+   "about": [
+    {
+     "match": "exact",
+     "iri": "https://example.org/acme/def/shipping-unit",
+     "name": "Shipping unit"
+    }
+   ],
+   "columns": [
+    {
+     "name": "shipping_unit_type_key",
+     "type": "integer",
+     "required": true,
+     "role": "surrogate_key"
+    },
+    {
+     "name": "shipping_unit_type_code",
+     "type": "string",
+     "required": true,
+     "role": "natural_key",
+     "codes": {
+      "kinds_of": {
+       "iri": "https://example.org/acme/def/shipping-unit",
+       "name": "Shipping unit"
+      },
+      "values": [
+       {
+        "code": "PAL",
+        "means": {
+         "iri": "https://example.org/acme/def/pallet",
+         "name": "Pallet"
+        },
+        "title": "Pallet"
+       },
+       {
+        "code": "EUR",
+        "means": {
+         "iri": "https://example.org/acme/def/euro-pallet",
+         "name": "Euro pallet"
+        },
+        "title": "Euro pallet"
+       },
+       {
+        "code": "C20",
+        "means": {
+         "iri": "https://example.org/acme/def/twenty-foot-container",
+         "name": "Twenty-foot container"
+        },
+        "title": "Twenty-foot container"
+       },
+       {
+        "code": "C40",
+        "means": {
+         "iri": "https://example.org/acme/def/forty-foot-container",
+         "name": "Forty-foot container"
+        },
+        "title": "Forty-foot container"
+       },
+       {
+        "code": "PCL",
+        "means": {
+         "iri": "https://example.org/acme/def/parcel",
+         "name": "Parcel"
+        },
+        "title": "Parcel"
+       }
+      ]
+     }
+    },
+    {
+     "name": "max_gross_weight_kg",
+     "type": "decimal",
+     "required": false,
+     "role": "attribute",
+     "description": "The most a unit of this kind may weigh, goods included.",
+     "unit": "kg"
+    }
+   ]
+  }
+ },
+ {
+  "tool": "get_table",
+  "arguments": {
+   "table": "mart.dim_transport_mode"
+  },
+  "answer": {
+   "source": "logistics-mart",
+   "version": "logistics",
+   "name": "mart.dim_transport_mode",
+   "title": "Transport mode",
+   "role": "dimension",
+   "description": "The means by which a shipment is moved.",
+   "owner": "Transport",
+   "page": "https://mluttikh.github.io/acme-logistics-mart-demo/tables/transport-mode.html",
+   "is": {
+    "iri": "https://example.org/acme/def/ontology/TransportMode",
+    "name": "Transport mode",
+    "status": "draft"
+   },
+   "columns": [
+    {
+     "name": "transport_mode_key",
+     "type": "integer",
+     "required": true,
+     "role": "surrogate_key"
+    },
+    {
+     "name": "transport_mode_code",
+     "type": "string",
+     "required": true,
+     "role": "natural_key",
+     "is": {
+      "iri": "http://purl.org/dc/terms/type",
+      "name": "http://purl.org/dc/terms/type"
+     },
+     "codes": {
+      "kinds_of": {
+       "iri": "https://example.org/acme/def/transport-mode",
+       "name": "Transport mode"
+      },
+      "values": [
+       {
+        "code": "ROAD",
+        "means": {
+         "iri": "https://example.org/acme/def/road-transport",
+         "name": "Road transport"
+        },
+        "title": "Road"
+       },
+       {
+        "code": "RAIL",
+        "means": {
+         "iri": "https://example.org/acme/def/rail-transport",
+         "name": "Rail transport",
+         "status": "draft"
+        },
+        "title": "Rail"
+       },
+       {
+        "code": "SEA",
+        "means": {
+         "iri": "https://example.org/acme/def/sea-transport",
+         "name": "Sea transport"
+        },
+        "title": "Sea"
+       },
+       {
+        "code": "AIR",
+        "means": {
+         "iri": "https://example.org/acme/def/air-transport",
+         "name": "Air transport"
+        },
+        "title": "Air"
+       }
+      ]
+     }
+    },
+    {
+     "name": "transport_mode_name",
+     "type": "string",
+     "required": true,
+     "role": "attribute",
+     "is": {
+      "iri": "http://www.w3.org/2000/01/rdf-schema#label",
+      "name": "label"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "tool": "get_table",
+  "arguments": {
+   "table": "mart.fct_inventory_snapshot"
+  },
+  "answer": {
+   "source": "logistics-mart",
+   "version": "logistics",
+   "name": "mart.fct_inventory_snapshot",
+   "title": "Stock per day",
+   "role": "fact",
+   "description": "Stock of each SKU in each storage location, at the close of each day.",
+   "owner": "Warehousing",
+   "grain": [
+    "snapshot_date_key",
+    "warehouse_key",
+    "storage_location_key",
+    "sku_key"
+   ],
+   "page": "https://mluttikh.github.io/acme-logistics-mart-demo/tables/inventory-snapshot.html",
+   "about": [
+    {
+     "match": "close",
+     "iri": "https://example.org/acme/def/inventory",
+     "name": "Inventory"
+    }
+   ],
+   "columns": [
+    {
+     "name": "snapshot_date_key",
+     "type": "integer",
+     "required": true,
+     "role": "foreign_key",
+     "joins": "mart.dim_date",
+     "on": "date_key"
+    },
+    {
+     "name": "warehouse_key",
+     "type": "integer",
+     "required": true,
+     "role": "foreign_key",
+     "joins": "mart.dim_warehouse",
+     "on": "warehouse_key"
+    },
+    {
+     "name": "storage_location_key",
+     "type": "integer",
+     "required": true,
+     "role": "foreign_key",
+     "joins": "mart.dim_storage_location",
+     "on": "storage_location_key"
+    },
+    {
+     "name": "sku_key",
+     "type": "integer",
+     "required": true,
+     "role": "foreign_key",
+     "joins": "mart.dim_sku",
+     "on": "sku_key"
+    },
+    {
+     "name": "quantity_on_hand",
+     "type": "integer",
+     "required": true,
+     "role": "measure",
+     "description": "Units in stock at close of business.",
+     "unit": "pieces",
+     "additivity": "semi_additive",
+     "not_summed_over": [
+      "snapshot_date_key"
+     ],
+     "unbound": "pending"
+    }
+   ]
+  }
+ },
+ {
+  "tool": "get_table",
+  "arguments": {
+   "table": "mart.fct_shipment"
+  },
+  "answer": {
+   "source": "logistics-mart",
+   "version": "logistics",
+   "name": "mart.fct_shipment",
+   "title": "Shipment",
+   "role": "fact",
+   "description": "A shipment handed to a carrier.",
+   "owner": "Transport",
+   "grain": [
+    "shipment_number"
+   ],
+   "page": "https://mluttikh.github.io/acme-logistics-mart-demo/tables/shipment.html",
+   "is": {
+    "iri": "https://example.org/acme/def/ontology/Shipment",
+    "name": "Shipment"
+   },
+   "columns": [
+    {
+     "name": "shipped_date_key",
+     "type": "integer",
+     "required": true,
+     "role": "foreign_key",
+     "joins": "mart.dim_date",
+     "on": "date_key",
+     "is": {
+      "iri": "https://example.org/acme/def/ontology/shippedOn",
+      "name": "shipped on",
+      "status": "draft"
+     }
+    },
+    {
+     "name": "shipper_key",
+     "type": "integer",
+     "required": true,
+     "role": "foreign_key",
+     "joins": "mart.dim_party",
+     "on": "party_key",
+     "is": {
+      "iri": "https://example.org/acme/def/ontology/hasShipper",
+      "name": "has shipper"
+     },
+     "relationship": {
+      "shape": "many-to-one",
+      "words": "Each Shipment links to exactly one Shipper; each Shipper is linked from any number of Shipments."
+     }
+    },
+    {
+     "name": "consignee_key",
+     "type": "integer",
+     "required": true,
+     "role": "foreign_key",
+     "joins": "mart.dim_party",
+     "on": "party_key",
+     "is": {
+      "iri": "https://example.org/acme/def/ontology/hasConsignee",
+      "name": "has consignee"
+     },
+     "relationship": {
+      "shape": "many-to-one",
+      "words": "Each Shipment links to exactly one Consignee; each Consignee is linked from any number of Shipments."
+     }
+    },
+    {
+     "name": "carrier_key",
+     "type": "integer",
+     "required": true,
+     "role": "foreign_key",
+     "joins": "mart.dim_carrier",
+     "on": "carrier_key",
+     "is": {
+      "iri": "https://example.org/acme/def/ontology/hasCarrier",
+      "name": "has carrier",
+      "status": "draft"
+     },
+     "relationship": {
+      "shape": "many-to-one",
+      "words": "Each Shipment links to at most one Carrier; each Carrier is linked from any number of Shipments."
+     }
+    },
+    {
+     "name": "transport_mode_key",
+     "type": "integer",
+     "required": true,
+     "role": "foreign_key",
+     "joins": "mart.dim_transport_mode",
+     "on": "transport_mode_key",
+     "is": {
+      "iri": "https://example.org/acme/def/ontology/usesTransportMode",
+      "name": "uses transport mode",
+      "status": "draft"
+     },
+     "relationship": {
+      "shape": "many-to-one",
+      "words": "Each Shipment links to at most one Transport mode; each Transport mode is linked from any number of Shipments."
+     }
+    },
+    {
+     "name": "shipment_number",
+     "type": "string",
+     "required": true,
+     "role": "degenerate_dimension",
+     "description": "Acme's number for the shipment.",
+     "is": {
+      "iri": "http://purl.org/dc/terms/identifier",
+      "name": "Identifier"
+     }
+    },
+    {
+     "name": "tracking_number",
+     "type": "string",
+     "required": true,
+     "role": "degenerate_dimension",
+     "description": "The carrier's number, for following the shipment.",
+     "is": {
+      "iri": "https://example.org/acme/def/ontology/trackingNumber",
+      "name": "tracking number"
+     }
+    },
+    {
+     "name": "direction",
+     "type": "string",
+     "required": true,
+     "role": "degenerate_dimension",
+     "description": "Whether the shipment comes in, goes out, or comes back.",
+     "codes": {
+      "kinds_of": {
+       "iri": "https://example.org/acme/def/shipment",
+       "name": "Shipment"
+      },
+      "values": [
+       {
+        "code": "IN",
+        "means": {
+         "iri": "https://example.org/acme/def/inbound-shipment",
+         "name": "Inbound shipment"
+        },
+        "title": "Inbound"
+       },
+       {
+        "code": "OUT",
+        "means": {
+         "iri": "https://example.org/acme/def/outbound-shipment",
+         "name": "Outbound shipment"
+        },
+        "title": "Outbound"
+       },
+       {
+        "code": "RET",
+        "means": {
+         "iri": "https://example.org/acme/def/return-shipment",
+         "name": "Return shipment"
+        },
+        "title": "Return"
+       }
+      ]
+     }
+    },
+    {
+     "name": "unit_count",
+     "type": "integer",
+     "required": true,
+     "role": "measure",
+     "description": "How many shipping units the shipment contains.",
+     "unit": "units",
+     "additivity": "additive",
+     "about": [
+      {
+       "match": "related",
+       "iri": "https://example.org/acme/def/ontology/containsUnit",
+       "name": "contains unit"
+      }
+     ]
+    },
+    {
+     "name": "total_gross_weight_kg",
+     "type": "decimal",
+     "required": true,
+     "role": "measure",
+     "description": "The gross weight of all the shipment's units together.",
+     "unit": "kg",
+     "additivity": "additive",
+     "about": [
+      {
+       "match": "close",
+       "iri": "https://example.org/acme/def/ontology/grossWeight",
+       "name": "gross weight"
+      }
+     ]
+    }
+   ]
+  }
+ }
+]
