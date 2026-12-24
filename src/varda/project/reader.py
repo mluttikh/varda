@@ -57,6 +57,8 @@ from .shared import Lent, Shared
 from .source import Path, Problem, Source
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from varda.ext import Extension
 
 PROJECT = "varda.yaml"
@@ -236,6 +238,18 @@ class Project:
         """The address of its documentation site, ending in ``/``, or ``""``."""
         said = str(self.settings.data.get("site") or "").strip()
         return f"{said.rstrip('/')}/" if ADDRESS.match(said) else ""
+
+    @property
+    def web_editor(self) -> bool:
+        """Whether the editor is on that site too."""
+        return bool(self.settings.data.get("web_editor"))
+
+    @property
+    def sign_in(self) -> str:
+        """The address of the service to sign in to GitHub with, or ``""``."""
+        said = self.settings.data.get("web_editor")
+        found = said.get("sign_in") if isinstance(said, Mapping) else None
+        return str(found or "").strip().rstrip("/")
 
     @property
     def types(self) -> dict[str, dict[str, Any]]:
@@ -568,6 +582,24 @@ def _is(shape: str, value: Any) -> bool:
     return not isinstance(value, (Mapping, list, bool))
 
 
+def _web_editor(said: Any) -> Iterator[Problem]:
+    """Check ``web_editor``: yes or no, or yes with where to sign in."""
+    if isinstance(said, bool):
+        return
+    if not isinstance(said, Mapping) or set(said) != {"sign_in"}:
+        yield Problem(
+            ("web_editor",),
+            "write true or false, or sign_in: below it with the address of "
+            "the service to sign in with",
+        )
+    elif not re.match(r"https://[^\s/]+", str(said["sign_in"]).strip()):
+        yield Problem(
+            ("web_editor", "sign_in"),
+            "write the whole address of the service, as in "
+            "https://sign-in.example.org",
+        )
+
+
 def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
     """Check ``varda.yaml``'s own keys."""
     out = [
@@ -588,8 +620,7 @@ def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
                 "https://data.example.org/",
             )
         )
-    if not isinstance(data.get("web_editor", False), bool):
-        out.append(Problem(("web_editor",), "write true or false"))
+    out += _web_editor(data.get("web_editor", False))
     for name, raw in (data.get("types") or {}).items():
         written = raw.get("type") if isinstance(raw, Mapping) else raw
         found = fields.DATATYPE.fullmatch(str(written))

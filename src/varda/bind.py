@@ -442,6 +442,11 @@ class Digest:
     #: What the ontology's keepers answered to the terms data asked for
     #: (``requests``, since termloom 0.14), as the file holds each.
     requests: tuple[Mapping[str, Any], ...] = ()
+    #: How the editor on that website opens something, by link relation, as
+    #: the file has it (``links``, since termloom 0.14).
+    links: Mapping[str, Any] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     @classmethod
     def load(cls, name: str, path: pathlib.Path) -> Digest:
@@ -502,6 +507,7 @@ class Digest:
             requests=tuple(
                 r for r in raw.get("requests") or [] if isinstance(r, dict)
             ),
+            links=MappingProxyType(dict(ontology.get("links") or {})),
         )
 
     def thing(self, iri: str) -> Mapping[str, Any] | None:

@@ -7,6 +7,9 @@ how to open something in that editor or start something there, with the link
 relations ``edit-form`` and ``create-form`` (RFC 6861). So neither tool knows
 the other's addresses, and neither file has a field for them.
 
+An editor on a website can't send a header. There the files say the same, in
+``links`` (:func:`online`), and what runs on this computer goes before it.
+
 What is pinned remains what counts: this only shows what is newer.
 """
 
@@ -139,8 +142,52 @@ def _own(digest: bind.Digest) -> set[str]:
     return {i for i, e in digest.entities.items() if not e.get("external")}
 
 
+def _place(
+    digest: bind.Digest, links: dict[str, str], source: str
+) -> dict[str, Any]:
+    """Describe a vocabulary with an editor, and how to open things there."""
+    return {
+        "name": digest.name,
+        "title": digest.title,
+        "release": digest.version or "",
+        "open": links.get("edit-form", ""),
+        "new": links.get("create-form", ""),
+        "source": source,
+        "prefixes": sorted(
+            {digest.curie(i).split(":")[0] for i in _own(digest)}
+        ),
+        "terms": [],
+        "requests": [],
+    }
+
+
+def online(project: Project) -> list[dict[str, Any]]:
+    """Describe each vocabulary with an editor on its website, for the form.
+
+    Its digest says so, with addresses within that website only, as they
+    become links.
+    """
+    pinned = project.registry.pinned
+    source = bind.source_name(project.model)
+    out = []
+    for digest in pinned.digests if pinned else ():
+        site = digest.site or ""
+        links = {
+            relation: urljoin(site, template)
+            for relation, template in digest.links.items()
+            if re.match(r"https?://[^\s/]+/", site)
+            and isinstance(template, str)
+            and urljoin(site, template).startswith(site)
+        }
+        if links:
+            out.append(_place(digest, links, source))
+    return out
+
+
 def look(project: Project) -> list[dict[str, Any]]:
-    """Describe each vocabulary whose editor runs now, for the form.
+    """Describe each vocabulary with an editor, for the form.
+
+    That is the one that runs now, or else the one on its website.
 
     What it has that the pinned release lacks (``terms``), and what it says
     to this project's requests (``requests``).
@@ -150,22 +197,21 @@ def look(project: Project) -> list[dict[str, Any]]:
         return []
     where = addresses(project.root, [d.name for d in pinned.digests])
     asked = {at: ask(at) for at in sorted(set(where.values()))}
+    source = bind.source_name(project.model)
+    elsewhere = {one["name"]: one for one in online(project)}
     out = []
     for digest in pinned.digests:
         there = asked.get(where.get(digest.name, ""))
         if there is None or not _own(digest) & _own(there[0]):
-            continue  # not running, or another vocabulary is open in it
+            # Not running, or another vocabulary is open in it.
+            if digest.name in elsewhere:
+                out.append(elsewhere[digest.name])
+            continue
         now, links = there
         new = _own(now) - set(digest.entities)
-        source = bind.source_name(project.model)
         out.append(
-            {
-                "name": digest.name,
-                "title": digest.title,
-                "release": digest.version or "",
-                "open": links.get("edit-form", ""),
-                "new": links.get("create-form", ""),
-                "source": source,
+            _place(digest, links, source)
+            | {
                 "prefixes": sorted(
                     {now.curie(i).split(":")[0] for i in _own(now)}
                 ),

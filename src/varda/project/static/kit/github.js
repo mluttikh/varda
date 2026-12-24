@@ -225,7 +225,8 @@ export class Repository {
 
   async ensureBranch() {
     if (this.branch) return;
-    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+    // To the second: a branch with the name of one that was merged would be taken for finished (start).
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
     const name = `${this.prefix}${this.login}-${stamp}`;
     this.step("Starting your changes on GitHub…");
     const head = await this.api("GET", `git/ref/heads/${encodeURIComponent(this.base)}`);

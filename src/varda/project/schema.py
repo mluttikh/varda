@@ -302,7 +302,20 @@ class _Builder:
                     "dimensions this one uses, such as ../conformed.",
                 },
                 "web_editor": {
-                    "type": "boolean",
+                    "anyOf": [
+                        {"type": "boolean"},
+                        _object(
+                            {
+                                "sign_in": {
+                                    **text,
+                                    "description": "The address of the "
+                                    "service that signs people in with "
+                                    "GitHub, so that nobody needs a token.",
+                                }
+                            },
+                            ["sign_in"],
+                        ),
+                    ],
                     "description": "Whether varda site puts the editor on "
                     "the website too, for anybody to propose a change.",
                 },

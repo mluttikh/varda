@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import functools
 import http.server
+import json
 import pathlib
 import re
 import shutil
@@ -50,6 +51,7 @@ WAREHOUSE = "tables/warehousing/warehouse.yaml"
 INSIDE = "marts/logistics/"
 BROWSERS = ("chromium", "webkit", "firefox")
 WAIT = 20_000
+SERVICE = "https://sign-in.example"
 CORS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "*, Authorization",
@@ -72,9 +74,17 @@ def make(home: pathlib.Path, pyodide: str | None) -> pathlib.Path:
     if "\ngenerators:" in text:
         sys.exit("the example has generators of its own; change this script")
     there = "https://github.com/acme/mart"
-    text += "\nweb_editor: true\n"
+    text += f"\nweb_editor: {{sign_in: {SERVICE}}}\n"
     text += f"generators:\n  bindings:\n    repository: {there}\n"
     settings.write_text(text, encoding="utf-8")
+    # A vocabulary with an editor on its website.
+    [digest] = (root / "meaning").glob("*.json")
+    said = json.loads(digest.read_text(encoding="utf-8"))
+    said["ontology"]["links"] = {
+        "edit-form": "edit/#iri={iri}",
+        "create-form": "edit/#new=&name={name}&answers={request}",
+    }
+    digest.write_text(json.dumps(said), encoding="utf-8")
     git(home / "repository", "init", "-q")
     git(home / "repository", "add", ".")
     git(home / "repository", "commit", "-qm", "The example")
@@ -213,6 +223,8 @@ class Maintainer:
         self.github = GitHub("acme/mart", {**files, "README.md": "Not ours\n"})
         newer = files[INSIDE + WAREHOUSE] + "# Newer.\n"
         self.github.change("main", INSIDE + WAREHOUSE, newer)
+        self.key = "good"
+        self.asked: list[str] = []
 
     def answer(self, route: Route) -> None:
         """Answer the page as GitHub does."""
@@ -221,11 +233,21 @@ class Maintainer:
             route.abort()
         elif asks.method == "OPTIONS":
             route.fulfill(status=204, headers=CORS)
-        elif asks.headers.get("authorization") != "Bearer good":
+        elif asks.headers.get("authorization") != f"Bearer {self.key}":
             route.fulfill(status=401, json={"message": "no"}, headers=CORS)
         else:
             status, said = github.answer(asks.method, asks.url, asks.post_data)
             route.fulfill(status=status, json=said, headers=CORS)
+
+    def serve(self, route: Route) -> None:
+        """Sign somebody in as termloom's service does, and send them back."""
+        at = urlsplit(route.request.url)
+        [back] = parse_qs(at.query)["return"]
+        self.asked.append(f"{at.path} {back}")
+        route.fulfill(
+            body=f"<script>location.replace('{back}#token={self.key}')</script>",
+            content_type="text/html",
+        )
 
     def computer(self) -> Page:
         """Open the editor in a browser that knows nothing yet."""
@@ -234,6 +256,7 @@ class Maintainer:
         )
         context.set_default_timeout(WAIT)
         context.route("https://api.github.com/**", self.answer)
+        context.route(f"{SERVICE}/**", self.serve)
         page = context.new_page()
         page.on("pageerror", lambda e: self.wrong.append(str(e)))
         page.on("console", self.hear)
@@ -265,6 +288,7 @@ class Maintainer:
         """Sign in, from the list of changes."""
         page.locator("#changes").click()
         page.get_by_role("button", name="Sign in to GitHub").click()
+        page.get_by_text("Or use an access token").click()
         page.get_by_label("Token").fill(token)
         page.get_by_role("button", name="Sign in", exact=True).click()
 
@@ -389,6 +413,41 @@ class Maintainer:
         newer = "# Newer." in files[INSIDE + WAREHOUSE]
         self.check("a newer change is lost", holds=newer)
 
+    def ends(self, page: Page) -> None:
+        """Save with a key that has ended, and sign in with one click."""
+        self.key = "newer"
+        self.describe(page, "Written after eight hours.")
+        self.sees(page, "#notice", "Sign in again")
+        page.locator("#notice button", has_text="Sign in").click()
+        self.shot(page, "service")
+        page.get_by_role("button", name="Sign in with GitHub").click()
+        self.sees(page, "#dialog", "Signed in to GitHub as ann")
+        self.sees(page, "#status", "Saved in your draft")
+        self.shot(page, "back")
+        self.check("it is lost", holds=self.has(self.draft, "eight hours"))
+        there = f"{self.address}/mart/edit/index.html"
+        self.check(page.url, holds=page.url == f"{there}#/{CARRIER}")
+        asked = self.asked == [f"/auth/login {there}"]
+        self.check(f"the service: {self.asked}", holds=asked)
+
+    def is_sent_a_link(self, _: Page) -> None:
+        """Open a link with somebody else's key in it: nobody signs in."""
+        page = self.computer()
+        page.goto("about:blank")
+        page.goto(f"{self.address}/mart/edit/index.html#token={self.key}")
+        self.sees(page, "#notice", "not started in this tab")
+        signed = page.evaluate("vardaWeb.isOn()")
+        self.check("signed in by a link", holds=not signed)
+        page.context.close()
+
+    def follows(self, page: Page) -> None:
+        """Go from a table to what it means, in the vocabulary's editor."""
+        page.keyboard.press("Escape")
+        link = page.get_by_role("link", name="Open the term").first
+        to = link.get_attribute("href") or ""
+        there = "https://mluttikh.github.io/acme-logistics-demo/edit/#iri="
+        self.check(to, holds=to.startswith(there) and "Carrier" in to)
+
 
 def maintain(browser: str, home: str, address: str, shots: str | None) -> str:
     """Do what somebody does who may change the repository."""
@@ -408,6 +467,9 @@ def maintain(browser: str, home: str, address: str, shots: str | None) -> str:
             somebody.loses_the_line,
             somebody.proposes,
             somebody.is_accepted,
+            somebody.ends,
+            somebody.is_sent_a_link,
+            somebody.follows,
         ):
             try:
                 step(page)

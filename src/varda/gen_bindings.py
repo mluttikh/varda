@@ -124,6 +124,7 @@ def generate(
                 "schema": schema or None,
                 "repository": given.get("repository"),
                 "site": _site(model),
+                "links": _links(model),
                 "producer": "varda",
             },
             "ontologies": _ontologies(model),
@@ -196,6 +197,18 @@ def _physical(table: Table, name: str) -> str:
 def _site(model: Model) -> str | None:
     """Say where the project's documentation site is, if it has one."""
     return (model.project.site or None) if model.project else None
+
+
+def _links(model: Model) -> dict[str, str] | None:
+    """Say how the editor on that site opens a table or column, if it is there.
+
+    By link relation (RFC 6861), as a template (RFC 6570) that is relative
+    to the site, as a page is.
+    """
+    project = model.project
+    if project is None or not project.site or not project.web_editor:
+        return None
+    return {"edit-form": "edit/#/at/{place}"}
 
 
 def _owners(model: Model, said: str | None) -> dict[str, str]:

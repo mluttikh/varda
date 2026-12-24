@@ -92,9 +92,31 @@ window.vardaWeb = (() => {
   const TOKEN = `varda-token-${github?.repo}`;
   const token = () => { try { return sessionStorage.getItem(TOKEN); } catch { return null; } };
   const setToken = (value) => { try { if (value) sessionStorage.setItem(TOKEN, value); else sessionStorage.removeItem(TOKEN); } catch { /* private window */ } };
+  // Instead of a token, a small service can do the signing in, if the project
+  // has one: this tab goes there, on to GitHub, and comes back with the key
+  // after the #. Only a tab that went there takes it, as a link from
+  // elsewhere could hold somebody else's.
+  const BACK = `varda-back-${github?.repo}`;
+  const service = (github && needs.signIn) || "";
+  const leave = () => {
+    sessionStorage.setItem(BACK, location.hash);
+    location.href = `${service}/auth/login?return=${encodeURIComponent(location.href.split("#")[0])}`;
+  };
+  const came = location.hash.match(/^#token=([^&]+)/);
+  let returned = false;
+  let notHere = "";
+  if (came) {
+    let back = null;
+    try { back = sessionStorage.getItem(BACK); sessionStorage.removeItem(BACK); } catch { /* private window */ }
+    returned = back !== null;
+    if (returned) setToken(decodeURIComponent(came[1]));
+    else notHere = "You are not signed in to GitHub: that was not started in this tab. Sign in from here.";
+    history.replaceState(null, "", location.pathname + location.search + (back || ""));
+  }
+
   let draft = null;
   let listener = () => {};
-  const state = { user: "", pull: null, published: null, conflicted: false, problem: "", busy: "" };
+  const state = { user: "", pull: null, published: null, conflicted: false, problem: notHere, busy: "", expired: false };
   const tell = (news, again = false) => { Object.assign(state, news); listener(again); };
   const project = async () => (await fetch(needs.project)).json();
 
@@ -104,7 +126,7 @@ window.vardaWeb = (() => {
     await post({ begin: true, project: JSON.stringify(found.project), draft: found.draft, work: mine });
     await put("/api/sent", { files: {} }); // to know what is still only here
     draft = one;
-    tell({ user: one.login, pull: one.pull, published: one.published, conflicted: one.conflicted, problem: "" }, true);
+    tell({ user: one.login, pull: one.pull, published: one.published, conflicted: one.conflicted, problem: "", expired: false }, true);
   };
   const connect = async (key) => {
     const { Draft } = await import(needs.draft);
@@ -123,6 +145,7 @@ window.vardaWeb = (() => {
     if (words) words.textContent = "Getting your draft from GitHub";
     try {
       await connect(token());
+      if (Object.keys(mine).length) send();
     } catch (error) {
       if (error.status === 401 || error.status === 403) setToken("");
       tell({ busy: "", problem: `You are not signed in to GitHub. ${await why(error)}` });
@@ -140,7 +163,13 @@ window.vardaWeb = (() => {
   let more = false;
   const send = () => {
     more = true;
-    sending ||= sendAll().then(() => "", async (error) => `Your last changes are kept in this browser, but are not on GitHub yet. ${await why(error)}`)
+    sending ||= sendAll().then(() => "", async (error) => {
+      if (error.status === 401) { // a key ends: after hours, or months
+        setToken("");
+        state.expired = true;
+      }
+      return `Your last changes are kept in this browser, but are not on GitHub yet. ${await why(error)}`;
+    })
       .then((problem) => { sending = null; tell({ busy: "", problem }); });
     tell({});
     return sending;
@@ -229,6 +258,7 @@ window.vardaWeb = (() => {
 
   return {
     ask, request, started, state, says, send, signIn, signOut, newToken, propose, repo: github?.repo,
+    leave: service && leave, returned,
     isFull: () => full, isOn: () => Boolean(draft), listen: (f) => { listener = f; },
   };
 })();
