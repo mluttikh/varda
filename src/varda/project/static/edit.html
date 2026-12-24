@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>varda</title>
-<link rel="stylesheet" href="/site.css">
-<link rel="stylesheet" href="/edit.css">
-<script src="/theme.js"></script>
+<link rel="stylesheet" href="{{assets}}site.css">
+<link rel="stylesheet" href="edit.css">
+<script src="{{assets}}theme.js"></script>
 </head>
-<body class="edit" data-token="{{token}}">
+<body class="edit" data-token="{{token}}" data-site="{{site}}">
 <header class="bar">
 <a href="#/" id="home">varda</a>
 <span id="status" role="status"></span>
 <button id="todo" class="plain" hidden></button>
 <button type="button" id="find" aria-haspopup="dialog" aria-label="Find a table, column or action">{{search}}<span>Find<span class="more"> a table, column or action</span>…</span> <kbd>⌘K</kbd></button>
 <button type="button" id="changes" aria-haspopup="dialog" hidden>{{file-diff}}Changes <span class="number">0</span></button>
-<a href="/site/index.html" target="_blank" rel="noopener">Documentation</a>
+<a href="{{site}}index.html" target="_blank" rel="noopener">Documentation</a>
 {{theme}}
 <button id="save" class="main" hidden>Save</button>
 </header>
@@ -23,7 +23,7 @@
 <div id="view"></div>
 <dialog id="palette" aria-label="Find"></dialog>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
-<script src="/palette.js"></script>
-<script src="/edit.js"></script>
+{{scripts}}<script src="palette.js"></script>
+<script src="edit.js"></script>
 </body>
 </html>

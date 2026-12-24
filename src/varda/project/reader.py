@@ -130,6 +130,7 @@ PROJECT_KEYS = (
     "iri",
     "version",
     "site",
+    "web_editor",
     "naming",
     "types",
     "defaults",
@@ -587,6 +588,8 @@ def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
                 "https://data.example.org/",
             )
         )
+    if not isinstance(data.get("web_editor", False), bool):
+        out.append(Problem(("web_editor",), "write true or false"))
     for name, raw in (data.get("types") or {}).items():
         written = raw.get("type") if isinstance(raw, Mapping) else raw
         found = fields.DATATYPE.fullmatch(str(written))

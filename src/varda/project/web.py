@@ -1,0 +1,261 @@
+"""Putting the editor on a project's website (``varda site --editor``).
+
+The website gets a folder ``edit/`` with the editor's page, varda itself, the
+project's files and Pyodide. A visitor's browser needs nothing else and asks
+no other server, so it also works behind a company's own door. What happens in
+the browser is in :mod:`.browser`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.metadata
+import importlib.resources
+import io
+import json
+import os
+import pathlib
+import re
+import tarfile
+import urllib.error
+import urllib.request
+import zipfile
+from typing import TYPE_CHECKING
+
+import yaml
+
+from varda.registry import Config, installed
+
+from . import git, reader, site
+from .browser import Origin
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+    from .reader import Project
+
+FOLDER = "edit"
+STATIC = pathlib.Path(__file__).parent / "static"
+
+#: The one Pyodide this varda was tried with. For another: change these two
+#: and run ``scripts/web_check.py``, which goes through the editor in browsers.
+PYODIDE = "314.0.8"
+SHA256 = "9a52704e0ae5b07aaacb8e4fed9f1658e8024694a078695ea45ac79dee4cefcb"
+PACKAGE = f"https://registry.npmjs.org/pyodide/-/pyodide-{PYODIDE}.tgz"
+#: What of it a website needs. The licence is named in the first.
+NEEDED = (
+    "README.md",
+    "package.json",
+    "pyodide.mjs",
+    "pyodide.asm.mjs",
+    "pyodide.asm.wasm",
+    "pyodide-lock.json",
+    "python_stdlib.zip",
+)
+#: Any time will do for the files in a zip, as long as it is the same one.
+ALWAYS = (2000, 1, 1, 0, 0, 0)
+
+
+class WebError(Exception):
+    """The editor can't be put on the website."""
+
+
+# --- Pyodide ---------------------------------------------------------------
+
+
+def _cache() -> pathlib.Path:
+    home = os.environ.get("XDG_CACHE_HOME") or pathlib.Path.home() / ".cache"
+    return pathlib.Path(home) / "varda" / f"pyodide-{PYODIDE}.tgz"
+
+
+def pyodide(folder: pathlib.Path | None = None) -> dict[str, bytes]:
+    """Read Pyodide from a folder, or download it once and keep it."""
+    if folder is not None:
+        missing = [n for n in NEEDED if not (folder / n).is_file()]
+        if missing:
+            msg = f"{folder} has no {', '.join(missing)}; it should be the "
+            msg += f"contents of {PACKAGE}"
+            raise WebError(msg)
+        return {name: (folder / name).read_bytes() for name in NEEDED}
+    kept = _cache()
+    packed = kept.read_bytes() if kept.is_file() else b""
+    if hashlib.sha256(packed).hexdigest() != SHA256:
+        packed = _download()
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(packed)
+    out = {}
+    with tarfile.open(fileobj=io.BytesIO(packed)) as archive:
+        for name in NEEDED:
+            member = archive.extractfile(f"package/{name}")
+            if member is None:
+                msg = f"there is no {name} in {PACKAGE}"
+                raise WebError(msg)
+            out[name] = member.read()
+    return out
+
+
+def _download() -> bytes:
+    try:
+        with urllib.request.urlopen(PACKAGE, timeout=60) as answer:
+            packed: bytes = answer.read()
+    except (urllib.error.URLError, TimeoutError) as exc:
+        msg = f"could not download {PACKAGE}: {exc}. Where that is not "
+        msg += "allowed, unpack it yourself and name its folder with --pyodide"
+        raise WebError(msg) from exc
+    if hashlib.sha256(packed).hexdigest() != SHA256:
+        msg = f"{PACKAGE} is not the file this varda knows"
+        raise WebError(msg)
+    return packed
+
+
+# --- varda -----------------------------------------------------------------
+
+
+def _own() -> Iterator[tuple[str, bytes]]:
+    """Give the files of varda, and of PyYAML, which it needs."""
+    top = pathlib.Path(__file__).parent.parent
+    for path in sorted(top.rglob("*")):
+        rel = path.relative_to(top)
+        code = path.suffix == ".py" and rel.parts[0] != "linkml"
+        given = len(rel.parts) > 1 and rel.parts[0] == "project"
+        data = given and path.suffix in {
+            ".yaml",
+            ".css",
+            ".js",
+            ".json",
+            ".html",
+        }
+        if path.is_file() and (code or data):
+            yield f"varda/{rel.as_posix()}", path.read_bytes()
+    for path in sorted(pathlib.Path(yaml.__file__).parent.glob("*.py")):
+        yield f"yaml/{path.name}", path.read_bytes()
+    for entry in importlib.metadata.files("pyyaml") or ():
+        if entry.name == "LICENSE":
+            yield "yaml/LICENSE", entry.read_binary()
+
+
+def _zip(files: Iterable[tuple[str, bytes]]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in files:
+            archive.writestr(
+                zipfile.ZipInfo(name, ALWAYS), content, zipfile.ZIP_DEFLATED
+            )
+    return out.getvalue()
+
+
+# --- the project -----------------------------------------------------------
+
+
+def _read(project: Project) -> Iterator[pathlib.Path]:
+    """Name every file that a project, and what it uses, is read from."""
+    for one in (project, *project.shared.projects.values()):
+        yield one.settings.path
+        yield from (one.root / rel for rel in reader.texts(one.root))
+        yield from sorted((one.root / "fields").glob("*.yaml"))
+        pinned = one.registry.pinned
+        yield from (d.path for d in (pinned.digests if pinned else ()))
+
+
+def bundle(project: Project, origin: Origin) -> dict[str, object]:
+    """Gather a project's files for the browser, with their place."""
+    paths = {pathlib.Path(os.path.abspath(p)) for p in _read(project)}  # noqa: PTH100
+    root = pathlib.Path(os.path.abspath(project.root))  # noqa: PTH100
+    top = pathlib.Path(os.path.commonpath([root, *(p.parent for p in paths)]))
+    return {
+        "title": project.title,
+        "root": root.relative_to(top).as_posix(),
+        "files": {
+            p.relative_to(top).as_posix(): p.read_text(encoding="utf-8")
+            for p in sorted(paths)
+        },
+        "origin": vars(origin),
+    }
+
+
+def origin(project: Project) -> Origin:
+    """Find where the files are from: the repository, and which commit."""
+    generators = project.settings.data.get("generators") or {}
+    said = (generators.get("bindings") or {}).get("repository")
+    server, name = (
+        os.environ.get(key, "")
+        for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY")
+    )
+    address = str(said or (f"{server}/{name}" if server and name else ""))
+    known = re.match(r"https://[^/\s]+/[\w.-]+/[\w.-]+?(?=\.git$|/?$)", address)
+    return Origin(
+        repository=known.group(0) if known else "",
+        commit=(git.text(project.root, "rev-parse", "HEAD") or "").strip(),
+        inside=(
+            git.text(project.root, "rev-parse", "--show-prefix") or ""
+        ).strip(),
+    )
+
+
+def files(project: Project, runtime: dict[str, bytes]) -> dict[str, bytes]:
+    """Write everything for ``edit/``: each file's path, and what is in it."""
+    more = [
+        extension.name
+        for one in (project, *project.shared.projects.values())
+        for extension in installed(Config(one.settings.path, one.settings.data))
+    ]
+    if more:
+        msg = (
+            "the editor on a website can't run an extension yet, and without "
+            f"{', '.join(more)} it would say other things than varda check"
+        )
+        raise WebError(msg)
+    where = origin(project)
+    own = _zip(_own())
+    given = json.dumps(bundle(project, where), ensure_ascii=False)
+    # Named after what is in it, so that a browser never mixes old and new.
+    named = {
+        f"varda-{_mark(own)}.zip": own,
+        f"project-{_mark(given.encode())}.json": given.encode(),
+    }
+    python = f"pyodide-{PYODIDE}"
+    scripts = {
+        name: (STATIC / name).read_bytes()
+        for name in ("edit.js", "edit.css", "palette.js", "web.js", "worker.js")
+    }
+    [varda, mine] = named
+    needs = {
+        "repository": where.repository,
+        "python": f"./{python}/",
+        "varda": varda,
+        "project": mine,
+        # What the page can count while it comes, and so knows to be whole.
+        "sizes": {
+            **{name: len(content) for name, content in named.items()},
+            **{
+                name: len(content)
+                for name, content in runtime.items()
+                if name.endswith((".wasm", ".zip"))
+            },
+        },
+    }
+    page = site.editor(
+        assets="../assets/",
+        scripts=f"<script>window.VARDA_WEB = {json.dumps(needs)}</script>\n"
+        '<script src="web.js"></script>\n',
+    )
+    # The scripts have no name of their own for each version, so say one.
+    marks = {
+        name: f"{name}?{_mark(content)}" for name, content in scripts.items()
+    }
+    for name, marked in marks.items():
+        page = page.replace(f'"{name}"', f'"{marked}"')
+    page = page.replace(
+        "window.VARDA_WEB = {",
+        f'window.VARDA_WEB = {{"worker": "{marks["worker.js"]}", ',
+    )
+    return {
+        "index.html": page.encode(),
+        **scripts,
+        **named,
+        **{f"{python}/{name}": content for name, content in runtime.items()},
+    }
+
+
+def _mark(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()[:10]

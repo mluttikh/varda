@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from varda import api
-from varda.project import editor, reader, server
+from varda.project import editor, questions, reader, server
 
 EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
 SHIPMENT = "tables/transport/shipment.yaml"
@@ -320,13 +320,13 @@ def test_the_page_can_ask_for_all_of_it(project: pathlib.Path) -> None:
     script = (server.STATIC / "edit.js").read_text(encoding="utf-8")
     asked = set(re.findall(r'"(/api/[a-z/-]+)"', script))
     assert {"/api/changes", "/api/undo", "/api/places"} <= asked
-    assert asked <= {path for _, path in server.QUESTIONS}
+    assert asked <= {path for _, path in questions.QUESTIONS}
     change(project, SHIPMENT, "hourly", "daily")
     edit = editor.Editor(project)
     say = {"file": SHIPMENT, "only_say": True}
-    server.QUESTIONS["POST", "/api/undo"](edit, say)
+    questions.QUESTIONS["POST", "/api/undo"](edit, say)
     assert list(changed(project)) == ["Shipment"]
-    found = server.QUESTIONS["POST", "/api/undo"](edit, {"file": SHIPMENT})
+    found = questions.QUESTIONS["POST", "/api/undo"](edit, {"file": SHIPMENT})
     assert found == {"file": SHIPMENT, "now": SHIPMENT, "with": []}
 
 
@@ -338,7 +338,7 @@ def test_the_page_is_whole(project: pathlib.Path) -> None:
         with urllib.request.urlopen(made.address, timeout=5) as answer:  # noqa: S310
             page = answer.read().decode()
         assert "{{" not in page
-        named = re.findall(r'(?:src|href)="/([a-z]+\.(?:js|css))"', page)
+        named = re.findall(r'(?:src|href)="([a-z]+\.(?:js|css))"', page)
         assert {"theme.js", "palette.js", "edit.js"} <= set(named)
         for name in named:
             with urllib.request.urlopen(made.address + name, timeout=5) as got:  # noqa: S310

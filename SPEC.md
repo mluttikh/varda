@@ -62,18 +62,18 @@ table files*, has the reasoning.
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
 | `suggest.py` | ~800 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `cli.py` | ~740 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~10340 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`), and the vocabulary's editor beside it (`beside`). |
+| `project/` | ~10960 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**24,752 lines of source**: 16,987 of code, 3,337 of docstrings, 1,131 of
-comment, 3,297 blank. The prose share is deliberate and is house style —
+**25,372 lines of source**: 17,432 of code, 3,393 of docstrings, 1,150 of
+comment, 3,397 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 916 tests in
-14,980 lines.
+checks and the reference page are all made from it. And 934 tests in
+15,354 lines.
 
 ### The five seams
 
@@ -224,6 +224,24 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — the editor on a website.** Who misses a column is seldom who has
+Git. With `web_editor: true`, `varda site` puts the form on the site, and varda
+itself with it: `project/web.py` packs the package, PyYAML, the project's files
+and one exact version of Pyodide, and `project/browser.py` answers the page
+from a worker in the visitor's browser. It is not a second editor. The page and
+the questions it asks (`project/questions.py`) are those of `varda edit`, so a
+check can't say one thing here and another there; only what was there *before*
+comes from the website's files instead of from Git. The alternative, the
+checks written again in JavaScript, was half of varda twice. What somebody
+changes stays in their browser until they ask for it: an issue with the change
+in words and lines that `git apply` takes. No server but the website itself is
+asked for anything. An extension is code the website does not have, so it is
+refused, not left out in silence. `scripts/web_check.py` goes through all of it
+in three browsers, in CI too.
+*`test_the_website_has_all_the_editor_needs`,
+`test_git_applies_a_request`,
+`test_a_newer_website_goes_on_with_the_work`.*
 
 **After 0.5 — what changed, and finding your way.** The form had no way to see
 what somebody had done since the last commit, and none to go to a column but by

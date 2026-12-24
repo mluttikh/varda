@@ -5,6 +5,7 @@ And what ``varda bind`` does when it is given table files.
 
 from __future__ import annotations
 
+import argparse
 import pathlib
 import sys
 from typing import TYPE_CHECKING
@@ -21,11 +22,11 @@ from . import (
     schema,
     server,
     site,
+    web,
 )
 
 if TYPE_CHECKING:
-    import argparse
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
     from varda.snapshot import Model
 
@@ -164,6 +165,18 @@ def _add_files(
     p_site = sub.add_parser("site", help="write a project's documentation site")
     p_site.add_argument("project", nargs="?", help=FOLDER)
     p_site.add_argument("--out", default="site", help="output directory")
+    p_site.add_argument(
+        "--editor",
+        action=argparse.BooleanOptionalAction,
+        help="put the editor on the website too, or not, whatever web_editor "
+        "in varda.yaml says",
+    )
+    p_site.add_argument(
+        "--pyodide",
+        metavar="FOLDER",
+        type=pathlib.Path,
+        help="where Pyodide is for the editor, instead of downloading it",
+    )
     p_site.set_defaults(fn=cmd_site)
 
     p_owners = sub.add_parser(
@@ -336,11 +349,29 @@ def cmd_site(args: argparse.Namespace) -> int:
     model = _project(args)
     if model is None:
         return EXIT_USAGE
-    files = site.build(model)
+    project = model.project
+    wanted = project is not None and project.settings.data.get("web_editor")
+    editor = bool(wanted if args.editor is None else args.editor)
+    files = site.build(model, editor=editor)
     out = pathlib.Path(args.out)
+    if editor and project is not None:
+        try:
+            more = web.files(project, web.pyodide(args.pyodide))
+        except web.WebError as exc:
+            print(str(exc), file=sys.stderr)
+            return EXIT_FAIL
+        for rel, content in more.items():
+            target = out / web.FOLDER / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        print(f"wrote the editor, {_size(more.values())}, in {web.FOLDER}/")
     _write(out, files)
     print(f"wrote {len(files)} files; open {out / 'index.html'}")
     return EXIT_OK
+
+
+def _size(contents: Iterable[bytes]) -> str:
+    return f"{sum(map(len, contents)) / 1e6:.0f} MB"
 
 
 def cmd_codeowners(args: argparse.Namespace) -> int:

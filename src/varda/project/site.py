@@ -128,9 +128,29 @@ def _crumbs(up: str, inside: str) -> str:
     )
 
 
-def build(model: Model) -> dict[str, str]:
-    """Write the whole site: each file's path, and what is in it."""
-    return Site(model).files()
+def editor(*, token: str = "", assets: str = "", scripts: str = "") -> str:
+    """Write the editor's page; ``assets`` is where the site's styles are."""
+    page = (STATIC / "edit.html").read_text(encoding="utf-8")
+    given = {
+        "token": token,
+        "assets": assets,
+        "scripts": scripts,
+        "site": "../" if scripts else "site/",
+        "theme": theme_button(),
+        "search": picture("search"),
+        "file-diff": picture("file-diff"),
+    }
+    for name, value in given.items():
+        page = page.replace(f"{{{{{name}}}}}", value)
+    return page
+
+
+def build(model: Model, *, editor: bool = False) -> dict[str, str]:
+    """Write the whole site: each file's path, and what is in it.
+
+    With an ``editor`` beside it (:mod:`.web`), its pages lead there.
+    """
+    return Site(model, editor=editor).files()
 
 
 def _e(text: object) -> str:
@@ -150,8 +170,9 @@ def _prose(text: str) -> str:
 class Site:
     """The pages of one model."""
 
-    def __init__(self, model: Model) -> None:
+    def __init__(self, model: Model, *, editor: bool = False) -> None:
         """Set out to write ``model``."""
+        self.editor = editor
         # Readers see a draft too, marked as one: it is there to be discussed.
         if model.project is not None:
             model = model.project.model
@@ -441,6 +462,7 @@ class Site:
 <h1>{_e(self._title)}</h1>
 <div class="lead">{lead}</div>
 <p class="muted">{_e(words.listed(counts))}</p>
+{self._change(".", "")}
 </header>
 {self.matrix()}
 {lists}"""
@@ -505,6 +527,7 @@ class Site:
 <code>tables/{_e(folder.path)}</code></p>
 <h1>{_e(folder.title)}</h1>
 <div class="lead">{_prose(folder.description)}</div>
+{self._change(f"tables/{folder.path}/_folder.yaml")}
 </header>
 {shared}
 {tables}"""
@@ -626,7 +649,24 @@ can be compared by it; a number says it is used in several roles.</p>
         said = _join(f"<dt>{name}</dt><dd>{what}</dd>" for name, what in rows)
         return (
             '<aside class="facts-box" aria-label="About this table">'
-            f"<dl>{said}</dl></aside>"
+            f"<dl>{said}</dl>{self._change(self._file(table))}</aside>"
+        )
+
+    def _file(self, table: Table) -> str:
+        """Name the file a table is written in, if that is in this project."""
+        project = self.model.project
+        if project is None or table.is_imported:
+            return ""
+        return project.files.get(table.name, "")
+
+    def _change(self, file: str, up: str = "../") -> str:
+        """Lead to the form of a file, if the website has the editor."""
+        if not self.editor or not file:
+            return ""
+        at = "" if file == "." else f"#/{quote(file)}"
+        return (
+            f'<p class="change"><a href="{up}edit/index.html{at}">'
+            "Propose a change</a></p>"
         )
 
     def _badges(self, table: Table, up: str = "../") -> str:
@@ -1105,11 +1145,20 @@ can be compared by it; a number says it is used in several roles.</p>
 <p class="kind"><span class="badge">Code list</span></p>
 <h1>{_e(_short(enum))}</h1>
 <div class="lead">{_prose(enum.description)}</div>
+{self._change(self._list_file(enum))}
 </header>
 <section><div class="scroll"><table class="rows">
 <thead><tr><th>Code</th><th>Name</th><th>Meaning</th></tr></thead>
 <tbody>{rows}</tbody></table></div></section>
 <section><h2>Used in</h2><ul>{where}</ul></section>"""
+
+    def _list_file(self, enum: Enumeration) -> str:
+        project = self.model.project
+        lists = project.codes.items() if project else ()
+        return next(
+            (rel for rel, doc in lists if doc.data.get("codes") == enum.name),
+            "",
+        )
 
     def _code_meaning(self, term: str | None) -> str:
         if term is None:

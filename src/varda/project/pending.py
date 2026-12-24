@@ -105,7 +105,19 @@ def since_commit(root: pathlib.Path) -> list[Pending] | None:
     if not git.committed(root):
         return None
     files = [f for f in git.touched(root, *PLACES) if _is_ours(root, f)]
-    before = git.last(root, files)
+    return _differ(root, files, git.last(root, files))
+
+
+def since(root: pathlib.Path, before: Mapping[str, str]) -> list[Pending]:
+    """List what differs from the files as they were ``before``."""
+    now = {reader.PROJECT, *reader.texts(root), *before}
+    files = [f for f in sorted(now) if _is_ours(root, f)]
+    return _differ(root, files, before)
+
+
+def _differ(
+    root: pathlib.Path, files: Iterable[str], before: Mapping[str, str]
+) -> list[Pending]:
     found = []
     for file in files:
         path = root / file
@@ -119,10 +131,20 @@ def since_commit(root: pathlib.Path) -> list[Pending] | None:
 
 
 def _is_ours(root: pathlib.Path, file: str) -> bool:
-    listed = file.startswith("tables/") or file.count("/") == 1
-    return (file == reader.PROJECT or (listed and file.endswith(".yaml"))) and (
-        not (root / file).is_symlink()
-    )
+    return _is_place(file) and not (root / file).is_symlink()
+
+
+def _is_place(file: str) -> bool:
+    top, *rest = file.split("/")
+    if not rest:
+        return file == reader.PROJECT
+    listed = top == "tables" or (top == "codes" and len(rest) == 1)
+    return listed and file.endswith(".yaml") and ".." not in rest
+
+
+def ours(files: Mapping[str, str]) -> dict[str, str]:
+    """Keep the files that somebody can change in the form."""
+    return {file: text for file, text in files.items() if _is_place(file)}
 
 
 def _paired(found: list[Pending]) -> list[Pending]:

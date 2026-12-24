@@ -36,6 +36,51 @@ only the example rows and the codes you wrote in the files yourself.
 
 `varda doctor` says whether the site and the manifest are there.
 
+## Let people propose changes on the site
+
+The form of `varda edit` can be on the site too. Then somebody who misses a
+column can add it and ask for it, with nothing to install and no Git. Turn it
+on in `varda.yaml`:
+
+```yaml
+web_editor: true
+```
+
+Each table, code list and folder now has *Propose a change* on its page. It
+opens the same form, with the same checks and the page beside it as you type.
+
+What somebody changes stays in their own browser, also after they close the
+tab. Nobody else sees it until they choose *Changes*, and then *Ask for these
+changes*. That opens an issue on GitHub with the changes in words, and the
+lines that differ, ready to send. They need a GitHub account for that, but no
+rights on the repository. To take an issue over, copy its lines into a file
+and give that to Git:
+
+```console
+$ git apply change.diff
+```
+
+The issue goes to the `repository` under `generators: bindings:`, which `varda
+init --repo` fills in. In GitHub Actions, varda also finds it without. On a
+site that knows no repository, the button copies the request, to send it in
+another way.
+
+Three things to know first:
+
+- **The files are on the site as they are**, with their comments, drafts and
+  the pinned vocabulary. Leave this off if the site has more readers than the
+  repository and the files say something those shouldn't read.
+- **The first visit downloads about 7 MB**, as varda runs in the browser, with
+  [Pyodide](https://pyodide.org/). That takes a few seconds on an ordinary
+  connection. After that the browser has most of it, and it takes two.
+- **It does not run extensions yet.** With `extensions:` in `varda.yaml`,
+  `varda site` stops and says so.
+
+`varda site` downloads Pyodide from npm once and checks that it is the file it
+knows. Your visitors get it from your own site, not from anybody else's. Where
+the build can't reach npm, unpack that package yourself and name its folder:
+`varda site --pyodide FOLDER`.
+
 ## Tell the vocabulary
 
 The manifest is now at `https://acme.github.io/logistics-mart/bindings.json`.

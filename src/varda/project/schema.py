@@ -301,6 +301,11 @@ class _Builder:
                     "description": "The folders of other projects whose "
                     "dimensions this one uses, such as ../conformed.",
                 },
+                "web_editor": {
+                    "type": "boolean",
+                    "description": "Whether varda site puts the editor on "
+                    "the website too, for anybody to propose a change.",
+                },
                 "codeowners": {
                     **text,
                     "description": "The field that says who reviews a table, "
