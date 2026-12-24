@@ -497,6 +497,146 @@ Because the text comes from the pinned digest, pulling a release that rewords a
 definition changes `comments.sql`, and `varda verify` fails until you generate
 it again.
 
+## Read the mart as RDF
+
+Tools that work with RDF can read your tables as things of the vocabulary, and
+answer questions in its words. How a row becomes such a thing is written in
+R2RML, a standard of the W3C, and `varda generate` writes it from the meanings
+you already gave.
+
+It needs one thing no other file does: an address for each row. Say in
+`varda.yaml` where the addresses start:
+
+```yaml
+generators:
+  r2rml: {rows: https://data.example.org/id/}
+```
+
+An address is that, the table's name and the row's natural key, as in
+`https://data.example.org/id/carrier/ACMR`. A fact has the columns of its
+grain: `…/id/shipment-unit/S-26-000417/2`. Never a surrogate key, because a
+reload may number the rows anew. Choose the start with care: other systems will
+keep these addresses, so changing it later, or renaming a table, breaks them.
+Nothing has to answer at an address, but it is best to use a domain you own.
+
+`varda generate` then also writes `rdf/mart.r2rml.ttl`:
+
+```turtle
+<#Carrier> a rr:TriplesMap ;
+  rr:logicalTable [ rr:sqlQuery """
+    SELECT
+      t."scac" AS "scac",
+      t."carrier_name" AS "carrier_name"
+    FROM "mart"."dim_carrier" t
+  """ ] ;
+  rr:subjectMap [ rr:template "https://example.org/acme/id/carrier/{\"scac\"}" ; rr:class acmeo:Carrier ] ;
+  rr:predicateObjectMap [
+    rr:predicate dcterms:identifier ;
+    rr:objectMap [ rr:column "\"scac\"" ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate rdfs:label ;
+    rr:objectMap [ rr:column "\"carrier_name\"" ]
+  ] .
+```
+
+**Only what you said exactly is in it.** A table is, when `means:` names a kind
+of thing, and a column when it names a property or a relation. What is only
+`close:` or `related:` to a term, asks for one or means none is left out. A
+comment in the file says what is left out, and why:
+
+```turtle
+# Left out:
+# - direction: its codes mean terms, and no property says how a row has one;
+#   dcterms:type could
+# - unit_count: it is only related to acmeo:containsUnit
+# - total_gross_weight_kg: it is only close to acmeo:grossWeight
+```
+
+- **A foreign key** becomes its relation, to the address of the row it joins.
+  Where it means a property with a value, as `shipped on` has a date, it is the
+  natural key of that row.
+- **A column of codes** becomes the term each code means, if the column says by
+  which property. `dcterms:type` says that a row is of that kind:
+
+    ```yaml
+    transport_mode_code: {type: TransportModeCode, means: dcterms:type}
+    ```
+
+- **A type 2 dimension** has several rows for one thing. The last version
+  describes it, and facts of every version lead to it.
+- **A [shared dimension](table-files.md#sharing-conformed-dimensions)** has the
+  addresses its own project gives, so a party is one party in every mart.
+- **A unit** is not in it. RDF gets the number, and the property's definition in
+  the vocabulary has to say what it is measured in.
+
+Everything the mapping names is in the output, personal data too: a party's name
+has a property, so it becomes a statement. Decide who may see the result as you
+do for the tables.
+
+### Ask a question
+
+Varda writes the mapping and doesn't run it. An engine does, such as
+[Morph-KGC](https://morph-kgc.readthedocs.io/), which varda's own tests use, on
+DuckDB. Tell it where the mapping and the database are, in `rows.ini`:
+
+```ini
+[CONFIGURATION]
+output_file: rows.nt
+number_of_processes: 1
+
+[mart]
+mappings: out/rdf/mart.r2rml.ttl
+db_url: duckdb:///acme.duckdb
+```
+
+```console
+$ uvx --python 3.12 --with duckdb-engine "morph-kgc[sqlite]" rows.ini
+```
+
+DuckDB lets one process at a time open a file, so the engine gets one; with
+another database it can have more. And don't name a DuckDB file after the
+schema: in `mart.duckdb`, DuckDB can't tell the schema `mart` from the database
+`mart`, and refuses the query.
+
+Load `rows.nt` together with the vocabulary, which termloom publishes as Turtle
+under `downloads/` on its site. This asks how many shipments there are per kind
+of transport, by the vocabulary's Dutch names, which no table has:
+
+```sparql
+PREFIX acmeo: <https://example.org/acme/def/ontology/>
+PREFIX dcterms: <http://purl.org/dc/terms/>
+PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+
+SELECT ?mode (COUNT(?shipment) AS ?shipments) WHERE {
+  ?shipment a acmeo:Shipment ;
+    acmeo:usesTransportMode / dcterms:type / skos:prefLabel ?mode .
+  FILTER (lang(?mode) = "nl")
+} GROUP BY ?mode
+```
+
+### Check the rows against the vocabulary's rules
+
+The vocabulary's rules, its SHACL shapes, can now check real rows: a tracking
+number that has the wrong form, a shipment without one. With
+[pySHACL](https://github.com/RDFLib/pySHACL), put the vocabulary and the rows in
+one graph first:
+
+```python
+import pyshacl
+import rdflib
+
+data = rdflib.Graph()
+data.parse("rows.nt").parse("acme.ttl")
+shapes = rdflib.Graph().parse("acme-shapes.ttl")
+conforms, _, report = pyshacl.validate(data, shacl_graph=shapes)
+print(report)
+```
+
+Don't give it the vocabulary as `ont_graph`. pySHACL 0.40 then copies what each
+individual in it leads to, ten steps deep, and in a vocabulary whose terms
+refer to each other that takes minutes or more.
+
 ## Find where the data lags behind
 
 Two things in the database don't change when the vocabulary does:

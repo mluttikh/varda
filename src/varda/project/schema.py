@@ -353,6 +353,26 @@ class _Builder:
                     name: {"type": "object"}
                     for name in ("prefixes", "options", "output", "rules")
                 },
+                "generators": {
+                    "type": "object",
+                    "description": "What a generator needs to know that no "
+                    "table says, by the generator's name.",
+                    "additionalProperties": {"type": "object"},
+                    "properties": {
+                        "r2rml": _object(
+                            {
+                                "rows": {
+                                    **text,
+                                    "description": "Where the address of "
+                                    "each row starts, such as "
+                                    "https://data.example.org/id/. varda "
+                                    "generate then writes how to read the "
+                                    "tables as RDF.",
+                                }
+                            }
+                        )
+                    },
+                },
                 "extensions": {"type": ["object", "array"]},
             }
         )

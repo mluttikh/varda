@@ -317,7 +317,10 @@ def test_the_manifest_says_who_answers_for_a_table(
 
     def named(field: str) -> None:
         settings.write_text(
-            f"{before}\ngenerators: {{bindings: {{owner: {field}}}}}\n",
+            before.replace(
+                "generators:\n",
+                f"generators:\n  bindings: {{owner: {field}}}\n",
+            ),
             encoding="utf-8",
         )
 
@@ -551,7 +554,7 @@ WAREHOUSING = "tables/warehousing/_folder.yaml"
             "vocabulary:",
             "vocabluary:",
             (
-                "P001 varda.yaml:31 vocabluary: there is no setting "
+                "P001 varda.yaml:36 vocabluary: there is no setting "
                 "vocabluary; did you mean vocabulary?"
             ),
         ),
@@ -814,6 +817,8 @@ def test_the_schema_accepts_the_example() -> None:
         check = jsonschema.Draft7Validator(built[part])
         for doc in docs.values():
             assert not list(check.iter_errors(doc.data)), doc.path
+    # And every setting there is, whether the example has it or not.
+    assert set(built["project"]["properties"]) >= set(reader.PROJECT_KEYS)
     owner = built["table"]["properties"]["ownership"]["properties"]["owner"]
     assert "Transport" in [c["const"] for c in owner["anyOf"]]
 
@@ -2231,13 +2236,15 @@ def test_a_code_list_keeps_its_width_when_it_is_renamed(
     project: pathlib.Path,
 ) -> None:
     mode = "tables/transport/transport_mode.yaml"
-    change(project, mode, ": TransportModeCode", ": TransportModeCode(20)")
+    change(
+        project, mode, "type: TransportModeCode", "type: TransportModeCode(20)"
+    )
     assert said(project) == []
     edit = editor.Editor(project)
     given = edit.table(MODES)["hash"]
     edit.rename(MODES, "ModeCode", "Mode code", given)
     text = (project / mode).read_text(encoding="utf-8")
-    assert "transport_mode_code: ModeCode(20)" in text
+    assert "transport_mode_code: {type: ModeCode(20)," in text
 
 
 # ---------------------------------------------------------------------------

@@ -71,20 +71,21 @@ def make(home: pathlib.Path, pyodide: str | None) -> pathlib.Path:
     shutil.copytree(TOP / "examples" / "logistics", root)
     settings = root / "varda.yaml"
     text = settings.read_text(encoding="utf-8")
-    if "\ngenerators:" in text:
-        sys.exit("the example has generators of its own; change this script")
+    if "\ngenerators:\n" not in text:
+        sys.exit("the example has no generators: any more; change this script")
     there = "https://github.com/acme/mart"
+    said = f"\ngenerators:\n  bindings: {{repository: {there}}}\n"
+    text = text.replace("\ngenerators:\n", said)
     text += f"\nweb_editor: {{sign_in: {SERVICE}}}\n"
-    text += f"generators:\n  bindings:\n    repository: {there}\n"
     settings.write_text(text, encoding="utf-8")
     # A vocabulary with an editor on its website.
     [digest] = (root / "meaning").glob("*.json")
-    said = json.loads(digest.read_text(encoding="utf-8"))
-    said["ontology"]["links"] = {
+    held = json.loads(digest.read_text(encoding="utf-8"))
+    held["ontology"]["links"] = {
         "edit-form": "edit/#iri={iri}",
         "create-form": "edit/#new=&name={name}&answers={request}",
     }
-    digest.write_text(json.dumps(said), encoding="utf-8")
+    digest.write_text(json.dumps(held), encoding="utf-8")
     git(home / "repository", "init", "-q")
     git(home / "repository", "add", ".")
     git(home / "repository", "commit", "-qm", "The example")

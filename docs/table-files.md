@@ -82,7 +82,7 @@ it is what the editor completes from.
 | `shared` | [Projects whose dimensions this one uses](#sharing-conformed-dimensions) |
 | `codeowners` | [Which field has the owners on GitHub](#owners-on-github) |
 | `vocabulary`, `prefixes` | [The vocabulary that `means:` picks from](binding.md) |
-| `options`, `output`, `generators` | [What `varda generate` writes, and where](getting-started.md#set-the-options-once) |
+| `options`, `output`, `generators` | [What `varda generate` writes, and where](getting-started.md#set-the-options-once). `generators: r2rml: rows:` gives [each row an address](binding.md#read-the-mart-as-rdf) |
 | `rules` | Rules to skip, and rules with another severity, as in `rules: {skip: [V707], severity: {V506: error}}` |
 | `extensions` | [Extensions](extending.md) by the module they are in |
 

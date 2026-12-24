@@ -59,7 +59,7 @@ wrote out/sql/comments.sql
 wrote out/sql/expectations.sql
 wrote out/sql/mart.sql
 
-8 artifacts from 8 generators
+8 artifacts from 9 generators
 ```
 
 Full documentation: **<https://mluttikh.github.io/varda/>**

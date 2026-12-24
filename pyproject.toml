@@ -91,6 +91,12 @@ dev = [
     # primary key as `SERIAL`, and `Date`, `Time` and `DateTime` all as
     # `DATETIME` on SQL Server when no server version is known. 2.1 MB.
     "sqlalchemy>=2",
+    # Reads the R2RML mapping beside a DuckDB file and makes the rows into
+    # RDF, so the suite can ask them a question in the vocabulary's words.
+    # An engine of somebody else's, because a mapping only its writer can
+    # read is no use of a standard. On the versions of Python it says it
+    # supports; elsewhere the one test that needs it is skipped.
+    "morph-kgc>=2.11; python_version < '3.14'",
 ]
 docs = [
     # Pinned to one version, as termloom pins it: before 1.0 any of them may
