@@ -10,9 +10,7 @@
   // On a website varda runs in this browser, and nothing is sent anywhere
   // until somebody asks for their changes (web.js).
   const web = window.vardaWeb;
-  const SAYS = web
-    ? { saved: "Saved in this browser", since: "differ from the website", back: "Put back what the website has", none: "No changes yet.",
-        deleted: "You can put it back under Changes, at the top." }
+  const SAYS = web ? web.says
     : { saved: "Saved", since: "differ from the last commit in Git", back: "Put back what the last commit has",
         none: "This project has no commit in Git yet, so there is nothing to compare it with.", deleted: "You can undo it as long as the editor runs." };
 
@@ -418,7 +416,7 @@
     const wrong = S ? S.findings.filter((f) => f.severity !== "info") : [];
     $("save").hidden = !S;
     $("save").disabled = !S?.dirty;
-    $("status").textContent = !S ? "" : S.dirty ? "Not saved yet" : S.saved ? SAYS.saved : "";
+    $("status").textContent = !S ? "" : S.dirty ? "Not saved yet" : S.saved || (web?.isOn() && C.changes.length) ? SAYS.saved : "";
     $("todo").hidden = !wrong.length;
     const gone = (level) => wrong.filter((f) => f.missing && f.severity === level).length;
     const rest = wrong.filter((f) => !f.missing).length;
@@ -1368,6 +1366,7 @@
     } catch { return; }
     $("changes").hidden = !C.committed;
     $("changes").querySelector(".number").textContent = C.changes.length;
+    if (web) bar();
     // Only for something new: somebody may be typing in it.
     if (JSON.stringify(C) !== before && $("dialog").open && $("dialog").querySelector(".changed")) drawChanges();
   };
@@ -1428,7 +1427,9 @@
       return row;
     };
     const back = undone;
+    const crossed = C.crossed || [];
     dialog("Your changes",
+      crossed.length > 0 && h("section", { class: "crossed" }, crossed.map(choosing)),
       C.committed && h("p", { class: "muted" }, `The tables, code lists, folders and settings that ${SAYS.since}.`),
       S?.dirty && h("p", { class: "finding warning" }, "What you haven't saved yet isn't in this list. Save it first, and then you can undo things here."),
       refused ? h("p", { class: "done wrong", role: "alert" }, refused)
@@ -1436,7 +1437,104 @@
           h("button", { type: "button", class: "plain", disabled: Boolean(S?.dirty), onclick: () => { undone = null; act("/api/restore", back.file); } }, "Put them back")),
       C.changes.length ? h("ul", { class: "changed" }, C.changes.map(line))
         : h("p", { class: "changed" }, C.committed ? "No changes yet." : SAYS.none),
-      C.changes.length > 0 && (web ? requesting() : h("p", { class: "muted" }, "They are in your project folder. Commit them with Git and open a pull request, as usual.")));
+      C.changes.length > 0 && (!web || crossed.length ? !web && h("p", { class: "muted" }, "They are in your project folder. Commit them with Git and open a pull request, as usual.") : web.isOn() ? proposing() : requesting()),
+      web && account());
+  };
+
+  // The same file was changed elsewhere: by somebody else, or by the same
+  // person at another computer.
+  const choosing = (c) => {
+    const settle = (mine) => async () => {
+      await ask("/api/settle", { file: c.file, mine });
+      await load();
+      if (S && !S.dirty) await route();
+      drawChanges();
+    };
+    return h("div", { class: "finding warning" },
+      h("p", {}, h("strong", {}, c.title), c.gone ? " was deleted elsewhere after you changed it here." : " was also changed elsewhere, after you changed it here."),
+      c.what.length > 0 && h("p", {}, "Yours compared with the other:"),
+      c.what.map((w) => h("p", {}, w)),
+      h("div", { class: "choose" }, h("button", { type: "button", onclick: settle(true) }, "Keep mine"),
+        h("button", { type: "button", onclick: settle(false) }, "Take the other")));
+  };
+
+  // Signed in: the draft is on GitHub, and becomes a pull request.
+  let named = "";
+  const proposing = () => {
+    if (S?.dirty) return h("p", { class: "muted" }, "Save what you are working on to propose it.");
+    const { pull, conflicted } = web.state;
+    if (pull) {
+      return h("section", { class: "request" },
+        h("p", {}, "These changes are in review: ", h("a", { href: pull.url, target: "_blank", rel: "noopener" }, `#${pull.number}, ${pull.title}`),
+          ". What you save here is added to them."),
+        conflicted && h("p", { class: "finding warning" }, "Somebody else changed the same lines meanwhile. GitHub shows which, and lets you choose."));
+    }
+    const said = h("p", { role: "status" });
+    const title = h("input", { id: "named", value: named, oninput: (e) => { named = e.target.value; } });
+    const text = h("textarea", { id: "why", rows: 2, oninput: (e) => { why = e.target.value; } });
+    text.value = why;
+    const button = h("button", { type: "button", class: "main", disabled: true }, "Propose these changes");
+    ask("/api/proposal", {}).then((found) => {
+      if (!named) title.value = found.title;
+      button.disabled = false;
+      button.onclick = async () => {
+        button.disabled = true;
+        said.replaceChildren("Opening your proposal on GitHub…");
+        try {
+          await web.propose(title.value.trim() || found.title, [why.trim(), found.body].filter(Boolean).join("\n\n"));
+          named = why = "";
+          drawChanges();
+        } catch (error) {
+          button.disabled = false;
+          said.replaceChildren(error.message);
+        }
+      };
+    }).catch((error) => said.replaceChildren(error.message));
+    return h("section", { class: "request" },
+      h("p", {}, "These changes are in a draft of your own on GitHub. The tables stay as they are until somebody accepts your proposal."),
+      h("label", { for: "named" }, "Title"), title,
+      h("label", { for: "why" }, "Why is it needed? ", h("span", { class: "muted" }, "optional")), text, button, said);
+  };
+
+  // Who is signed in, or how to.
+  const account = () => {
+    if (!web.repo) return null;
+    const { user, published, problem } = web.state;
+    return h("div", { class: "account", id: "account" },
+      problem && h("p", { class: "finding warning", role: "alert" }, problem, " ",
+        web.isOn() && h("button", { type: "button", class: "plain", onclick: () => web.send() }, "Try again")),
+      published && h("p", {}, "Your proposal ", h("a", { href: published.url, target: "_blank", rel: "noopener" }, `#${published.number}, ${published.title}`),
+        ", was accepted. The website has it within minutes."),
+      web.isOn()
+        ? h("p", { class: "muted" }, `Signed in to GitHub as ${user}. `, h("button", { type: "button", class: "plain", disabled: Boolean(S?.dirty), onclick: web.signOut }, "Sign out"))
+        : h("p", { class: "muted" }, "Can you change the repository yourself? ",
+          h("button", { type: "button", class: "plain", disabled: Boolean(S?.dirty), onclick: signingIn }, "Sign in to GitHub"), " to keep a draft there and propose it."));
+  };
+
+  const signingIn = () => {
+    const said = h("p", { role: "alert" });
+    const key = h("input", { id: "key", type: "password", autocomplete: "off", spellcheck: false, placeholder: "github_pat_…" });
+    const link = h("a", { target: "_blank", rel: "noopener" }, "Create a token on GitHub");
+    web.newToken().then((to) => { link.href = to; });
+    const button = h("button", { type: "submit", class: "main" }, "Sign in");
+    const form = h("form", { class: "request" },
+      h("ol", {},
+        h("li", {}, link, ". What it needs is filled in already."),
+        h("li", {}, "There, under ", h("em", {}, "Repository access"), ", choose ", h("strong", {}, web.repo), ", and then ", h("em", {}, "Generate token"), "."),
+        h("li", {}, "Copy the token and paste it here.")),
+      h("label", { for: "key" }, "Token"), key, button, said,
+      h("p", { class: "muted" }, "It stays in this tab and goes to GitHub only. Close the tab or sign out, and it is gone from here."));
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      button.disabled = true;
+      said.replaceChildren("Asking GitHub…");
+      const problem = await web.signIn(key.value).catch((error) => error.message);
+      button.disabled = false;
+      if (problem) said.replaceChildren(problem);
+      else await showChanges();
+    });
+    dialog("Sign in to GitHub", form);
+    key.focus();
   };
 
   // On a website: a GitHub issue with all of it, for the people who keep the
@@ -1516,6 +1614,8 @@
       if (when) out.push({ title, run, keys, rare, also: also.split(" ").filter(Boolean) });
     };
     const [rename, remove] = view.querySelectorAll(".form > .kind .actions button");
+    add("Sign in to GitHub", signingIn, { also: "login token draft propose", when: Boolean(web?.repo && !web.isOn() && !S?.dirty) });
+    add("Sign out of GitHub", () => web.signOut(), { also: "logout token", when: Boolean(web?.isOn() && !S?.dirty) });
     add("Save", save, { keys: `${MOD}S`, also: "store keep write", rare: false, when: Boolean(S?.dirty) });
     add("Go to the first thing to do", toFirst, { also: "todo missing required recommended wrong error", rare: false, when: !$("todo").hidden });
     if (rename) add(`Rename this ${thing()}…`, () => rename.click(), { also: "name title change call" });
@@ -1657,10 +1757,34 @@
   $("find").querySelector("kbd").textContent = `${MOD}K`;
   $("changes").addEventListener("click", showChanges);
   for (const node of [$("palette"), $("dialog")]) node.addEventListener("click", (e) => { if (e.target === node) node.close(); });
-  route();
-  web?.started.then(({ crossed }) => {
-    if (crossed.length) {
-      notice(`${listed(crossed)} changed on the website after you changed ${crossed.length > 1 ? "them" : "it"} here. Your own version is shown: look under Changes before you ask for it.`);
+  // What GitHub has may be newer than what the page shows.
+  let told = "";
+  const trouble = () => {
+    const { problem } = web.state;
+    if (problem === told) return;
+    told = problem;
+    if (!problem) notice("");
+    else notice(problem, h("button", { onclick: () => { notice(""); if (web.isOn()) web.send(); else signingIn(); } }, web.isOn() ? "Try again" : "Sign in"));
+  };
+  web?.listen(async (again) => {
+    bar();
+    if (!P) return; // it is still starting
+    trouble();
+    if (again) {
+      await load();
+      if (S && !S.dirty) await route();
+      await crossing();
     }
+    if ($("dialog").open && $("dialog").querySelector(".account") && $("account").textContent !== account()?.textContent) drawChanges();
+  });
+  const crossing = async () => {
+    await count();
+    const both = (C.crossed || []).map((c) => c.title);
+    if (both.length) notice(`${listed(both)} ${both.length > 1 ? "were" : "was"} also changed elsewhere, after you did.`, h("button", { onclick: () => { notice(""); showChanges(); } }, "Look at both"));
+  };
+  route().then(() => {
+    if (!web) return;
+    trouble();
+    crossing();
   });
 })();

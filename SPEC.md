@@ -62,18 +62,18 @@ table files*, has the reasoning.
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
 | `suggest.py` | ~800 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `cli.py` | ~740 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~10960 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
+| `project/` | ~11130 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**25,372 lines of source**: 17,432 of code, 3,393 of docstrings, 1,150 of
-comment, 3,397 blank. The prose share is deliberate and is house style —
+**25,544 lines of source**: 17,566 of code, 3,411 of docstrings, 1,154 of
+comment, 3,413 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 934 tests in
-15,354 lines.
+checks and the reference page are all made from it. And 943 tests in
+15,488 lines.
 
 ### The five seams
 
@@ -224,6 +224,21 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — saving and proposing from a website.** Who may write to the
+repository signs in with a token, and each save is then also a commit on a
+branch of their own; proposing opens a pull request. The part that every such
+editor needs is termloom's own file, `static/kit/github.js`, which comes with
+the design kit; `static/draft.js` adds which files a data mart has. The browser
+keeps what GitHub doesn't have yet, each file with what it was before, so a
+change made elsewhere shows as one: it waits for a choice, and no commit goes
+over it. The page has a Content-Security-Policy and may only send to GitHub, as
+the token is in it. `scripts/web_check.py` goes through it against a GitHub in
+memory (`scripts/fake_github.py`): two computers, a line that drops, a proposal
+that is accepted while the page is open.
+*`test_a_draft_goes_on_at_another_computer`,
+`test_a_change_from_elsewhere_waits_for_a_choice`,
+`test_the_page_may_only_run_and_reach_what_it_needs`.*
 
 **After 0.5 — the editor on a website.** Who misses a column is seldom who has
 Git. With `web_editor: true`, `varda site` puts the form on the site, and varda

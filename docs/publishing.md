@@ -65,7 +65,28 @@ init --repo` fills in. In GitHub Actions, varda also finds it without. On a
 site that knows no repository, the button copies the request, to send it in
 another way.
 
-Three things to know first:
+### Drafts and proposals from the browser
+
+Somebody who may change the repository can do the whole of it on the site, with
+no Git. Under *Changes*, choose *Sign in to GitHub*. The page helps to make a
+token: GitHub's form is filled in already, and only the repository is left to
+choose.
+
+- **Every save goes to a draft**: a branch of their own, named
+  `varda/PROJECT/NAME-DATE`. They can close the page and go on another day, or
+  at another computer. A new name that changes ten tables is one commit.
+- ***Propose these changes*** opens a pull request, with the changes in words.
+  What they save after that is added to it. Your checks and reviews work as for
+  any other pull request.
+- **Nothing is overwritten.** When a table was also changed elsewhere, the page
+  says so, and asks which of the two to keep.
+- **Nothing is lost.** What GitHub doesn't have yet stays in the browser, for
+  example when the connection drops.
+
+The token stays in that tab, and goes to GitHub only. It is gone when the tab
+is closed.
+
+### Before you turn it on
 
 - **The files are on the site as they are**, with their comments, drafts and
   the pinned vocabulary. Leave this off if the site has more readers than the

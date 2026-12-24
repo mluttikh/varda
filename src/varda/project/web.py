@@ -8,6 +8,8 @@ the browser is in :mod:`.browser`.
 
 from __future__ import annotations
 
+import base64
+import dataclasses
 import hashlib
 import importlib.metadata
 import importlib.resources
@@ -162,9 +164,15 @@ def bundle(project: Project, origin: Origin) -> dict[str, object]:
     paths = {pathlib.Path(os.path.abspath(p)) for p in _read(project)}  # noqa: PTH100
     root = pathlib.Path(os.path.abspath(project.root))  # noqa: PTH100
     top = pathlib.Path(os.path.commonpath([root, *(p.parent for p in paths)]))
+    rel = root.relative_to(top).as_posix()
+    inside = "" if rel == "." else f"{rel}/"
+    if origin.inside.endswith(inside):
+        above = origin.inside.removesuffix(inside)
+        origin = dataclasses.replace(origin, top=above)
     return {
         "title": project.title,
-        "root": root.relative_to(top).as_posix(),
+        "name": str(project.settings.data.get("name") or ""),
+        "root": rel,
         "files": {
             p.relative_to(top).as_posix(): p.read_text(encoding="utf-8")
             for p in sorted(paths)
@@ -189,6 +197,45 @@ def origin(project: Project) -> Origin:
         inside=(
             git.text(project.root, "rev-parse", "--show-prefix") or ""
         ).strip(),
+    )
+
+
+def _api(address: str) -> dict[str, str]:
+    """Say where GitHub answers programs, for a repository's address."""
+    server, owner, name = address.rsplit("/", 2)
+    host = server.removeprefix("https://")
+    api = f"{server}/api/v3"
+    if host == "github.com" or host.endswith(".ghe.com"):
+        api = f"https://api.{host}"
+    return {"repo": f"{owner}/{name}", "webUrl": server, "apiUrl": api}
+
+
+def _policy(page: str, api: str) -> str:
+    """Let the page run only its own scripts, and send nothing elsewhere.
+
+    Somebody's key to GitHub may be in it, so nothing a file says may ever
+    run, or take that key along.
+    """
+    inline = [
+        site.theme(),
+        *re.findall(r"<script>(.*?)</script>", page, re.DOTALL),
+    ]
+    sums = " ".join(
+        f"'sha256-{base64.b64encode(hashlib.sha256(t.encode()).digest()).decode()}'"
+        for t in inline
+    )
+    return "; ".join(
+        (
+            "default-src 'none'",
+            f"script-src 'self' 'wasm-unsafe-eval' {sums}",
+            "worker-src 'self'",
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data:",
+            f"connect-src 'self' {api}".rstrip(),
+            "frame-src 'self'",
+            "base-uri 'none'",
+            "form-action 'none'",
+        )
     )
 
 
@@ -218,12 +265,23 @@ def files(project: Project, runtime: dict[str, bytes]) -> dict[str, bytes]:
         name: (STATIC / name).read_bytes()
         for name in ("edit.js", "edit.css", "palette.js", "web.js", "worker.js")
     }
+    scripts["github.js"] = (STATIC / "kit" / "github.js").read_bytes()
+    # The scripts have no name of their own for each version, so say one.
+    marks = {n: f"{n}?{_mark(content)}" for n, content in scripts.items()}
+    draft = (STATIC / "draft.js").read_text(encoding="utf-8")
+    draft = draft.replace('"./github.js"', f'"./{marks["github.js"]}"')
+    scripts["draft.js"] = draft.encode()
+    marks["draft.js"] = f"draft.js?{_mark(draft.encode())}"
     [varda, mine] = named
+    github = _api(where.repository) if where.repository else None
     needs = {
         "repository": where.repository,
+        "github": github,
         "python": f"./{python}/",
         "varda": varda,
         "project": mine,
+        "worker": marks["worker.js"],
+        "draft": f"./{marks['draft.js']}",
         # What the page can count while it comes, and so knows to be whole.
         "sizes": {
             **{name: len(content) for name, content in named.items()},
@@ -239,15 +297,14 @@ def files(project: Project, runtime: dict[str, bytes]) -> dict[str, bytes]:
         scripts=f"<script>window.VARDA_WEB = {json.dumps(needs)}</script>\n"
         '<script src="web.js"></script>\n',
     )
-    # The scripts have no name of their own for each version, so say one.
-    marks = {
-        name: f"{name}?{_mark(content)}" for name, content in scripts.items()
-    }
     for name, marked in marks.items():
         page = page.replace(f'"{name}"', f'"{marked}"')
+    policy = _policy(page, github["apiUrl"] if github else "")
     page = page.replace(
-        "window.VARDA_WEB = {",
-        f'window.VARDA_WEB = {{"worker": "{marks["worker.js"]}", ',
+        "<head>",
+        '<head>\n<meta http-equiv="Content-Security-Policy" '
+        f'content="{policy}">',
+        1,
     )
     return {
         "index.html": page.encode(),
