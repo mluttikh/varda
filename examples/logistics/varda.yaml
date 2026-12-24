@@ -2,6 +2,7 @@ name: logistics
 title: Acme Logistics data mart
 description: Acme's shipments and warehouse stock.
 iri: https://example.org/acme/data/logistics
+site: https://mluttikh.github.io/acme-logistics-mart-demo/
 
 # Types you can use in any table, so a weight is a weight everywhere.
 types:

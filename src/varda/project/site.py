@@ -17,6 +17,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from varda.snapshot import (
     Column,
@@ -1105,6 +1106,16 @@ class _Bound:
 def page_of(table: Table) -> str:
     """Say where a table's page is in the site."""
     return f"tables/{_slug(table.name)}.html"
+
+
+def place_of(column: Column) -> str | None:
+    """Say where a column is on its table's page: ``None`` when it isn't.
+
+    A key that is there for the database only has no line of its own.
+    """
+    if words.is_machinery(column) and not column.is_measure:
+        return None
+    return f"{page_of(column.table)}#{quote(column.name)}"
 
 
 def preview(model: Model, shown: Table | Enumeration | Folder) -> str:

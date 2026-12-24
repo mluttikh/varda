@@ -11,6 +11,10 @@ code lists with the term each code means, and the dimensional facts only a
 star knows — role, grain, joins, units and what may be summed. No data
 values; codes only.
 
+A project that says where its documentation site is, ``site:``, gives each
+table and column the address of its page there, so what reads the manifest can
+link to it.
+
 Written for every model, bound or not. A manifest without a single IRI
 still says what each table is a row of and how they join, and the binding
 rules, not this file, are where a missing binding is reported.
@@ -27,9 +31,14 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from . import analysis, bind
+from .gen_sql import GenerationError
+from .project import site as pages
+from .project import words
 from .snapshot import UnboundReason
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from .ext import Context
     from .snapshot import Column, Enumeration, Mappings, Model, Table
 
@@ -37,13 +46,18 @@ FORMAT = "binding-manifest/1"
 ARTIFACT = "bindings.json"
 
 #: What ``[generator.bindings]`` may say about the source, each overriding
-#: what varda.yaml says: its ``name``, ``title`` and ``version``.
+#: what varda.yaml says: its ``name``, ``title`` and ``version``. And which
+#: of the project's own fields has a table's owner, as in ``ownership.owner``.
 SETTINGS: dict[str, type] = {
     "source": str,
     "title": str,
     "version": str,
     "repository": str,
+    "owner": str,
 }
+
+#: The field with a table's owner, until a project names another.
+OWNER = "ownership.owner"
 
 #: How a mapping's grade is written: SKOS's words, and ``unspecified`` for
 #: an ungraded one.
@@ -87,6 +101,7 @@ def generate(
     place = analysis.Placement(schema, imported)
     created = place.tables(model.tables)
     given = settings or {}
+    owners = _owners(model, given.get("owner"))
     manifest = _compact(
         {
             "format": FORMAT,
@@ -97,10 +112,11 @@ def generate(
                 "engine": engine,
                 "schema": schema or None,
                 "repository": given.get("repository"),
+                "site": _site(model),
                 "producer": "varda",
             },
             "ontologies": _ontologies(model),
-            "tables": [_table(model, place, t) for t in created],
+            "tables": [_table(model, place, t, owners) for t in created],
             "code_lists": [_code_list(model, e) for e, _ in _lists(model)],
             "wanted": _wanted(place, created),
         }
@@ -166,16 +182,54 @@ def _physical(table: Table, name: str) -> str:
     return found.physical if found is not None else name
 
 
+def _site(model: Model) -> str | None:
+    """Say where the project's documentation site is, if it has one."""
+    return (model.project.site or None) if model.project else None
+
+
+def _owners(model: Model, said: str | None) -> dict[str, str]:
+    """Say who answers for each table, by its name, as its page does.
+
+    A project's fields are its own, so one without ``ownership.owner`` has
+    no owners to write. One that names another field has to have it.
+    """
+    at = said or OWNER
+    group, _, name = at.partition(".")
+    groups = model.project.groups if model.project else ()
+    field = next((g.table.get(name) for g in groups if g.name == group), None)
+    if field is None:
+        if said is None:
+            return {}
+        msg = (
+            f"generators: bindings: owner: no table has a field {said}; "
+            f"name one of your own, as in {OWNER}"
+        )
+        raise GenerationError(msg)
+    mark = "@" if field.type == "github" else ""
+    return {
+        table.name: ", ".join(
+            f"{mark}{one}"
+            for one in field.values(table.annotations.get(f"{group}:{name}"))
+        )
+        for table in model.tables
+    }
+
+
 def _table(
-    model: Model, place: analysis.Placement, table: Table
+    model: Model,
+    place: analysis.Placement,
+    table: Table,
+    owners: Mapping[str, str],
 ) -> dict[str, Any]:
     """Describe one table and its columns."""
     return {
         "name": place.dotted(table),
         "model": table.name,
         "role": table.role.value.lower() if table.role else None,
-        "title": table.title,
+        "title": words.title(table),
         "description": table.description or None,
+        "page": pages.page_of(table) if _site(model) else None,
+        "owner": owners.get(table.name) or None,
         "grain": [_physical(table, r.name) for r in table.grain],
         "grain_statement": table.grain_statement,
         "is": _iri(model, table.uri),
@@ -198,6 +252,7 @@ def _column(
         "role": column.role.value.lower() if column.role else None,
         "title": column.title,
         "description": column.description or None,
+        "page": pages.place_of(column) if _site(model) else None,
         "joins": place.dotted(joined.table) if joined else None,
         "on": joined.key.physical if joined else None,
         "is": _iri(model, column.uri),
