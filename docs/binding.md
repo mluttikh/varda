@@ -304,6 +304,12 @@ IRIs are written in full. The file holds no data values, only codes. Its format
 is `binding-manifest/1`, which termloom reads to show, on each term's page,
 where data uses it.
 
+The file is also JSON-LD: its `@context` says what each field is in RDF, in the
+words of CSVW, R2RML, SKOS and Dublin Core. An RDF tool can load it together
+with the vocabulary's digest and ask which columns hold which term.
+[termloom's documentation](https://mluttikh.github.io/termloom/guides/engineers/data/#both-files-as-rdf)
+has an example.
+
 The source is named after `name`, `title` and `version` in `varda.yaml`. To name
 it otherwise:
 

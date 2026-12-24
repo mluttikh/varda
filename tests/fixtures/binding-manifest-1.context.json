@@ -1,0 +1,30 @@
+{
+  "@context": {
+    "@version": 1.1,
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+    "dcterms": "http://purl.org/dc/terms/",
+    "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "csvw": "http://www.w3.org/ns/csvw#",
+    "rr": "http://www.w3.org/ns/r2rml#",
+    "foaf": "http://xmlns.com/foaf/0.1/",
+    "sdo": "https://schema.org/",
+    "dcat": "http://www.w3.org/ns/dcat#",
+    "iri": "@id",
+    "source": "@nest",
+    "name": "dcterms:identifier",
+    "title": "dcterms:title",
+    "description": "dcterms:description",
+    "version": "dcat:version",
+    "site": {"@id": "foaf:homepage", "@type": "@id"},
+    "repository": {"@id": "sdo:codeRepository", "@type": "@id"},
+    "ontologies": "dcterms:references",
+    "is": {"@id": "rr:class", "@type": "@id"},
+    "about": "dcterms:subject",
+    "tables": {"@id": "csvw:table", "@context": {"name": "rr:tableName", "owner": "sdo:maintainer", "grain": "csvw:primaryKey", "grain_statement": "rdfs:comment", "columns": {"@id": "csvw:column", "@container": "@list", "@context": {"name": "csvw:name", "title": "csvw:title", "is": {"@id": "rr:predicate", "@type": "@id"}, "required": "csvw:required", "unit": "sdo:unitText", "type": {"@id": "csvw:datatype", "@type": "@vocab"}, "string": "xsd:string", "integer": "xsd:integer", "decimal": "xsd:decimal", "float": "xsd:float", "double": "xsd:double", "boolean": "xsd:boolean", "date": "xsd:date", "datetime": "xsd:dateTime", "time": "xsd:time", "codes": null, "uuid": "xsd:string", "uri": "xsd:anyURI", "uriorcurie": "xsd:anyURI", "ncname": "xsd:NCName"}}}},
+    "code_lists": "@included",
+    "kinds_of": {"@id": "dcterms:subject", "@type": "@id"},
+    "system": {"@id": "dcterms:conformsTo", "@type": "@id"},
+    "codes": {"@id": "skos:hasTopConcept", "@context": {"code": "skos:notation", "title": "skos:prefLabel", "means": {"@id": "skos:exactMatch", "@type": "@id"}}}
+  }
+}

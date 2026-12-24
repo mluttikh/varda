@@ -65,15 +65,15 @@ table files*, has the reasoning.
 | `project/` | ~8360 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**22,505 lines of source**: 15,318 of code, 3,147 of docstrings, 1,077 of
-comment, 2,963 blank. The prose share is deliberate and is house style —
+**22,516 lines of source**: 15,323 of code, 3,149 of docstrings, 1,080 of
+comment, 2,964 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 837 tests in
-13,613 lines.
+checks and the reference page are all made from it. And 838 tests in
+13,652 lines.
 
 ### The five seams
 
@@ -224,6 +224,14 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — the manifest is RDF too.** `bindings.json` has a line `@context`,
+the address of a JSON-LD context that termloom publishes beside the format's
+schema. With it an RDF tool reads the same file as statements, in the words of
+CSVW, R2RML, SKOS and Dublin Core, and can join them to the vocabulary's
+digest. Varda writes the line and reads nothing with it, so it needs neither an
+RDF library nor a connection.
+*`test_the_manifest_can_be_read_as_rdf`*
 
 **After 0.5 — the vocabulary in the site.** The site named a term and linked to
 it, and a reader had to follow the link to learn more. A term now has a card

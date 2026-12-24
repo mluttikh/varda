@@ -14,6 +14,10 @@
       "const": "binding-manifest/1",
       "description": "The format and its major version."
     },
+    "@context": {
+      "type": "string",
+      "description": "The address of the JSON-LD context that says what each field is in RDF. With it the file is JSON-LD too, and RDF tools can read it. Ignore it to read the file as plain JSON. Since varda 0.6."
+    },
     "source": {
       "type": "object",
       "required": [
