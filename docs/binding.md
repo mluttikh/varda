@@ -17,6 +17,9 @@ measures:
     means: {close: acmeo:grossWeight}
 ```
 
+To try it with a small vocabulary of your own, follow
+[Terms and data together](https://mluttikh.github.io/termloom/getting-started/with-data/).
+
 You need not know whether a term is a class, a property or a concept. The
 vocabulary says so, and Varda checks that it fits.
 

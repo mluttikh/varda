@@ -965,13 +965,8 @@ rules documented for free.
 `docs/reference/` before the site build, rather than hooking into a
 generator's plugin API.
 
-The static-site tooling here is in flux. MkDocs last shipped 1.6.1 in August
-2024 and has announced a 2.0 that will not support existing plugins, themes
-or config files. Material for MkDocs reaches end of life on 5 November 2026,
-with [Zensical](https://zensical.org) as its successor, and
-[ProperDocs](https://properdocs.org) continuing MkDocs 1.x.
-
-A plugin would bind these docs to whichever of those wins. A script that
-writes Markdown works with all of them — verified: this site builds
-identically under Material for MkDocs, ProperDocs and Zensical, from the same
-unchanged `mkdocs.yml`.
+That has paid off once. The site was built with Material for MkDocs, which gets
+no updates after 5 May 2027, and now with its successor
+[Zensical](https://zensical.org), which termloom's site uses too. The script
+didn't change, and neither did a page: a plugin would have had to be written
+again.

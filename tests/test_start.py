@@ -8,6 +8,7 @@ import re
 import shlex
 import subprocess
 import threading
+import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -381,3 +382,28 @@ def test_the_readme_of_a_project_names_real_commands(mart: Path) -> None:
         assert stopped.value.code == 0
     assert api.load(mart).version == "0.1.0"
     assert __version__
+
+
+# --- the documentation -----------------------------------------------------
+
+
+def test_every_page_is_in_the_menu() -> None:
+    """A page left out of it is one nobody finds."""
+    setup = tomllib.loads((ROOT / "zensical.toml").read_text(encoding="utf-8"))
+    named = set(re.findall(r"'([\w/-]+\.md)'", str(setup["project"]["nav"])))
+    docs = ROOT / "docs"
+    pages = {p.relative_to(docs).as_posix() for p in docs.rglob("*.md")}
+    made = {f"reference/{name}.md" for name in ("fields", "rules", "cli")}
+    assert named == pages | made
+
+
+def test_nothing_installs_from_github_after_the_release() -> None:
+    """The mark `until 0.6.0` says when a page goes back to PyPI."""
+
+    def number(version: str) -> tuple[int, ...]:
+        return tuple(int(n) for n in version.split(".")[:3])
+
+    for page in (ROOT / "README.md", *(ROOT / "docs").rglob("*.md")):
+        text = page.read_text(encoding="utf-8")
+        for until in re.findall(r"(?:<!--|#) until (\d+\.\d+\.\d+)\b", text):
+            assert number(until) > number(__version__), page.name

@@ -67,7 +67,7 @@ Full documentation: **<https://mluttikh.github.io/varda/>**
 ## Install
 
 ```console
-uv tool install varda
+uv tool install "varda @ git+https://github.com/mluttikh/varda"   # until 0.6.0 is on PyPI
 
 varda init my-mart --title "My data mart"
 cd my-mart
@@ -76,7 +76,7 @@ varda serve     # the website, still empty: Ctrl-C stops it
 varda edit      # write tables in the browser
 ```
 
-Or `pip install varda`. Python 3.11 or newer. The only dependency is PyYAML.
+Python 3.11 or newer. The only dependency is PyYAML.
 
 ## What it gives you
 
@@ -222,20 +222,21 @@ A rule code is never reused for a different rule. The numbers freeze at 1.0.
 
 ```console
 pip install -e ".[docs]"
-mkdocs serve
+python scripts/gen_reference.py
+zensical serve
 ```
 
-Then open **<http://127.0.0.1:8000/varda/>**, with the `/varda/` path.
+Then open <http://localhost:8000>.
 
 The fields, rules and command-line pages are generated from the package into a
-git-ignored `docs/reference/`, so they can't drift from the code. `mkdocs
-serve` regenerates them on every rebuild and watches `src/` as well as `docs/`.
+git-ignored `docs/reference/`, so they can't drift from the code. Run the script
+again after changing the code.
 
 To build the static site the way CI does:
 
 ```console
 python scripts/gen_reference.py
-mkdocs build --strict
+zensical build --clean --strict
 ```
 
 ## License

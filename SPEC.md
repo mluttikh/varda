@@ -72,8 +72,8 @@ constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 876 tests in
-14,279 lines.
+checks and the reference page are all made from it. And 878 tests in
+14,305 lines.
 
 ### The five seams
 
@@ -224,6 +224,15 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — the documentation has termloom's menu.** The site is built with
+Zensical, as termloom's is, because Material for MkDocs gets no updates after
+5 May 2027. The menu has the same parts: Getting started, Guides, Concepts and
+Reference. Every page kept its address. termloom's site has a tutorial for both
+tools, that ends with two websites linking to each other, and its repository
+has the test that follows it.
+*`test_every_page_is_in_the_menu`,
+`test_nothing_installs_from_github_after_the_release`*
 
 **After 0.5 — the same commands as termloom.** Somebody who describes data and
 its vocabulary had two sets of commands to learn. `varda init` starts a project
@@ -1183,19 +1192,16 @@ pages are data, and setuptools will happily build a wheel without them if
 
 ```console
 pip install -e ".[docs]"
-mkdocs serve          # http://127.0.0.1:8000/varda/
+python scripts/gen_reference.py   # again after changing the code
+zensical serve                    # http://localhost:8000
 ```
 
 `docs/reference/` — fields, rules, command line — is generated from the
-package by `scripts/gen_reference.py` and git-ignored. `mkdocs serve` watches
-`src/` and regenerates on every rebuild, in a subprocess: an in-process call
-would read the already-imported module and silently regenerate stale pages.
-
-The generator is a script rather than a site-generator plugin, so the docs
-build unchanged under Material for MkDocs, ProperDocs and Zensical. That is
-deliberate — MkDocs 1.x is unmaintained, its announced 2.0 breaks existing
-plugins, and Material for MkDocs reaches end of life on 5 November 2026.
-`mkdocs` is pinned `<2` so a release cannot break the build unattended.
+package by `scripts/gen_reference.py` and git-ignored. It is a script rather
+than a plugin of the site generator, so moving from Material for MkDocs to
+Zensical changed no page. The setup is `zensical.toml`; its menu and theme are
+termloom's, and a page's address is its file's, so a page moves in the menu
+without moving on the web.
 
 ### House rules
 
