@@ -96,7 +96,9 @@ class Handler(BaseHTTPRequestHandler):
             text = (STATIC / "edit.html").read_text(encoding="utf-8")
             page = text.replace("{{token}}", self.server.token)
             self._send(page.encode(), "text/html; charset=utf-8")
-        elif url.path in {"/edit.css", "/edit.js", "/site.css"}:
+        elif url.path == "/site.css":
+            self._file("site.css", site.styles().encode())
+        elif url.path in {"/edit.css", "/edit.js"}:
             self._file(url.path[1:], (STATIC / url.path[1:]).read_bytes())
         elif url.path.startswith("/site/"):
             self._site(url.path.removeprefix("/site/") or "index.html")

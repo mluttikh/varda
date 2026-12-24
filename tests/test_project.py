@@ -931,7 +931,9 @@ def test_a_term_no_longer_in_use_says_so_beside_the_column(
     path.write_text(json.dumps(digest), encoding="utf-8")
     pages = site.build(api.load(project))
     row = pages["tables/shipment.html"].partition('id="tracking_number"')[2]
-    assert '<span class="tag old">deprecated</span>' in row.split("</tr>")[0]
+    row = row.split("</tr>")[0]
+    assert '<span class="badge s-deprecated"><svg class="icon"' in row
+    assert "Deprecated</span>" in row
     [term] = [e for e in found_in(pages) if e["n"] == "tracking number"]
     assert (term["s"], term["r"]) == ("deprecated", "gross weight")
     assert term["w"] == "Shipping"
@@ -1348,8 +1350,10 @@ def test_a_draft_is_on_the_site_and_says_so(project: pathlib.Path) -> None:
     path = project / "tables" / "claim.yaml"
     path.write_text(UNFINISHED, encoding="utf-8")
     pages = site.build(api.load(project))
-    assert "Draft</span>" in pages["tables/claim.html"]
-    assert "Draft</span>" not in pages["tables/shipment.html"]
+    # Not to be confused with a term that is a draft in the vocabulary.
+    mark = '<span class="badge wanted">Draft</span>'
+    assert mark in pages["tables/claim.html"]
+    assert mark not in pages["tables/shipment.html"]
     tables = json.loads(pages["model.json"])["tables"]
     assert [t["name"] for t in tables if t["draft"]] == ["Claim"]
 
