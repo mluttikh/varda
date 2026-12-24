@@ -37,7 +37,11 @@ MADE = re.compile(r"# Made by varda (\d[\w.]*) \(([0-9a-f]{12})\)[^\n]*\n")
 OWN = re.compile(r"^( +(VARDA|MODEL): )(.*)$", re.MULTILINE)
 #: What a workflow installs, when that is one minor release of varda.
 PIN = re.compile(r"\bvarda(~=|==)(\d+)\.(\d+)\.(\d+|\*)(?![\w.*])")
-IGNORED = "# What varda serve and varda site write\n/site/\n/public/\n"
+IGNORED = (
+    "# What varda serve and varda site write\n/site/\n/public/\n"
+    "# Where the vocabulary's editor is on this computer (varda edit)\n"
+    "/varda.local.yaml\n"
+)
 
 
 class MakingError(Exception):

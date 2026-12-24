@@ -123,6 +123,7 @@ textarea { resize: vertical; min-height: 64px; }
 .chosen .pair select { width: auto; }
 .suggest { margin-top: 6px; font-size: var(--text-sm); color: var(--muted); }
 .suggest:empty { display: none; }
+[data-path] { scroll-margin-top: 72px; }
 
 /* Folders, and what is asked for */
 .form section > h2 + .muted { margin: 4px 0 12px; font-size: var(--text-base); }

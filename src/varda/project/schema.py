@@ -542,30 +542,37 @@ def terms(project: Project) -> list[dict[str, Any]]:
     pinned = project.registry.pinned
     if pinned is None:
         return []
+    out = [term for digest in pinned.digests for term in terms_of(digest)]
+    return sorted(out, key=_by_name)
+
+
+def _by_name(term: Mapping[str, Any]) -> tuple[str, str]:
+    return str(term["name"]).lower(), str(term["curie"])
+
+
+def terms_of(digest: Digest) -> list[dict[str, Any]]:
+    """List one vocabulary's terms, those in use only, by name."""
     out = []
-    for digest in pinned.digests:
-        for iri, entity in digest.entities.items():
-            if entity.get("status") in {"deprecated", "withdrawn"}:
-                continue
-            short = digest.curie(iri)
-            kind = str(entity.get("kind"))
-            other = entity.get("otherNames") or {}
-            out.append(
-                {
-                    "curie": short,
-                    "iri": iri,
-                    "name": digest.text(entity.get("name")) or short,
-                    "definition": digest.text(entity.get("definition")),
-                    "kind": kind,
-                    "says": KIND_WORDS.get(kind, "property"),
-                    "status": entity.get("status") or "",
-                    "page": page_of(digest, entity),
-                    "also": [n for names in other.values() for n in names],
-                    #: The classes that model a term: for what a row is, the
-                    #: class says it better than the word.
-                    "classes": [
-                        digest.curie(c) for c in entity.get("classes", [])
-                    ],
-                }
-            )
-    return sorted(out, key=lambda t: (str(t["name"]).lower(), t["curie"]))
+    for iri, entity in digest.entities.items():
+        if entity.get("status") in {"deprecated", "withdrawn"}:
+            continue
+        short = digest.curie(iri)
+        kind = str(entity.get("kind"))
+        other = entity.get("otherNames") or {}
+        out.append(
+            {
+                "curie": short,
+                "iri": iri,
+                "name": digest.text(entity.get("name")) or short,
+                "definition": digest.text(entity.get("definition")),
+                "kind": kind,
+                "says": KIND_WORDS.get(kind, "property"),
+                "status": entity.get("status") or "",
+                "page": page_of(digest, entity),
+                "also": [n for names in other.values() for n in names],
+                #: The classes that model a term: for what a row is, the
+                #: class says it better than the word.
+                "classes": [digest.curie(c) for c in entity.get("classes", [])],
+            }
+        )
+    return sorted(out, key=_by_name)

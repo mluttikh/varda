@@ -67,6 +67,7 @@
   // --- state ---------------------------------------------------------------
 
   let P = null; // the project, as the server describes it
+  let N = []; // the vocabularies whose editor runs beside this one
   let S = null; // the file being edited
   const stored = new WeakSet(); // entries the file already had
   const opened = new WeakSet(); // entries shown open
@@ -78,6 +79,28 @@
     $("home").textContent = P.title;
     document.title = P.title;
   };
+  // The vocabulary's editor may run beside this one: it can open a term and
+  // start one, and knows terms that no release has yet. Asked for on its own,
+  // so nothing here waits for it, and again when somebody comes back.
+  let looked = 0;
+  const look = async () => {
+    if (Date.now() - looked < 3000) return;
+    looked = Date.now();
+    try {
+      const found = await ask("/api/beside");
+      if (found.problem) notice(found.problem);
+      if (JSON.stringify(found.beside) === JSON.stringify(N)) return;
+      N = found.beside;
+      if (S) { later(); paint(); }
+    } catch { /* it is only a help */ }
+  };
+  const newer = () => N.flatMap((v) => v.terms.map((t) => ({ ...t, newer: v })));
+  const allTerms = () => [...P.terms, ...newer()];
+  const filled = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => encodeURIComponent(values[key] ?? ""));
+  const there = (v, template, values, text) => template
+    && h("a", { href: filled(template, values), target: `varda-${v.name}`, title: `In the editor of ${v.title}` }, text);
+  // The vocabulary a term is from, if its editor runs: by its prefix.
+  const besideOf = (term) => term.newer || N.find((v) => v.prefixes.includes(term.curie.split(":")[0]));
   const kindOf = (data) => KINDS.find((k) => k in data);
   const ownSection = () => P.columns[kindOf(S.data)] || "attributes"; // where its own columns are
   const folderAt = (path) => P.folders.find((f) => f.path === path) || P.folders.find((f) => !f.path);
@@ -183,7 +206,7 @@
 
   // --- opening, previewing, saving -----------------------------------------
 
-  const start = (more) => ({ file: null, hash: null, dirty: false, isNew: false, findings: [], suggestions: {}, gaps: [], folder: "", ...more });
+  const start = (more) => ({ file: null, hash: null, dirty: false, isNew: false, findings: [], suggestions: {}, asked: {}, gaps: [], folder: "", ...more });
 
   const open = async (file) => {
     const now = here;
@@ -199,6 +222,20 @@
     keep();
     draw();
     preview();
+  };
+
+  // From another tool, which knows a table or column by its name in the
+  // database: its file, with its own part of the form in view.
+  const openAt = async (name) => {
+    const found = await ask(`/api/place?name=${encodeURIComponent(name)}`);
+    here = `#/${found.file}`;
+    history.replaceState(null, "", here);
+    await open(found.file);
+    const node = view.querySelector(`[data-path="${CSS.escape(found.path.join(".") || "means")}"]`);
+    if (!node) return;
+    if (node.tagName === "DETAILS") node.open = true;
+    for (let up = node.closest("details"); up; up = up.parentElement.closest("details")) up.open = true;
+    node.scrollIntoView({ block: "start" });
   };
 
   const make = (kind) => {
@@ -284,6 +321,7 @@
     if (now !== asked || S !== mine) return;
     S.findings = found.findings;
     S.suggestions = found.suggestions || {};
+    S.asked = found.asked || {};
     S.gaps = found.gaps || [];
     show(found);
     paint();
@@ -413,12 +451,32 @@
           h("button", { class: "plain", onclick: () => slot.use(found) }, "Use it"));
         return;
       }
+      if (slot.asked) {
+        slot.replaceChildren(...N.flatMap((v) => elsewhere(v, S.asked[slot.dataset.for], slot)));
+        return;
+      }
       slot.replaceChildren(...(term
         ? [`Perhaps ${found.grade === "close" ? "close to " : ""}“${term.name}”: ${found.why}. `,
            h("button", { class: "plain", onclick: () => slot.use(found) }, "Use it")]
         : []));
     });
   };
+
+  // What the vocabulary's own editor says to a request, or the way to start
+  // the term there. No release has it yet, so a pull can't bring it.
+  const elsewhere = (v, request, slot) => {
+    if (!request) return [];
+    const said = v.requests.find((r) => r.id === request.id && r.asked === request.asked);
+    if (said && !said.term) return [`The vocabulary on this computer says no: ${said.why} `];
+    if (said) {
+      return [h("span", { class: "badge ok" }, "answered"), ` “${said.name || said.term}”, in the vocabulary on this computer. ${notYet(v)} `,
+        h("button", { class: "plain", onclick: () => slot.use({ grade: "is", term: said.term }) }, "Use it already")];
+    }
+    const name = slot.dataset.for.split(".").at(-2);
+    return [there(v, v.new, { name: spoken(name || S.data.title || S.data[S.kind]), definition: request.asked, near: request.near,
+      request: `${v.source}/${request.id}` }, `Start this term in ${N.length > 1 ? v.title : "the vocabulary"}`), " "].filter(Boolean);
+  };
+  const notYet = (v) => (v.release ? `It is newer than ${v.release}, the release this project uses.` : "The release this project uses doesn't have it.");
 
   const toFirst = () => {
     const first = view.querySelector(".finding.error, .finding.warning") || view.querySelector(".level.required.missing")
@@ -640,12 +698,15 @@
       return h("div", { class: "chosen" }, `Several terms: ${pairs.map(([, t]) => t).join(", ")}. Change them in the file.`);
     }
     const [grade, curie] = pairs[0];
-    const term = P.terms.find((t) => t.curie === curie);
+    const term = allTerms().find((t) => t.curie === curie);
+    const v = term && besideOf(term);
     return h("div", { class: "chosen" },
       h("div", { class: "pair" }, h("strong", {}, term ? term.name : curie),
         h("div", { class: "pair" },
           select({ get: () => (grade === "exact" ? "is" : grade), set: (v) => redo(v === "is" ? curie : { [v]: curie }) }, GRADES, { "aria-label": "How close" }), clear)),
-      term && h("p", { class: "help" }, term.definition));
+      term && h("p", { class: "help" }, term.definition, v && " ", v && there(v, v.open, { iri: term.iri }, "Open the term")),
+      term?.newer && h("p", { class: "help" }, h("span", { class: "badge wanted" }, "newer"),
+        ` ${notYet(term.newer)} Once it is released, take that release over with varda bind pull. Until then varda check reports it.`));
   };
 
   const fits = (path) => {
@@ -671,7 +732,7 @@
 
   const picker = (choose, path) => {
     const rank = fits(path);
-    const ranked = P.terms.map((t) => [rank(t), t]).filter(([r]) => r >= 0);
+    const ranked = () => allTerms().map((t) => [rank(t), t]).filter(([r]) => r >= 0);
     const list = h("ul", { class: "terms", role: "listbox", hidden: true });
     let at = 0;
     const lines = () => [...list.children];
@@ -686,7 +747,7 @@
     const fill = () => {
       const typed = field.value.trim();
       const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
-      const found = ranked
+      const found = ranked()
         .map(([r, t]) => {
           const name = t.name.toLowerCase();
           const rest = `${name} ${t.also.join(" ")} ${t.curie} ${t.definition}`.toLowerCase();
@@ -696,7 +757,7 @@
         .filter(Boolean).sort((a, b) => b[0] - a[0]).slice(0, 30);
       list.replaceChildren(
         ...found.map(([, t]) =>
-          option([h("strong", {}, t.name), " ", h("span", { class: "muted" }, t.says), t.definition && h("p", {}, t.definition)],
+          option([h("strong", {}, t.name), " ", h("span", { class: "muted" }, t.newer ? `${t.says}, newer than ${t.newer.release || "your release"}` : t.says), t.definition && h("p", {}, t.definition)],
             () => choose(t.curie))),
         option(typed ? `Not there: ask for a term for “${typed}”` : "Not there: ask for a new term", () => choose({ wanted: typed || " " }), "other"),
         option("It needs no term", () => choose({ nothing: Object.keys(P.reasons)[0] }), "other"));
@@ -1295,6 +1356,7 @@
     here = location.hash;
     const now = here;
     S = null;
+    look();
     notice("");
     window.scrollTo(0, 0);
     const at = here.replace(/^#\/?/, "");
@@ -1305,6 +1367,7 @@
       if (at.startsWith("new/")) make(at.slice(4));
       else if (at === "requirements") requirements();
       else if (at.endsWith(`/${FOLDER}`) && !P.folders.find((f) => f.path === folderOf(at))?.described) await describe(at);
+      else if (at.startsWith("at/")) await openAt(decodeURIComponent(at.slice(3)));
       else if (at) await open(at);
       else {
         home();
@@ -1332,5 +1395,6 @@
   });
   window.addEventListener("beforeunload", (e) => { if (S?.dirty) e.preventDefault(); });
   window.addEventListener("hashchange", route);
+  window.addEventListener("focus", look);
   route();
 })();

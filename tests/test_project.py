@@ -6,9 +6,11 @@ these tests hold is what somebody trying the format sees.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import html.parser
 import http.client
+import http.server
 import json
 import pathlib
 import re
@@ -26,6 +28,7 @@ from varda import api, cli, linkml
 from varda.ext import Extension, ExtensionError, Options
 from varda.linkml import settings as linkml_settings
 from varda.project import (
+    beside,
     editor,
     fields,
     load,
@@ -36,6 +39,7 @@ from varda.project import (
     site,
 )
 from varda.project import source as files
+from varda.project.editor import EditError, Editor
 from varda.snapshot import ColumnRole, Place, UnboundReason
 
 if TYPE_CHECKING:
@@ -2939,3 +2943,162 @@ def test_the_form_and_the_site_show_the_answers(
     page = site.build(api.load(answered))["vocabulary.html"]
     assert "<b>The vocabulary has it now:</b>" in page
     assert "<b>The vocabulary said no:</b> Use the ISO country codes." in page
+
+
+# --- the vocabulary's editor beside this one ---------------------------------
+
+#: What termloom's editor offers, as it writes it.
+LINKS = (
+    '"/edit/#iri={iri}"; rel="edit-form", '
+    '"/edit/#new=&name={name}&definition={definition}&answers={request}'
+    '&near={near}"; rel="create-form"'
+)
+
+
+@contextlib.contextmanager
+def vocabulary_editor(
+    digest: dict[str, Any], links: str = LINKS
+) -> Iterator[str]:
+    """Serve a digest as the editor of a vocabulary does."""
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            pass
+
+        def do_GET(self) -> None:
+            self.send_response(200 if self.path == "/api/digest.json" else 404)
+            self.send_header("Link-Template", links)
+            self.end_headers()
+            self.wfile.write(json.dumps(digest).encode())
+
+    made = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=made.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{made.server_address[1]}/"
+    finally:
+        made.shutdown()
+        made.server_close()
+
+
+def look_at(project: pathlib.Path, address: str) -> list[dict[str, Any]]:
+    local = f"vocabulary: {{acme: '{address}'}}\n"
+    (project / "varda.local.yaml").write_text(local, encoding="utf-8")
+    found = Editor(project).beside()
+    assert "problem" not in found
+    return list(found["beside"])
+
+
+def test_the_vocabularys_editor_says_what_no_release_has(
+    project: pathlib.Path,
+) -> None:
+    path = project / "meaning/acme.digest.json"
+    digest = json.loads(path.read_text(encoding="utf-8"))
+    digest["entities"].append(
+        {
+            "iri": ACME + "quantity-on-hand",
+            "kind": "term",
+            "name": {"en": "Quantity on hand"},
+        }
+    )
+    digest["requests"] = [
+        {
+            "source": "logistics",
+            "id": "InventorySnapshot.quantity_on_hand",
+            "asked": ON_HAND,
+            "status": "answered",
+            "iri": ACME + "quantity-on-hand",
+        },
+        {"source": "another", "id": "X", "asked": "Y", "why": "Z"},
+    ]
+    with vocabulary_editor(digest) as address:
+        [found] = look_at(project, address)
+        digest["entities"] = digest["entities"][-1:]
+        assert look_at(project, address) == [], "another vocabulary is open"
+    assert look_at(project, address) == [], "it was stopped"
+    assert [t["curie"] for t in found["terms"]] == ["acme:quantity-on-hand"]
+    assert found["open"] == f"{address}edit/#iri={{iri}}"
+    assert found["new"].startswith(f"{address}edit/#new=")
+    assert [(r["id"], r["term"], r["name"]) for r in found["requests"]] == [
+        (
+            "InventorySnapshot.quantity_on_hand",
+            "acme:quantity-on-hand",
+            "Quantity on hand",
+        )
+    ]
+
+
+def test_an_editor_gives_links_to_itself_only() -> None:
+    here = "http://127.0.0.1:8001/"
+    links = '"https://evil.example/{iri}"; rel="edit-form", "/a"; rel="next"'
+    assert beside.offers(links, here) == {"next": f"{here}a"}
+    assert set(beside.offers(LINKS, here)) == {"edit-form", "create-form"}
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("vocabulary: {acme: 'https://evil.example/'}", "on this computer"),
+        ("vocabulary: {acme: 'http://127.0.0.1.x.example'}", "this computer"),
+        ("vocabulary: {other: 'http://127.0.0.1:1/'}", "no vocabulary other"),
+        ("vocabulary: [acme]", "gives each vocabulary"),
+        ("vocabulary: {", "cannot be read"),
+    ],
+)
+def test_the_local_file_names_an_editor_on_this_computer(
+    project: pathlib.Path, text: str, problem: str
+) -> None:
+    (project / "varda.local.yaml").write_text(text, encoding="utf-8")
+    found = Editor(project).beside()
+    assert found["beside"] == []
+    assert problem in found["problem"]
+
+
+def test_without_a_local_file_the_usual_address_is_looked_at(
+    project: pathlib.Path,
+) -> None:
+    assert beside.addresses(project, ["acme"]) == {"acme": beside.USUAL}
+    local = project / "varda.local.yaml"
+    local.write_text("vocabulary: {acme: false}", encoding="utf-8")
+    assert beside.addresses(project, ["acme"]) == {}
+
+
+def test_a_column_is_found_by_the_name_others_know(
+    project: pathlib.Path,
+) -> None:
+    editor = Editor(project)
+    column = {"file": STOCK, "path": ["measures", "quantity_on_hand"]}
+    name = "fct_inventory_snapshot.quantity_on_hand"
+    assert editor.place(f"mart.{name}") == column
+    assert editor.place("InventorySnapshot.quantity_on_hand") == column
+    link = {"file": STOCK, "path": ["dimensions", "warehouse"]}
+    assert editor.place("mart.fct_inventory_snapshot.warehouse_key") == link
+    table = {"file": STOCK, "path": []}
+    assert editor.place("mart.fct_inventory_snapshot") == table
+    with pytest.raises(EditError, match="no table or column x"):
+        editor.place("x")
+
+
+def test_the_form_says_what_is_asked_and_what_is_near(
+    project: pathlib.Path,
+) -> None:
+    editor = Editor(project)
+    said = editor.preview(STOCK, editor.table(STOCK)["data"])["asked"]
+    request = said["measures.quantity_on_hand.means"]
+    assert request["id"] == "InventorySnapshot.quantity_on_hand"
+    assert request["asked"] == ON_HAND
+    assert request["near"].startswith(ACME)
+
+
+def test_the_editor_serves_the_manifest_with_the_way_in(
+    running: server.Server,
+) -> None:
+    """Also while a table is wrong: whoever corrects it wants to open it."""
+    change(running.editor.root, STOCK, "additivity: semi_additive", "")
+    port = running.server_address[1]
+    link = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    link.request("GET", "/bindings.json")
+    answer = link.getresponse()
+    assert json.loads(answer.read())["source"]["name"] == "logistics"
+    assert answer.headers["Link-Template"] == '"/#/at/{place}"; rel="edit-form"'
+    link.close()
+    assert call(running, "/bindings.json", {"Host": "evil.example"}) == 403

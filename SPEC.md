@@ -62,18 +62,18 @@ table files*, has the reasoning.
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
 | `suggest.py` | ~800 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `cli.py` | ~740 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~9520 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
+| `project/` | ~9810 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**23,929 lines of source**: 16,403 of code, 3,251 of docstrings, 1,109 of
-comment, 3,166 blank. The prose share is deliberate and is house style —
+**24,220 lines of source**: 16,606 of code, 3,287 of docstrings, 1,117 of
+comment, 3,210 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 884 tests in
-14,469 lines.
+checks and the reference page are all made from it. And 895 tests in
+14,632 lines.
 
 ### The five seams
 
@@ -224,6 +224,20 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — two editors that know each other.** `varda edit` and
+`termloom edit` on one computer each open the right thing in the other.
+`project/beside.py` fetches the digest that the vocabulary's editor serves and
+reads from its `Link-Template` header (RFC 9652) how to open a term there
+(`edit-form`) or start one (`create-form`); `/bindings.json` offers the same for
+a table or column. So neither tool knows the other's addresses, and neither
+exchange file got a field for them. The form offers *Start this term*, terms
+that are newer than the pinned release, marked, and *Open the term*. The pin
+remains what counts: `varda check` never looks. It is only the editor's, only
+on this computer (`varda.local.yaml` can name another port and nothing
+further away), and the page never waits for it.
+*`test_the_vocabularys_editor_says_what_no_release_has`,
+`test_the_local_file_names_an_editor_on_this_computer`*
 
 **After 0.5 — a request gets its answer.** `means: {wanted: …}` sent a request
 to the vocabulary, and nothing came back: somebody had to notice the new term

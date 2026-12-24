@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from varda import api
 
-from . import site
+from . import beside, site
 from .editor import EditError, Editor, StaleError
 
 if TYPE_CHECKING:
@@ -37,6 +37,8 @@ QUESTIONS: dict[
     tuple[str, str], Callable[[Editor, dict[str, Any]], dict[str, Any]]
 ] = {
     ("GET", "/api/project"): lambda e, _: e.project(),
+    ("GET", "/api/beside"): lambda e, _: e.beside(),
+    ("GET", "/api/place"): lambda e, g: e.place(str(g.get("name"))),
     ("GET", "/api/table"): lambda e, g: e.table(str(g.get("file"))),
     ("POST", "/api/preview"): lambda e, g: e.preview(
         str(g.get("file")), g["data"], g.get("was")
@@ -100,6 +102,8 @@ class Handler(BaseHTTPRequestHandler):
             self._file("site.css", site.styles().encode())
         elif url.path in {"/edit.css", "/edit.js"}:
             self._file(url.path[1:], (STATIC / url.path[1:]).read_bytes())
+        elif url.path == "/bindings.json":
+            self._manifest()
         elif url.path.startswith("/site/"):
             self._site(url.path.removeprefix("/site/") or "index.html")
         elif url.path.startswith("/api/") and self._trusted():
@@ -136,6 +140,16 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json(HTTPStatus.OK, found)
 
+    def _manifest(self) -> None:
+        """Give the vocabulary's editor what is bound here, and the way in."""
+        try:
+            text = self.server.editor.manifest()
+        except Exception as exc:  # noqa: BLE001 - half-written files
+            self._say(HTTPStatus.CONFLICT, f"there is no manifest: {exc}")
+            return
+        kind = "application/json; charset=utf-8"
+        self._send(text.encode(), kind, links=beside.OFFERS)
+
     def _site(self, rel: str) -> None:
         files = site.build(api.load(self.server.editor.root))
         if rel in files:
@@ -155,9 +169,16 @@ class Handler(BaseHTTPRequestHandler):
         self._send(text.encode(), "application/json; charset=utf-8", status)
 
     def _send(
-        self, content: bytes, kind: str, status: HTTPStatus = HTTPStatus.OK
+        self,
+        content: bytes,
+        kind: str,
+        status: HTTPStatus = HTTPStatus.OK,
+        *,
+        links: str = "",
     ) -> None:
         self.send_response(status)
+        if links:
+            self.send_header("Link-Template", links)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
