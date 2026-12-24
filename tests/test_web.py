@@ -23,7 +23,7 @@ import pytest
 
 from varda import api
 from varda.cli import main
-from varda.project import browser, questions, web
+from varda.project import browser, questions, reader, web
 
 STATIC = web.STATIC
 EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
@@ -406,6 +406,77 @@ def test_a_company_can_have_its_own_github(address: str, answers: str) -> None:
     assert f"{where['webUrl']}/{where['repo']}" == address
 
 
+def test_the_vocabularys_website_has_an_editor_too(
+    root: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    """Its digest says how to open a term there, and only there."""
+    digest = root / "meaning" / "acme.digest.json"
+    raw = json.loads(digest.read_text(encoding="utf-8"))
+    there = raw["ontology"]["site"]
+
+    def look(name: str, links: Any) -> list[dict[str, Any]]:
+        raw["ontology"]["links"] = links
+        digest.write_text(json.dumps(raw), encoding="utf-8")
+        session = visit(bundled(root), tmp_path / name)
+        found: list[dict[str, Any]] = ask(session, "GET", "/api/beside")[
+            "found"
+        ]["beside"]
+        return found
+
+    template = "edit/#iri={iri}"
+    [one] = look("good", {"edit-form": template, "create-form": "edit/#new"})
+    assert one["open"] == f"{there}{template}"
+    assert one["new"] == f"{there}edit/#new"
+    assert one["source"] == "logistics"
+    assert "acmeo" in one["prefixes"]
+    assert (one["terms"], one["requests"]) == ([], [])
+    for number, bad in enumerate(
+        ("https://evil.example/{iri}", "../{iri}", "javascript:x{iri}", 3)
+    ):
+        assert look(f"bad{number}", {"edit-form": bad}) == []
+    assert look("none", None) == []
+
+
+def test_the_manifest_says_how_to_open_a_column_on_the_site(
+    root: pathlib.Path,
+) -> None:
+    """Relative to the site, as a page is, and only with an editor there."""
+
+    def source() -> dict[str, Any]:
+        made = api.generate(api.load(root), only=["bindings"], force=True)
+        said: dict[str, Any] = json.loads(made.artifacts["bindings.json"])
+        return dict(said["source"])
+
+    assert "links" not in source()
+    with (root / "varda.yaml").open("a", encoding="utf-8") as file:
+        file.write("\nweb_editor: true\n")
+    assert source()["links"] == {"edit-form": "edit/#/at/{place}"}
+
+
+@pytest.mark.parametrize(
+    ("said", "wrong"),
+    [
+        ("{sign_in: https://bot.example/}", ""),
+        ("{sign_in: bot.example}", "the whole address of the service"),
+        ("{sign_in: 'http://bot.example'}", "the whole address of the service"),
+        ("{signin: https://bot.example}", "write true or false, or sign_in"),
+        ("maybe", "write true or false, or sign_in"),
+    ],
+)
+def test_a_service_can_sign_people_in(
+    root: pathlib.Path, runtime: pathlib.Path, said: str, wrong: str
+) -> None:
+    """The page gets its address; what isn't one is said."""
+    with (root / "varda.yaml").open("a", encoding="utf-8") as file:
+        file.write(f"\nweb_editor: {said}\n")
+    project = reader.load(root)
+    problems = [p.message for p in project.problems.get("varda.yaml", [])]
+    assert (wrong in " ".join(problems)) if wrong else not problems
+    if not wrong:
+        page = web.files(project, web.pyodide(runtime))["index.html"].decode()
+        assert '"signIn": "https://bot.example"' in page
+
+
 def test_a_website_without_the_editor_does_not_lead_to_it(
     root: pathlib.Path, tmp_path: pathlib.Path
 ) -> None:
@@ -471,14 +542,14 @@ def test_an_extension_is_not_left_out_in_silence(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Without it the editor would say other things than ``varda check``."""
-    (tmp_path / "acme_ext.py").write_text(
+    (tmp_path / "web_only_ext.py").write_text(
         "from varda.registry import Extension\n"
         'EXTENSION = Extension(name="acme", prefix="acme")\n',
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     with (root / "varda.yaml").open("a", encoding="utf-8") as file:
-        file.write("\nextensions: [acme_ext]\n")
+        file.write("\nextensions: [web_only_ext]\n")
     more = ["--editor", "--pyodide", str(runtime), "--out", str(tmp_path / "w")]
     assert main(["site", str(root), *more]) == 1
     assert "acme" in capsys.readouterr().err

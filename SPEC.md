@@ -62,18 +62,18 @@ table files*, has the reasoning.
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
 | `suggest.py` | ~800 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `cli.py` | ~740 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~11130 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
+| `project/` | ~11240 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**25,544 lines of source**: 17,566 of code, 3,411 of docstrings, 1,154 of
-comment, 3,413 blank. The prose share is deliberate and is house style —
+**25,654 lines of source**: 17,643 of code, 3,426 of docstrings, 1,157 of
+comment, 3,428 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 943 tests in
-15,488 lines.
+checks and the reference page are all made from it. And 950 tests in
+15,559 lines.
 
 ### The five seams
 
@@ -224,6 +224,18 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — two editors on the web.** On one computer the editors find each
+other by asking; on websites nothing can answer, so the files say it. The
+digest and the manifest have `links`: a URI template for each link relation,
+the same as the `Link-Template` header has, relative to the site as a page is.
+`beside.online` reads the vocabulary's, and only an address within its website
+becomes a link. Signing in needs no token where a project names a service,
+`web_editor: {sign_in: …}`: termloom's feedback bot, which holds the secret that
+GitHub asks for. The page takes a key from the address only in the tab that
+went to sign in, as anybody could send a link with their own.
+*`test_the_vocabularys_website_has_an_editor_too`,
+`test_the_manifest_says_how_to_open_a_column_on_the_site`.*
 
 **After 0.5 — saving and proposing from a website.** Who may write to the
 repository signs in with a token, and each save is then also a commit on a

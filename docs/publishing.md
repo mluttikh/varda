@@ -86,6 +86,27 @@ choose.
 The token stays in that tab, and goes to GitHub only. It is gone when the tab
 is closed.
 
+### Sign in without a token
+
+With a small service of your own, people choose *Sign in with GitHub* and need
+no token. It is the one that
+[termloom's feedback bot](https://mluttikh.github.io/termloom/guides/admins/feedback-bot/#sign-in-with-github-for-the-editor-optional)
+has: a web page can't keep the secret that GitHub asks for, so the bot does
+that one step. If your vocabulary has the bot already, use the same one:
+
+1. Install its GitHub App on this repository too.
+2. Add the address of this site, without a path, to the bot's
+   `ALLOWED_ORIGINS`, and deploy it again.
+3. Give the bot's address in `varda.yaml`:
+
+```yaml
+web_editor:
+  sign_in: https://acme-feedback.example.workers.dev
+```
+
+The sign-in ends after some hours. The page then asks to sign in again, and
+what wasn't on GitHub yet is kept. A token still works too.
+
 ### Before you turn it on
 
 - **The files are on the site as they are**, with their comments, drafts and

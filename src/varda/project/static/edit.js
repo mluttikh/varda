@@ -1496,13 +1496,18 @@
       h("label", { for: "why" }, "Why is it needed? ", h("span", { class: "muted" }, "optional")), text, button, said);
   };
 
+  // What to do when GitHub doesn't have it: ask once more, or sign in again.
+  const retry = () => (web.isOn() && !web.state.expired
+    ? h("button", { type: "button", class: "plain", onclick: () => { notice(""); web.send(); } }, "Try again")
+    : h("button", { type: "button", class: "plain", onclick: () => { notice(""); signingIn(); } }, "Sign in"));
+
   // Who is signed in, or how to.
   const account = () => {
     if (!web.repo) return null;
     const { user, published, problem } = web.state;
     return h("div", { class: "account", id: "account" },
       problem && h("p", { class: "finding warning", role: "alert" }, problem, " ",
-        web.isOn() && h("button", { type: "button", class: "plain", onclick: () => web.send() }, "Try again")),
+        web.isOn() && retry()),
       published && h("p", {}, "Your proposal ", h("a", { href: published.url, target: "_blank", rel: "noopener" }, `#${published.number}, ${published.title}`),
         ", was accepted. The website has it within minutes."),
       web.isOn()
@@ -1533,6 +1538,13 @@
       if (problem) said.replaceChildren(problem);
       else await showChanges();
     });
+    if (web.leave) {
+      dialog("Sign in to GitHub", h("section", { class: "request" },
+        h("p", {}, "GitHub asks whether this editor may act for you, and brings you back to this page. What you changed is kept."),
+        h("button", { type: "button", class: "main", onclick: web.leave }, "Sign in with GitHub")),
+      h("details", { class: "request" }, h("summary", {}, "Or use an access token"), form));
+      return;
+    }
     dialog("Sign in to GitHub", form);
     key.focus();
   };
@@ -1764,7 +1776,7 @@
     if (problem === told) return;
     told = problem;
     if (!problem) notice("");
-    else notice(problem, h("button", { onclick: () => { notice(""); if (web.isOn()) web.send(); else signingIn(); } }, web.isOn() ? "Try again" : "Sign in"));
+    else notice(problem, retry());
   };
   web?.listen(async (again) => {
     bar();
@@ -1786,5 +1798,6 @@
     if (!web) return;
     trouble();
     crossing();
+    if (web.returned && web.isOn()) showChanges(); // where they left to sign in
   });
 })();

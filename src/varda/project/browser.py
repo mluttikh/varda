@@ -18,7 +18,7 @@ import json
 import pathlib
 from typing import TYPE_CHECKING, Any
 
-from . import pending, questions, reader
+from . import beside, pending, questions, reader
 from .editor import Editor
 
 if TYPE_CHECKING:
@@ -203,8 +203,8 @@ class Session:
             return {}
         if path == "/api/unsent":
             return self.unsent()
-        if path == "/api/beside":  # looking for other editors is for a server
-            return {"beside": []}
+        if path == "/api/beside":  # only a server can look on its computer
+            return {"beside": beside.online(reader.load(self.root))}
         if path not in {"/api/request", "/api/proposal"}:
             return None
         found = self.editor.differing() or []

@@ -350,7 +350,7 @@ def cmd_site(args: argparse.Namespace) -> int:
     if model is None:
         return EXIT_USAGE
     project = model.project
-    wanted = project is not None and project.settings.data.get("web_editor")
+    wanted = project is not None and project.web_editor
     editor = bool(wanted if args.editor is None else args.editor)
     files = site.build(model, editor=editor)
     out = pathlib.Path(args.out)

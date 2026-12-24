@@ -232,6 +232,16 @@ vocabulary:
   finance: false
 ```
 
+### On the websites
+
+With [the editor on your site](publishing.md#let-people-propose-changes-on-the-site),
+*Start this term* and *Open the term* are there too. They go to the editor on
+the vocabulary's website, once you pinned a release that says it has one
+(`links` in the digest, since termloom 0.14). `bindings.json` says the same of
+your site, so the vocabulary's editor opens a table or column in yours. In
+`varda edit`, an editor that runs on your computer goes before the one on the
+website.
+
 Another tool can join in: `varda edit` serves `bindings.json` as the files are
 now, and the `Link-Template` header
 ([RFC 9652](https://www.rfc-editor.org/rfc/rfc9652)) of the answer says how to

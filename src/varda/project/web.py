@@ -277,6 +277,7 @@ def files(project: Project, runtime: dict[str, bytes]) -> dict[str, bytes]:
     needs = {
         "repository": where.repository,
         "github": github,
+        "signIn": project.sign_in,
         "python": f"./{python}/",
         "varda": varda,
         "project": mine,

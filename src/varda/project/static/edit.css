@@ -211,6 +211,7 @@ ul.changed { margin: 12px 0; }
 .request label { display: block; font-weight: 600; }
 .request ol { padding-left: 20px; list-style: decimal; }
 .request li + li { margin-top: 4px; }
+.request summary { cursor: pointer; }
 .crossed > * + * { margin-top: 8px; }
 .crossed { margin: 12px 0; }
 .crossed .finding { padding: 12px; }
