@@ -67,15 +67,15 @@ table files*, has the reasoning.
 | `project/` | ~11240 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**27,041 lines of source**: 18,660 of code, 3,577 of docstrings, 1,205 of
-comment, 3,599 blank. The prose share is deliberate and is house style —
+**27,062 lines of source**: 18,674 of code, 3,577 of docstrings, 1,211 of
+comment, 3,600 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,151 tests in
-16,992 lines.
+checks and the reference page are all made from it. And 1,153 tests in
+17,068 lines.
 
 ### The five seams
 
@@ -226,6 +226,14 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.6 — a check that finds nothing returns nothing.** The files with
+checks always promised that, and eight kinds of query broke it: they count over
+a whole table, and `count(*)` without a `GROUP BY` answers 0 with a row. A
+pipeline that took any row for a violation reported 15 of the 29 checks of a
+sound mart. Each now ends in `HAVING count(*) > 0`. The tests had read a row
+holding 0 as nothing, so they agreed with the queries rather than with the
+promise. *`test_every_check_of_an_empty_mart_returns_no_row`*
 
 **0.6 — the mart as RDF.** A ninth generator, `r2rml`, writes how an RDF
 tool reads the tables as things of the vocabulary, in the W3C's R2RML. It needs

@@ -576,6 +576,50 @@ def test_a_mistake_is_said_once_with_its_line(
     assert said(project) == [f"error {expected}"]
 
 
+def test_a_bridge_that_needs_another_column_is_told_the_way_out(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Neither message sends the reader to the other one.
+
+    A bridge has no degenerate dimensions, and no attribute can be in a
+    grain, so each message has to name the kind of table that can hold it.
+    """
+    (tmp_path / "tables").mkdir()
+    for name, text in {
+        "varda.yaml": "name: rail\n",
+        "tables/station.yaml": (
+            "dimension: Station\nscd_type: 1\nnatural_key: station_code\n"
+            "attributes: {station_code: text(8)}\n"
+        ),
+        "tables/affected.yaml": (
+            "bridge: Affected\n"
+            "grain: one row per station per disruption\n"
+            "grain_columns: [disruption, station]\n"
+            "dimensions: {station: Station}\n"
+            "attributes: {disruption: integer}\n"
+        ),
+    }.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    assert [m for m in said(tmp_path) if "V204" in m] == [
+        (
+            "error V204 tables/affected.yaml:5 disruption.grain_columns: a "
+            "bridge's grain is the dimensions it links; make this a fact if "
+            "another column tells its rows apart"
+        )
+    ]
+    change(
+        tmp_path,
+        "tables/affected.yaml",
+        "attributes:",
+        "degenerate_dimensions:",
+    )
+    assert any(
+        "is for a fact, not a bridge; use attributes, or make this a fact if "
+        "it tells the rows apart" in m
+        for m in said(tmp_path)
+    )
+
+
 def test_example_rows_are_checked_against_the_grain(
     project: pathlib.Path,
 ) -> None:
