@@ -945,6 +945,45 @@ def test_without_a_vocabulary_the_search_has_no_terms(
     assert found_in(pages) == []
 
 
+def test_the_manifest_can_be_read_as_rdf(project: pathlib.Path) -> None:
+    """With the context termloom publishes, each meaning is a statement."""
+    rdflib = pytest.importorskip("rdflib")
+    manifest = published(project)
+    name = manifest["@context"].rsplit("/", 1)[-1]
+    fixture = pathlib.Path(__file__).parent / "fixtures" / name
+    context = json.loads(fixture.read_text(encoding="utf-8"))
+    manifest["@context"] = context["@context"]
+    graph = rdflib.Graph()
+    graph.parse(data=json.dumps(manifest), format="json-ld")
+    rows = graph.query(
+        """
+        PREFIX csvw: <http://www.w3.org/ns/csvw#>
+        PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+        PREFIX rr: <http://www.w3.org/ns/r2rml#>
+        SELECT ?table ?column ?means WHERE {
+          ?t rr:tableName ?table ; csvw:column/rdf:rest*/rdf:first ?c .
+          ?c csvw:name ?column ; rr:predicate ?means .
+        }"""
+    )
+    assert {tuple(map(str, row)) for row in rows} == {
+        (table["name"], column["name"], column["is"])
+        for table in manifest["tables"]
+        for column in table["columns"]
+        if "is" in column
+    }
+    skos = rdflib.Namespace("http://www.w3.org/2004/02/skos/core#")
+    codes = {
+        (str(graph.value(code, skos.notation)), str(term))
+        for code, term in graph.subject_objects(skos.exactMatch)
+    }
+    assert codes == {
+        (code["code"], code["means"])
+        for codes in manifest["code_lists"]
+        for code in codes["codes"]
+        if "means" in code
+    }
+
+
 def test_the_site_shows_what_an_extension_adds(project: pathlib.Path) -> None:
     pages = site.build(api.load(project))
     page = pages["tables/shipment.html"]

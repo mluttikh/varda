@@ -19,6 +19,9 @@ Written for every model, bound or not. A manifest without a single IRI
 still says what each table is a row of and how they join, and the binding
 rules, not this file, are where a missing binding is reported.
 
+The file is JSON-LD as well: its ``@context`` says what each field is in RDF,
+for whoever wants to load it beside the vocabulary.
+
 IRIs are written in full, as in the digest, so a reader needs no prefix
 map. Deterministic like every generator: the producer is named without its
 version, because a manifest that changed with every upgrade of Varda would
@@ -43,6 +46,13 @@ if TYPE_CHECKING:
     from .snapshot import Column, Enumeration, Mappings, Model, Table
 
 FORMAT = "binding-manifest/1"
+#: What each field is in RDF, as a JSON-LD context that termloom publishes
+#: beside the schema. With this line the same file is JSON-LD. Varda never
+#: reads it, so nothing here needs a connection.
+CONTEXT = (
+    "https://mluttikh.github.io/termloom/schemas/"
+    "binding-manifest-1.context.json"
+)
 ARTIFACT = "bindings.json"
 
 #: What ``[generator.bindings]`` may say about the source, each overriding
@@ -104,6 +114,7 @@ def generate(
     owners = _owners(model, given.get("owner"))
     manifest = _compact(
         {
+            "@context": CONTEXT,
             "format": FORMAT,
             "source": {
                 "name": given.get("source") or model.name,
