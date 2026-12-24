@@ -310,10 +310,14 @@ def cli_page() -> str:
     ]
     for cmd in (
         "",
+        "init",
         "check",
+        "serve",
+        "edit",
         "generate",
         "verify",
-        "edit",
+        "doctor",
+        "upgrade",
         "site",
         "schema",
         "codeowners",

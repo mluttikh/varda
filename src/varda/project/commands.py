@@ -1,4 +1,4 @@
-"""The commands for table files: convert, schema, site, codeowners, edit.
+"""The commands for a project: init, serve, edit, doctor, upgrade and more.
 
 And what ``varda bind`` does when it is given table files.
 """
@@ -12,11 +12,20 @@ from typing import TYPE_CHECKING
 from varda import api, linkml, pin, suggest
 from varda.bind import BindError
 
-from . import binding, codeowners, reader, schema, server, site
+from . import (
+    binding,
+    codeowners,
+    doctor,
+    making,
+    reader,
+    schema,
+    server,
+    site,
+)
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from varda.snapshot import Model
 
@@ -30,22 +39,130 @@ EXIT_USAGE = 2
 
 def add(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register the commands."""
+    _add_project(sub)
+    _add_files(sub)
+
+
+#: What each command says of the folder it works on.
+FOLDER = "the project's folder (default: this one, or the nearest above it)"
+
+
+def _add_project(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    """Register what a project is started, seen and looked after with."""
+    p_init = sub.add_parser(
+        "init",
+        help="start a project",
+        description=(
+            "Write a varda.yaml, a README and the workflow that checks each "
+            "pull request and publishes the website. A file that is there "
+            "already stays as it is."
+        ),
+    )
+    p_init.add_argument(
+        "directory",
+        nargs="?",
+        default=".",
+        help="folder to create it in (default: the current folder)",
+    )
+    p_init.add_argument("--title", required=True, help="the model's title")
+    p_init.add_argument(
+        "--name", default="", help="its short name (default: from the title)"
+    )
+    p_init.add_argument(
+        "--description", default="", help="a sentence about the model"
+    )
+    p_init.add_argument(
+        "--iri", default="", help="the web address that identifies the model"
+    )
+    p_init.add_argument(
+        "--repo", default="", help="its GitHub repository, as owner/name"
+    )
+    p_init.add_argument(
+        "--tool-spec",
+        default="",
+        help=(
+            "what the workflows install (default: this minor release, as in "
+            "varda~=0.5.0)"
+        ),
+    )
+    p_init.set_defaults(fn=cmd_init, apart=True)
+
+    for name, fn, port, text in (
+        ("serve", cmd_serve, 8766, "show the website in the browser"),
+        ("edit", cmd_edit, 8765, "edit a project in the browser"),
+    ):
+        p_open = sub.add_parser(name, help=text)
+        p_open.add_argument("project", nargs="?", help=FOLDER)
+        p_open.add_argument(
+            "--port", type=int, default=port, help=f"by default {port}"
+        )
+        p_open.add_argument(
+            "--no-open",
+            "--no-browser",
+            action="store_true",
+            help="print the address and leave the browser alone",
+        )
+        p_open.set_defaults(fn=fn)
+
+    p_doctor = sub.add_parser(
+        "doctor",
+        help="look at the workflows, the vocabulary and the website",
+        description=(
+            "Say what to do about a project besides its tables: whether its "
+            "workflows are of this version, whether a vocabulary has a newer "
+            "release, and whether the website is where varda.yaml says. It "
+            "reads the web, and changes nothing."
+        ),
+    )
+    p_doctor.add_argument("project", nargs="?", help=FOLDER)
+    p_doctor.set_defaults(fn=cmd_doctor)
+
+    p_upgrade = sub.add_parser(
+        "upgrade",
+        help="bring the workflows varda made to this version",
+        description=(
+            "Show what is new in the workflows varda made, and ask before "
+            "changing them. One that you changed stays as it is, except for "
+            "the version of varda it installs. Nothing is committed."
+        ),
+    )
+    p_upgrade.add_argument("project", nargs="?", help=FOLDER)
+    p_upgrade.add_argument(
+        "--add",
+        action="store_true",
+        help="also add the workflows the project doesn't have",
+    )
+    p_upgrade.add_argument(
+        "--dry-run", action="store_true", help="only show what would change"
+    )
+    p_upgrade.add_argument(
+        "--yes", action="store_true", help="don't ask before changing files"
+    )
+    p_upgrade.set_defaults(fn=cmd_upgrade)
+
+
+def _add_files(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    """Register what writes files from a project, or a project itself."""
     p_convert = sub.add_parser(
         "convert", help="turn a LinkML model into a folder of table files"
     )
     p_convert.add_argument("model", help="the LinkML file")
     p_convert.add_argument("--out", required=True, help="a new folder")
-    p_convert.set_defaults(fn=cmd_convert)
+    p_convert.set_defaults(fn=cmd_convert, apart=True)
 
     p_schema = sub.add_parser(
         "schema",
         help="make an editor complete and explain a project's files",
     )
-    p_schema.add_argument("project", help="the project's folder")
+    p_schema.add_argument("project", nargs="?", help=FOLDER)
     p_schema.set_defaults(fn=cmd_schema)
 
     p_site = sub.add_parser("site", help="write a project's documentation site")
-    p_site.add_argument("project", help="the project's folder")
+    p_site.add_argument("project", nargs="?", help=FOLDER)
     p_site.add_argument("--out", default="site", help="output directory")
     p_site.set_defaults(fn=cmd_site)
 
@@ -53,23 +170,13 @@ def add(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         "codeowners",
         help="have GitHub ask a table's owner to review its changes",
     )
-    p_owners.add_argument("project", help="the project's folder")
+    p_owners.add_argument("project", nargs="?", help=FOLDER)
     p_owners.add_argument(
         "--check",
         action="store_true",
         help="write nothing, and fail if CODEOWNERS is out of date",
     )
     p_owners.set_defaults(fn=cmd_codeowners)
-
-    p_edit = sub.add_parser("edit", help="edit a project in the browser")
-    p_edit.add_argument("project", help="the project's folder")
-    p_edit.add_argument("--port", type=int, default=8765)
-    p_edit.add_argument(
-        "--no-open",
-        action="store_true",
-        help="print the address and leave the browser alone",
-    )
-    p_edit.set_defaults(fn=cmd_edit)
 
 
 def _project(args: argparse.Namespace) -> Model | None:
@@ -88,6 +195,108 @@ def _write(root: pathlib.Path, files: Mapping[str, str]) -> None:
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    """Start a project."""
+    root = pathlib.Path(args.directory)
+    try:
+        written = making.start(
+            root,
+            title=args.title,
+            name=args.name,
+            description=args.description,
+            iri=args.iri,
+            repo=args.repo,
+            spec=args.tool_spec,
+        )
+    except making.MakingError as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_USAGE
+    for path in written:
+        print(f"wrote {_near(path)}")
+    into = "" if root.resolve() == pathlib.Path.cwd() else f"cd {root}, then "
+    print(f"\nNext: {into}varda check, and varda serve to see the website.")
+    print("Then: varda edit, to write the first table in the browser.")
+    print(
+        "On GitHub: push the folder, and choose GitHub Actions under "
+        "Settings, Pages."
+    )
+    return EXIT_OK
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """Look at what is around the tables."""
+    model = _project(args)
+    if model is None or model.project is None:
+        return EXIT_USAGE
+    checks = list(doctor.look(model.project))
+    print(doctor.render(model.project, checks))
+    failed = any(c.status == doctor.FAIL for c in checks)
+    return EXIT_FAIL if failed else EXIT_OK
+
+
+def cmd_upgrade(args: argparse.Namespace) -> int:
+    """Bring the workflows to this version, once somebody agrees."""
+    model = _project(args)
+    if model is None or model.project is None:
+        return EXIT_USAGE
+    found = making.upgrade(model.project)
+    if args.add:
+        found = making.adding(found)
+    _tell(found)
+    if not found.changes:
+        print("nothing to change")
+        return EXIT_OK
+    if args.dry_run:
+        print("nothing was changed (--dry-run)")
+        return EXIT_OK
+    if not args.yes and not _agreed(len(found.changes)):
+        print("nothing was changed")
+        return EXIT_FAIL
+    return _change(model.project.root, found)
+
+
+def _change(root: pathlib.Path, found: making.Upgrade) -> int:
+    try:
+        making.write(root, found.changes)
+    except making.MakingError as exc:
+        print(f"nothing was changed. {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    print("changed; look at it with git diff, and commit it")
+    return EXIT_OK
+
+
+def _near(path: pathlib.Path) -> str:
+    """Name a path from the working directory, where it is under it."""
+    here = pathlib.Path.cwd()
+    full = path.resolve()
+    return str(full.relative_to(here) if full.is_relative_to(here) else path)
+
+
+def _tell(found: making.Upgrade) -> None:
+    """Show what an upgrade would do, and what it leaves alone."""
+    for change in found.changes:
+        print(f"{_near(change.path)}: {change.why}")
+        for line in change.diff():
+            print(f"  {line}")
+    for path, lines in found.kept.items():
+        print(f"{_near(path)}: you changed it, so it stays yours")
+        if lines:
+            print("  what differs from varda's:")
+        for line in lines:
+            print(f"  {line}")
+    for path in found.missing:
+        print(f"{_near(path)}: you don't have it; --add writes it")
+
+
+def _agreed(count: int) -> bool:
+    """Ask, where there is somebody to ask."""
+    if not sys.stdin.isatty():
+        print("run it with --yes to make these changes")
+        return False
+    many = f"{count} file{'s' * (count > 1)}"
+    return input(f"Change {many}? [y/N] ").strip().lower() in {"y", "yes"}
 
 
 def cmd_convert(args: argparse.Namespace) -> int:
@@ -161,11 +370,28 @@ def cmd_codeowners(args: argparse.Namespace) -> int:
 
 def cmd_edit(args: argparse.Namespace) -> int:
     """Serve the editor until it is stopped."""
+    return _open(args, server.serve)
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    """Show the website until it is stopped."""
+    return _open(args, server.preview)
+
+
+def _open(args: argparse.Namespace, run: Callable[..., None]) -> int:
     if _project(args) is None:
         return EXIT_USAGE
     root = pathlib.Path(args.project)
     root = root.parent if root.name == reader.PROJECT else root
-    server.serve(root, port=args.port, browser=not args.no_open)
+    try:
+        run(root, port=args.port, browser=not args.no_open)
+    except OSError as exc:
+        print(
+            f"could not use port {args.port}: {exc}; choose another with "
+            "--port",
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
     return EXIT_OK
 
 
@@ -221,8 +447,19 @@ def bind_enums(root: pathlib.Path, args: argparse.Namespace) -> int:
 
 def bind_pull(root: pathlib.Path, args: argparse.Namespace) -> int:
     """Pin another release of a vocabulary, and say what it changes."""
-    _readable(root)
-    pulled, done = binding.pull(root, args.name, args.source)
+    project = _readable(root)
+    if args.check:
+        return _newer(project, args.name)
+    if args.name is None:
+        print(
+            "name the vocabulary to pull, or see with --check whether there "
+            "is a newer one",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    settings = project.registry.bind
+    source = args.source or pin.newest(settings, args.name)
+    pulled, done = binding.pull(root, args.name, source)
     version = pulled.new.version or "unreleased"
     if pulled.unchanged:
         print(f"{pulled.name} {version} is pinned already, unchanged")
@@ -250,6 +487,22 @@ def bind_pull(root: pathlib.Path, args: argparse.Namespace) -> int:
         follow = f"`varda bind fix {root}` to follow the renames, and "
     print(f"\nrun {follow}`varda check {root}` to see what is left")
     return EXIT_OK
+
+
+def _newer(project: Project, name: str | None) -> int:
+    """Say which vocabularies have a newer release, and fail if one has."""
+    vocabulary = project.settings.data.get("vocabulary") or {}
+    names = [name] if name else sorted(vocabulary.get("pinned") or {})
+    behind = False
+    for one in names:
+        found = pin.state(project.registry.config, one)
+        print(found)
+        if found.behind:
+            behind = True
+            print(f"  run varda bind pull {one}")
+    if not names:
+        print("this project pins no vocabulary")
+    return EXIT_FAIL if behind else EXIT_OK
 
 
 def bind_fix(root: pathlib.Path, args: argparse.Namespace) -> int:

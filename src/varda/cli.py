@@ -17,7 +17,7 @@ import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from . import api, bind, gen_sql, linkml, project
+from . import __version__, api, bind, gen_sql, linkml, project
 from .ext import ExtensionError, Options, RuleError
 from .project import commands
 from .registry import Config, Registry, installed
@@ -67,12 +67,47 @@ def _above(start: pathlib.Path) -> pathlib.Path | None:
     return None
 
 
+def _settle(args: argparse.Namespace) -> None:
+    """Fill in the project a command is about.
+
+    The one it names, or the one after ``-C``, or the nearest at or above
+    the working directory.
+    """
+    if getattr(args, "apart", False):
+        if args.inside:
+            msg = f"-C is not for {args.command}"
+            raise api.NotAProjectError(msg)
+        return
+    name = next((n for n in ("model", "project") if hasattr(args, n)), None)
+    if name is None:
+        return
+    if getattr(args, name) is not None:
+        if args.inside:
+            msg = "name the project once, not also with -C"
+            raise api.NotAProjectError(msg)
+        return
+    if args.inside:
+        setattr(args, name, args.inside)
+        return
+    here = pathlib.Path.cwd()
+    folder = _above(here)
+    if folder is None:
+        msg = (
+            f"there is no {project.reader.PROJECT} here, nor in a folder "
+            "above; name the project's folder, or start one with varda init"
+        )
+        raise api.NotAProjectError(msg)
+    setattr(args, name, str(pathlib.Path() if folder == here else folder))
+
+
 def _registry(args: argparse.Namespace) -> Registry:
     """Settle the extension set for a command that reads no model.
 
     That of the project the working directory is in, or else varda and
     whatever is installed.
     """
+    if args.inside:
+        return api.load(args.inside, args.extensions).registry
     folder = _above(pathlib.Path.cwd())
     if folder is not None:
         return project.load(folder, extensions=args.extensions).registry
@@ -340,28 +375,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
 def _bound(
     run: Callable[[pathlib.Path, argparse.Namespace], int],
 ) -> Callable[[argparse.Namespace], int]:
-    """Run a ``bind`` command on the project it is about.
-
-    The one it names, or the nearest at or above the working directory.
-    """
+    """Run a ``bind`` command on the folder of the project it is about."""
 
     def command(args: argparse.Namespace) -> int:
-        if args.model:
-            path = pathlib.Path(args.model)
-            if not project.is_project(path):
-                api.load(path)  # says what is wrong with it
-            is_file = path.name == project.reader.PROJECT
-            return run(path.parent if is_file else path, args)
-        here = pathlib.Path.cwd()
-        folder = _above(here)
-        if folder is None:
-            print(
-                f"there is no {project.reader.PROJECT} here, nor in a folder "
-                "above; name the project with --model",
-                file=sys.stderr,
-            )
-            return EXIT_USAGE
-        return run(pathlib.Path() if folder == here else folder, args)
+        path = pathlib.Path(args.model)
+        if not project.is_project(path):
+            api.load(path)  # says what is wrong with it
+        is_file = path.name == project.reader.PROJECT
+        return run(path.parent if is_file else path, args)
 
     return command
 
@@ -433,7 +454,7 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
     One definition, so a run ``verify`` compares is the run ``generate``
     with the same flags would write.
     """
-    parser.add_argument("model", help="the project's folder")
+    parser.add_argument("model", nargs="?", help=commands.FOLDER)
     parser.add_argument("--out", default="out", help="output directory")
     # Each defaults to None, meaning not given: then `options:` in
     # varda.yaml answers, and the default after that. See `_options`.
@@ -548,10 +569,20 @@ def build_parser() -> argparse.ArgumentParser:
         prog="varda",
         description="Dimensional models, one short file per table.",
     )
+    parser.add_argument(
+        "--version", action="version", version=f"varda {__version__}"
+    )
+    parser.add_argument(
+        "-C",
+        "--project",
+        dest="inside",
+        metavar="PROJECT",
+        help=commands.FOLDER,
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_check = sub.add_parser("check", help="validate a model")
-    p_check.add_argument("model", help="the project's folder")
+    p_check.add_argument("model", nargs="?", help=commands.FOLDER)
     p_check.add_argument(
         "--exempt",
         action="append",
@@ -631,9 +662,21 @@ def build_parser() -> argparse.ArgumentParser:
             "date; and say what the release changes for these files."
         ),
     )
-    p_pull.add_argument("name", help="the name it is pinned under (acme)")
     p_pull.add_argument(
-        "source", help="a version (1.5.0), a digest file, or a URL"
+        "name", nargs="?", help="the name it is pinned under (acme)"
+    )
+    p_pull.add_argument(
+        "source",
+        nargs="?",
+        help=(
+            "a version (1.5.0), a digest file, or a URL (default: the newest "
+            "release on GitHub)"
+        ),
+    )
+    p_pull.add_argument(
+        "--check",
+        action="store_true",
+        help="only say whether there is a newer release; exit 1 if there is",
     )
     p_pull.add_argument(
         "--model",
@@ -652,7 +695,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Comments and layout stay as they are."
         ),
     )
-    p_fix.add_argument("model", help="the project's folder")
+    p_fix.add_argument("model", nargs="?", help=commands.FOLDER)
     p_fix.add_argument(
         "--replaced",
         action="store_true",
@@ -677,7 +720,7 @@ def build_parser() -> argparse.ArgumentParser:
             "--accept; comments and layout stay as they are."
         ),
     )
-    p_suggest.add_argument("model", help="the project's folder")
+    p_suggest.add_argument("model", nargs="?", help=commands.FOLDER)
     p_suggest.add_argument(
         "--apply",
         action="store_true",
@@ -716,6 +759,7 @@ def main(
     args = build_parser().parse_args(argv)
     args.extensions = tuple(extensions)
     try:
+        _settle(args)
         result: int = args.fn(args)
     except ExtensionError as exc:
         print(f"extension error: {exc}", file=sys.stderr)

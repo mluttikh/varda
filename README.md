@@ -67,10 +67,16 @@ Full documentation: **<https://mluttikh.github.io/varda/>**
 ## Install
 
 ```console
-pip install varda
+uv tool install varda
+
+varda init my-mart --title "My data mart"
+cd my-mart
+varda check
+varda serve     # the website, still empty: Ctrl-C stops it
+varda edit      # write tables in the browser
 ```
 
-Python 3.11 or newer. The only dependency is PyYAML.
+Or `pip install varda`. Python 3.11 or newer. The only dependency is PyYAML.
 
 ## What it gives you
 
@@ -167,20 +173,27 @@ change what `semi_additive` means. See
 
 | | |
 | --- | --- |
-| `varda edit PROJECT` | edit the project in the browser |
-| `varda schema PROJECT` | make an editor complete and explain the files |
-| `varda check PROJECT` | say what is wrong, with the file and the line; `--strict` fails on warnings too, `--skip-imported` leaves shared tables to their owner |
-| `varda generate PROJECT --out DIR` | check, then write the SQL and the rest; `--force` to generate from a model with errors |
-| `varda verify PROJECT --out DIR` | fail if the files under `DIR` are not what `generate` would write; `--diff` shows how |
-| `varda site PROJECT --out DIR` | write the documentation site |
-| `varda codeowners PROJECT` | have GitHub ask a table's owner to review its changes |
-| `varda bind pull NAME VERSION` | pin a release of a vocabulary, and say what it changes |
+| `varda init FOLDER --title TITLE` | start a project |
+| `varda check` | say what is wrong, with the file and the line; `--strict` fails on warnings too, `--skip-imported` leaves shared tables to their owner |
+| `varda serve` | show the website in the browser |
+| `varda edit` | edit the project in the browser |
+| `varda doctor` | look at the workflows, the vocabulary and the website |
+| `varda upgrade` | bring the workflows varda made to this version |
+| `varda schema` | make an editor complete and explain the files |
+| `varda generate --out DIR` | check, then write the SQL and the rest; `--force` to generate from a model with errors |
+| `varda verify --out DIR` | fail if the files under `DIR` are not what `generate` would write; `--diff` shows how |
+| `varda site --out DIR` | write the documentation site |
+| `varda codeowners` | have GitHub ask a table's owner to review its changes |
+| `varda bind pull NAME [VERSION]` | pin a release of a vocabulary, and say what it changes; `--check` says whether there is a newer one |
 | `varda bind enums [TERM]` | bring the code lists up to date, or make one from a term |
-| `varda bind suggest PROJECT` | propose a term for what has none, each with its reason |
-| `varda bind fix PROJECT` | write the new name of each term that was renamed |
+| `varda bind suggest` | propose a term for what has none, each with its reason |
+| `varda bind fix` | write the new name of each term that was renamed |
 | `varda rules` | list every rule, `-v` for the reasoning |
 | `varda ext` | describe the active extensions |
-| `varda convert MODEL --out PROJECT` | turn a LinkML model of Varda 0.4 or earlier into table files; needs `pip install "varda[linkml]"` |
+| `varda convert MODEL --out FOLDER` | turn a LinkML model of Varda 0.4 or earlier into table files; needs `pip install "varda[linkml]"` |
+
+Each works on the project you are in. For another one, name its folder after the
+command, or before it with `-C`.
 
 Exit codes are part of the contract: `0` success, `1` the model or the run
 failed, `2` the invocation was wrong.

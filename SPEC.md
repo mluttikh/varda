@@ -62,18 +62,18 @@ table files*, has the reasoning.
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
 | `suggest.py` | ~770 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `cli.py` | ~740 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~8570 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
+| `project/` | ~9470 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**22,730 lines of source**: 15,489 of code, 3,163 of docstrings, 1,086 of
-comment, 2,992 blank. The prose share is deliberate and is house style —
+**23,750 lines of source**: 16,275 of code, 3,229 of docstrings, 1,102 of
+comment, 3,144 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 854 tests in
-13,896 lines.
+checks and the reference page are all made from it. And 876 tests in
+14,279 lines.
 
 ### The five seams
 
@@ -224,6 +224,22 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — the same commands as termloom.** Somebody who describes data and
+its vocabulary had two sets of commands to learn. `varda init` starts a project
+with the workflow that publishes it, `varda serve` shows the site, and each
+command finds the project it is in, or takes it from `-C`. `varda upgrade`
+brings the workflows to a later version: each has a checksum in its first line,
+so one that somebody changed is known and left alone. `varda doctor` looks at
+what is around the tables, and it and `varda bind pull --check` say when a
+vocabulary has a newer release. Only those two ask the web, and `pull` itself;
+a check gives the same answer offline. The two tutorials start with the same
+five commands.
+*`test_upgrade_leaves_a_changed_workflow`,
+`test_upgrade_writes_only_what_git_can_undo`,
+`test_pull_says_whether_there_is_a_newer_release`,
+`test_the_project_is_named_once_or_found`,
+`test_the_tutorial_starts_as_termlooms_does`*
 
 **After 0.5 — the same frame as the vocabulary's website.** The design kit now
 has what is around a page too, and the site uses it: a top bar with a switch

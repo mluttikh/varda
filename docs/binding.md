@@ -94,6 +94,19 @@ The file is pinned rather than fetched, so a check gives the same answer
 offline and on every machine. A new release then arrives as a change that
 somebody reviews, not as a build that went red overnight.
 
+### When there is a newer release
+
+```console
+$ varda bind pull --check
+acme 1.5.0 is out; you have 1.4.0
+  run varda bind pull acme
+```
+
+Without a version, `varda bind pull acme` takes the newest. `varda doctor` tells
+you too, and `varda upgrade --add` adds a workflow that looks once a week and
+fails when there is one. `varda check` never asks: its answer depends on your
+files alone. This works for releases on GitHub (`github:OWNER/REPO`).
+
 ### Terms from other vocabularies
 
 A termloom digest also has the standard properties that data uses most, such as

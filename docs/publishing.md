@@ -6,69 +6,35 @@ manifest a fixed address, which a vocabulary's website can read.
 
 ## On GitHub Pages
 
-Say in `varda.yaml` where the site will be:
+A project that `varda init` made with `--repo owner/name` is ready for it:
+`varda.yaml` says where the site will be, and `.github/workflows/publish.yml`
+checks the tables and publishes the site.
+
+For a project you already have, say in `varda.yaml` where the site will be:
 
 ```yaml
 site: https://acme.github.io/logistics-mart/
 ```
 
-Then add this file to the repository, as `.github/workflows/publish.yml`. It
-expects `varda.yaml` at the top of the repository. If yours is in a folder,
-write that folder in place of the dot after each `varda` command.
+And have varda write the workflow:
 
-```yaml
-name: Publish
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-concurrency:
-  group: publish-${{ github.ref }}
-  cancel-in-progress: true
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - run: python -m pip install varda
-      - run: varda check . --strict
-      - run: varda site . --out public
-      - run: varda generate . --out public --only bindings --strict
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: public/
-
-  deploy:
-    # A pull request shows that everything still builds; main publishes it.
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    permissions:
-      pages: write
-      id-token: write
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v5
+```console
+$ varda upgrade --add
 ```
+
+The workflow goes in `.github/` at the top of the repository, also when the
+project is in a folder of it. Two lines in it are yours to change: `VARDA` is
+what it installs, and `MODEL` is the project's folder. Leave the rest as it is,
+and `varda upgrade` can renew it for a later varda. Change more, and it stays
+yours.
 
 In the repository's settings, under *Pages*, choose *GitHub Actions* as the
 source. From then on every change on `main` is on the site within minutes.
 
 The site of a public repository is public too. It holds no rows of your data,
 only the example rows and the codes you wrote in the files yourself.
+
+`varda doctor` says whether the site and the manifest are there.
 
 ## Tell the vocabulary
 

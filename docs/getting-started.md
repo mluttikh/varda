@@ -6,24 +6,53 @@ generates its SQL.
 ## Install
 
 ```console
-pip install varda
+$ uv tool install varda
 ```
 
-Python 3.11 or newer. The only dependency is PyYAML.
+Or `pip install varda`. Python 3.11 or newer; the only dependency is PyYAML.
 
-## Make a project
+## Start a project
 
-A project is a folder with a `varda.yaml` and one file per table. The first
-says what the model is called:
+```console
+$ varda init mart --title "Orders" --description "What customers order, line by line."
+$ cd mart
+```
+
+A project is a folder with a `varda.yaml` and one file per table. `varda init`
+wrote the first, which says what the model is called:
 
 ```yaml title="varda.yaml"
-name: mart
+name: orders
 title: Orders
 description: What customers order, line by line.
-iri: https://example.org/mart
+version: 0.1.0
 ```
 
-Then a dimension:
+It also wrote a README, and a workflow in `.github/` that checks each pull
+request and [publishes the website](publishing.md).
+
+## See that it works
+
+```console
+$ varda check
+
+0 tables checked against 51 rules (varda 0.5.0): 0 errors, 0 warnings
+$ varda serve
+```
+
+`serve` shows the project's website in your browser: an empty one, that the
+next steps fill. It makes each page again when you reload it, so leave it open
+beside your files. Ctrl-C stops it.
+
+!!! note "Do you also describe terms?"
+    [termloom](https://mluttikh.github.io/termloom/getting-started/tutorial/1-create/),
+    for vocabularies, starts with the same commands: `termloom init`,
+    `termloom check` and `termloom serve`. Your tables can
+    [link to its terms](binding.md).
+
+## Describe two tables
+
+Start with a dimension:
 
 ```yaml title="tables/customer.yaml"
 dimension: Customer
@@ -77,7 +106,7 @@ the foreign key in *OrderLine*, and the version columns that type 2 needs.
 ## Write it in a form instead
 
 ```console
-$ varda edit mart
+$ varda edit
 ```
 
 This opens the project in the browser, with a form for each table and an
@@ -88,8 +117,8 @@ To write the files by hand, let your editor help. In Visual Studio Code, with
 the *YAML* extension by Red Hat:
 
 ```console
-$ varda schema mart
-$ code mart
+$ varda schema
+$ code .
 ```
 
 The editor now completes each word, explains it when you point at it, and
@@ -99,7 +128,7 @@ a type or a field of your own.
 ## Check it
 
 ```console
-$ varda check mart
+$ varda check
 2 tables checked against 51 rules (varda 0.5.0): 0 errors, 0 warnings
 ```
 
@@ -108,7 +137,7 @@ Make a mistake, such as `addditive` for the additivity of `quantity` and
 probably meant:
 
 ```console
-$ varda check mart
+$ varda check
 ERROR P001  tables/order_line.yaml:5 grain_columns
         line_nr is not a column of this table; did you mean line_number?
 ERROR P001  tables/order_line.yaml:15 quantity.additivity
@@ -123,7 +152,7 @@ reasoning behind it.
 ## Generate from it
 
 ```console
-$ varda generate mart --out out --dialect duckdb
+$ varda generate --out out --dialect duckdb
 wrote out/bindings.json
 wrote out/docs/model.md
 wrote out/python/mart.py
@@ -251,8 +280,8 @@ already exist.
 
 ```yaml
 - run: pip install varda
-- run: varda check mart --strict
-- run: varda verify mart --out out
+- run: varda check --strict
+- run: varda verify --out out
 ```
 
 If you commit the generated files, `verify` keeps them honest. It generates as
@@ -260,7 +289,7 @@ If you commit the generated files, `verify` keeps them honest. It generates as
 missing, or is left over from a run that no longer produces it:
 
 ```console
-$ varda verify mart --out out
+$ varda verify --out out
 out/sql/mart.sql differs
 
 1 of 8 artifacts from 8 generators out of date; run `varda generate` with the same options to update them
@@ -268,6 +297,23 @@ out/sql/mart.sql differs
 
 `--diff` shows how each file would change. Line endings are not compared, and a
 file no generator writes, such as a README beside the output, is left alone.
+
+## Look after it
+
+```console
+$ varda doctor
+$ varda upgrade
+```
+
+`doctor` says what to do about a project besides its tables: whether its
+workflows install the varda you use, whether a vocabulary has a newer release,
+and whether the website is where `varda.yaml` says. `upgrade` brings the
+workflows that `init` wrote to your version. It shows what would change and
+asks first, and leaves a workflow that you changed as it is, except for the
+version of varda it installs.
+
+Each command works on the project you are in. For another one, name its folder:
+`varda check ../mart`, or `varda -C ../mart check`.
 
 Exit codes are part of the contract: `0` success, `1` the model or the run
 failed, `2` the invocation was wrong.

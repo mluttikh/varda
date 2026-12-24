@@ -119,6 +119,84 @@ def fetch(where: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Is there a newer one?
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class State:
+    """The release a project binds to, beside the newest there is."""
+
+    name: str
+    pinned: str | None
+    newest: str
+
+    @property
+    def behind(self) -> bool:
+        """Whether there is a newer release than the pinned one."""
+        return _order(self.newest) > _order(self.pinned or "")
+
+    def __str__(self) -> str:
+        """Say it in one line."""
+        have = self.pinned or "a file that is not a release"
+        if self.behind:
+            return f"{self.name} {self.newest} is out; you have {have}"
+        return f"{self.name}: {have}, and the newest release is {self.newest}"
+
+
+def _order(version: str) -> tuple[int, ...]:
+    """Make versions comparable: 1.10.0 comes after 1.9.0."""
+    released = version.partition("-")[0]
+    return tuple(int(n) for n in re.findall(r"\d+", released))
+
+
+def _lands(address: str) -> str:
+    """Say where an address leads to."""
+    request = urllib.request.Request(  # noqa: S310 - always https://github.com
+        address, method="HEAD"
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:  # noqa: S310
+            return str(answer.geturl())
+    except (urllib.error.URLError, OSError) as exc:
+        msg = f"could not read {address}: {getattr(exc, 'reason', exc)}"
+        raise BindError(msg) from None
+
+
+def newest(settings: bind.Settings | None, name: str) -> str:
+    """Ask GitHub for the newest release of a vocabulary.
+
+    By the address that leads to it, which needs no login and has no limit.
+    An address with ``{version}`` in it can't be asked.
+    """
+    template = settings.releases.get(name) if settings else None
+    found = GITHUB.fullmatch(template or "")
+    if found is None:
+        msg = (
+            f"there is no way to ask for the newest release of {name}; that "
+            f"takes releases: {{{name}: 'github:OWNER/REPO'}} in varda.yaml"
+        )
+        raise BindError(msg)
+    home = f"https://github.com/{found[1]}/{found[2]}/releases"
+    _, tag, version = _lands(f"{home}/latest").partition("/releases/tag/v")
+    if not tag:
+        msg = f"{home} has no release yet"
+        raise BindError(msg)
+    return version
+
+
+def state(config: Config, name: str) -> State:
+    """Compare the pinned release with the newest; it asks the web."""
+    settings = bind.Settings.read(config)
+    path = settings.ontologies.get(name) if settings else None
+    if path is None:
+        msg = f"varda.yaml pins no vocabulary {name}"
+        raise BindError(msg)
+    pinned = Digest.load(name, path).version
+    return State(name, pinned, newest(settings, name))
+
+
+# ---------------------------------------------------------------------------
 # Pinning it
 # ---------------------------------------------------------------------------
 
