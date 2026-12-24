@@ -1,0 +1,412 @@
+"""The mart as RDF: what the mapping says, and what an engine makes of it.
+
+The questions are asked through Morph-KGC, an R2RML engine this repository
+has no part in, on the example's own tables. The other tests read the
+mapping as an engine would, and run its queries in DuckDB.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import shutil
+from typing import Any
+
+import duckdb
+import pytest
+import yaml
+
+from varda import api, cli
+from varda.ext import Options
+
+EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
+MAPPING = "rdf/mart.r2rml.ttl"
+RR = "http://www.w3.org/ns/r2rml#"
+ACME = "https://example.org/acme/def/"
+ONT = f"{ACME}ontology/"
+ID = "https://example.org/acme/id/"
+CARRIER = "tables/transport/carrier.yaml"
+MODE = "tables/transport/transport_mode.yaml"
+SHIPMENT = "tables/transport/shipment.yaml"
+SETTING = "generators:\n  r2rml: {rows: https://example.org/acme/id/}\n"
+DUCKDB = Options(dialect="duckdb")
+
+ROWS = """
+INSERT INTO mart.dim_date VALUES
+  (20260330, '2026-03-30', 2026, '2026-03', 'Monday'),
+  (20260331, '2026-03-31', 2026, '2026-03', 'Tuesday');
+INSERT INTO mart.dim_party VALUES
+  (1, 'P-1042', 'Van Dijk Flowers', 'NL'),
+  (2, 'P/22 10', 'Nordlys Interiør', 'NO');
+INSERT INTO mart.dim_carrier VALUES
+  (1, 'ACMR', 'Rhine Road Freight'), (2, 'NSEA', 'North Sea Lines');
+INSERT INTO mart.dim_transport_mode VALUES
+  (1, 'ROAD', 'Road'), (2, 'SEA', 'Sea');
+INSERT INTO mart.dim_shipping_unit_type VALUES (1, 'EUR', 1500);
+INSERT INTO mart.fct_shipment
+  (shipped_date_key, shipper_key, consignee_key, carrier_key,
+   transport_mode_key, shipment_number, tracking_number, direction,
+   unit_count, total_gross_weight_kg)
+VALUES
+  (20260330, 1, 2, 1, 1, 'S-1', 'ACME-1', 'OUT', 2, 1400.5),
+  (20260331, 2, 1, 1, 1, 'S-2', 'ACME-2', 'RET', 1, 312),
+  (20260331, 1, 2, 2, 2, 'S-3', 'ACME-3', 'OUT', 1, 4210.5);
+INSERT INTO mart.fct_shipment_unit
+  (shipping_unit_type_key, shipment_number, unit_sequence, gross_weight_kg)
+VALUES (1, 'S-1', 1, 702.5), (1, 'S-1', 2, 698);
+"""
+
+
+@pytest.fixture
+def project(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Copy the example project, to change it."""
+    root = tmp_path / "logistics"
+    shutil.copytree(EXAMPLES / "logistics", root)
+    return root
+
+
+def change(root: pathlib.Path, file: str, old: str, new: str) -> None:
+    path = root / file
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def mapping(root: pathlib.Path, options: Options = DUCKDB) -> str:
+    """Generate the mapping of a project, which has to conform."""
+    return api.generate(api.load(root), options).artifacts[MAPPING]
+
+
+def refused(root: pathlib.Path) -> str:
+    """Generate, and say why that did not go."""
+    with pytest.raises(api.GeneratorFailedError) as failed:
+        api.generate(api.load(root))
+    return str(failed.value)
+
+
+def notes(text: str) -> str:
+    """Read the comments of a mapping as one line."""
+    lines = [n[1:].strip() for n in text.splitlines() if n.startswith("#")]
+    return " ".join(lines)
+
+
+def database(root: pathlib.Path, rows: str) -> duckdb.DuckDBPyConnection:
+    """Make the project's tables, and fill them."""
+    made = api.generate(api.load(root), DUCKDB).artifacts
+    connection = duckdb.connect(str(root / "acme.duckdb"))
+    connection.execute(made["sql/mart.sql"])
+    connection.execute(rows)
+    return connection
+
+
+def query_of(text: str, table: str) -> str:
+    """Read the query a table's rows are taken with, as an engine does."""
+    rdflib = pytest.importorskip("rdflib")
+    rr = rdflib.Namespace(RR)
+    graph = rdflib.Graph().parse(data=text, publicID="https://m.example/")
+    at = rdflib.URIRef(f"https://m.example/#{table}")
+    source = graph.value(at, rr.logicalTable)
+    return str(graph.value(source, rr.sqlQuery))
+
+
+def triples(root: pathlib.Path) -> Any:
+    """Have the engine make the project's rows into RDF."""
+    engine = pytest.importorskip("morph_kgc")
+    file = root / "mart.ttl"
+    file.write_text(mapping(root), encoding="utf-8")
+    return engine.materialize(
+        f"[mart]\nmappings: {file.as_posix()}\n"
+        f"db_url: duckdb:///{(root / 'acme.duckdb').as_posix()}\n"
+    )
+
+
+def names(root: pathlib.Path) -> list[tuple[str, str, str]]:
+    """List the vocabulary's names: the term, the language and the name."""
+    digest = root / "meaning" / "acme.digest.json"
+    entities = yaml.safe_load(digest.read_text(encoding="utf-8"))["entities"]
+    return [
+        (entity["iri"], language, name)
+        for entity in entities
+        for language, name in (entity.get("name") or {}).items()
+    ]
+
+
+# ---------------------------------------------------------------------------
+# What an engine answers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.filterwarnings("ignore")  # the engine's own
+def test_an_engine_answers_in_the_vocabularys_words(
+    project: pathlib.Path,
+) -> None:
+    """What the step is for: a question no column name is in."""
+    rdflib = pytest.importorskip("rdflib")
+    database(project, ROWS).close()
+    graph = triples(project)
+    label = rdflib.URIRef("http://www.w3.org/2004/02/skos/core#prefLabel")
+    for iri, language, name in names(project):
+        said = rdflib.Literal(name, lang=language)
+        graph.add((rdflib.URIRef(iri), label, said))
+
+    def ask(select: str) -> set[tuple[str, ...]]:
+        prefixes = (
+            f"PREFIX o: <{ONT}> PREFIX d: <http://purl.org/dc/terms/> "
+            "PREFIX s: <http://www.w3.org/2004/02/skos/core#> "
+            "PREFIX r: <http://www.w3.org/2000/01/rdf-schema#> "
+            "PREFIX x: <http://www.w3.org/2001/XMLSchema#> "
+        )
+        return {tuple(map(str, row)) for row in graph.query(prefixes + select)}
+
+    # How many shipments per kind of transport, in Dutch?
+    assert ask(
+        """SELECT ?mode (COUNT(?s) AS ?n) {
+             ?s a o:Shipment ; o:usesTransportMode/d:type/s:prefLabel ?mode
+             FILTER(lang(?mode) = "nl") } GROUP BY ?mode"""
+    ) == {("Wegvervoer", "2"), ("Zeevervoer", "1")}
+    # Who sent something on the last day of March, and with whom?
+    assert ask(
+        """SELECT ?from ?with {
+             ?s o:shippedOn "2026-03-31"^^x:date ;
+                o:hasShipper/r:label ?from ; o:hasCarrier/r:label ?with }"""
+    ) == {
+        ("Nordlys Interiør", "Rhine Road Freight"),
+        ("Van Dijk Flowers", "North Sea Lines"),
+    }
+    # What do the units weigh together?
+    assert ask(
+        "SELECT (SUM(?kg) AS ?all) { ?u a o:ShippingUnit ; o:grossWeight ?kg }"
+    ) == {("1400.5",)}
+    # An address is an address, whatever is in the key.
+    assert ask("SELECT ?p { ?p r:label 'Nordlys Interiør' }") == {
+        (f"{ID}party/P%2F22%2010",)
+    }
+    assert ask("SELECT ?u { ?u a o:ShippingUnit }") == {
+        (f"{ID}shipment-unit/S-1/1",),
+        (f"{ID}shipment-unit/S-1/2",),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Rows, and where they have their address
+# ---------------------------------------------------------------------------
+
+
+def test_nothing_is_written_without_an_address_for_rows(
+    project: pathlib.Path,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    change(project, "varda.yaml", SETTING, "")
+    assert MAPPING not in api.generate(api.load(project)).artifacts
+    args = [str(project), "--out", str(tmp_path / "out")]
+    assert cli.main(["generate", *args]) == 0
+    assert cli.main(["verify", *args]) == 0
+    # Asked for by name, it says what it needs.
+    capsys.readouterr()
+    assert cli.main(["generate", *args, "--only", "r2rml"]) == 0
+    assert "r2rml: rows:" in capsys.readouterr().out
+
+
+def test_a_mapping_left_behind_is_said(
+    project: pathlib.Path,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    args = [str(project), "--out", str(tmp_path / "out")]
+    assert cli.main(["generate", *args]) == 0
+    change(project, "varda.yaml", SETTING, "")
+    capsys.readouterr()
+    assert cli.main(["verify", *args]) == 1
+    assert "no longer generated" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "https://example.org/acme/id",
+        "example.org/id/",
+        '"https://example.org/{table}/"',
+        '"https://example.org/my rows/"',
+    ],
+)
+def test_an_address_that_cannot_be_one_is_refused(
+    project: pathlib.Path, given: str
+) -> None:
+    change(project, "varda.yaml", f"rows: {ID}", f"rows: {given}")
+    assert "ending in / or #" in refused(project)
+
+
+def test_what_a_row_is_needs_a_vocabulary(project: pathlib.Path) -> None:
+    retail = project.parent / "retail"
+    shutil.copytree(EXAMPLES / "retail", retail)
+    settings = retail / "varda.yaml"
+    text = settings.read_text(encoding="utf-8")
+    settings.write_text(f"{text}\n{SETTING}", encoding="utf-8")
+    assert "none is pinned" in refused(retail)
+
+
+def test_a_shared_row_has_the_address_its_own_project_gives(
+    project: pathlib.Path,
+) -> None:
+    """A party is one party, whichever mart it is read from."""
+    conformed = project.parent / "conformed"
+    shutil.copytree(project, conformed)
+    for folder in ("transport", "warehousing"):
+        shutil.rmtree(conformed / "tables" / folder)
+    shutil.rmtree(project / "tables" / "shared")
+    own = "https://example.org/people/"
+    change(conformed, "varda.yaml", f"rows: {ID}", f"rows: {own}")
+    change(project, "varda.yaml", "name: ", "shared: [../conformed]\nname: ")
+
+    text = api.generate(api.load(project), force=True).artifacts[MAPPING]
+    assert f'"{own}party/{{\\"shipper_key__party_code\\"}}"' in text
+    assert f'"{ID}carrier/' in text
+
+    # Somewhere else in the database it is still the same party, and the run
+    # that makes that table writes what the party is.
+    options = Options(dialect="duckdb", imported="core.main")
+    there = api.generate(api.load(project), options, force=True)
+    text = there.artifacts[MAPPING]
+    assert "<#Party>" not in text
+    assert f'"{own}party/{{\\"shipper_key__party_code\\"}}"' in text
+    assert '"core"."main"."dim_party"' in text
+
+    change(conformed, "varda.yaml", SETTING.replace(ID, own), "")
+    text = api.generate(api.load(project), force=True).artifacts[MAPPING]
+    assert f'"{ID}party/{{\\"shipper_key__party_code\\"}}"' in text
+
+
+def test_a_dimension_with_history_is_one_thing(project: pathlib.Path) -> None:
+    """The last version describes it, and any version leads to it."""
+    party = "tables/shared/party.yaml"
+    change(project, party, "scd_type: 1", "scd_type: 2")
+    connection = database(
+        project,
+        """
+        INSERT INTO mart.dim_party
+          (party_key, party_code, party_name, country_code, valid_from,
+           is_current)
+        VALUES (1, 'P-1', 'Dijk Flowers', 'NL', '2025-01-01', false),
+               (2, 'P-1', 'Van Dijk Flowers', 'NL', '2026-01-01', false),
+               (3, 'P-2', 'Nordlys Interiør', 'NO', '2025-01-01', true);
+        """,
+    )
+    query = query_of(mapping(project), "Party")
+    # Also when none is current, because the party left.
+    assert sorted(connection.execute(query).fetchall()) == [
+        ("P-1", "Van Dijk Flowers"),
+        ("P-2", "Nordlys Interiør"),
+    ]
+
+
+def test_the_address_of_a_fact_has_its_whole_grain(
+    project: pathlib.Path,
+) -> None:
+    """Never a surrogate key, which a reload may number anew."""
+    stock = "tables/warehousing/inventory_snapshot.yaml"
+    change(project, stock, "{close: acme:inventory}", "acmeo:Shipment")
+    change(project, stock, "  sku: {", "  sku: {means: acmeo:hasCarrier, ")
+    model = api.load(project)
+    text = api.generate(model, DUCKDB, force=True).artifacts[MAPPING]
+    names = "snapshot_date_key__calendar_date", "warehouse_key__warehouse_code"
+    more = "storage_location_key__location_code", "sku_key__sku_code"
+    parts = "/".join(f'{{\\"{name}\\"}}' for name in (*names, *more))
+    assert f'"{ID}inventory-snapshot/{parts}"' in text
+    # A thing that is not in the mapping is not pointed to either.
+    assert "sku_key: it joins Sku, which is left out" in notes(text)
+
+
+# ---------------------------------------------------------------------------
+# What is said, and what is not
+# ---------------------------------------------------------------------------
+
+
+def test_only_what_is_meant_exactly_is_written(project: pathlib.Path) -> None:
+    text = mapping(project)
+    said = notes(text)
+    for expected in (
+        "Date: it means nothing in the vocabulary",
+        (
+            "Warehouse: it means acme:warehouse, which is a term and not a "
+            "kind of thing"
+        ),
+        "InventorySnapshot: it is only close to acme:inventory",
+        "country_code: its term is asked for, and not there yet",
+        "unit_count: it is only related to acmeo:containsUnit",
+        "total_gross_weight_kg: it is only close to acmeo:grossWeight",
+        "direction: its codes mean terms, and no property says",
+    ):
+        assert expected in said
+    # A key that is there for the database needs no explanation.
+    assert "carrier_key:" not in said
+    assert "<#Warehouse>" not in text
+
+
+def test_a_code_needs_a_property_to_be_a_term(project: pathlib.Path) -> None:
+    text = mapping(project)
+    assert f"WHEN 'SEA' THEN '{ACME}sea-transport'" in text
+    change(project, MODE, ", means: dcterms:type", "")
+    text = mapping(project)
+    assert "sea-transport" not in text
+    assert "its codes mean terms, and no property says" in notes(text)
+    # A property that holds a text has the code itself.
+    old = "{type: TransportModeCode}"
+    new = "{type: TransportModeCode, means: dcterms:identifier}"
+    change(project, MODE, old, new)
+    text = mapping(project)
+    assert "sea-transport" not in text
+    assert 'rr:column "\\"transport_mode_code\\""' in text
+
+
+def test_values_have_the_datatype_of_their_column(
+    project: pathlib.Path,
+) -> None:
+    text = mapping(project)
+    date = 'rr:column "\\"shipped_date_key__calendar_date\\"" ; rr:datatype '
+    assert f"{date}xsd:date" in text
+    weight = 'rr:column "\\"gross_weight_kg\\"" ; rr:datatype xsd:decimal'
+    assert weight in text
+    # A whole number in a property of decimals is a decimal.
+    unit = "tables/transport/shipment_unit.yaml"
+    change(project, unit, "type: weight", "type: integer\n    unit: kg")
+    assert weight in mapping(project)
+
+
+def test_a_name_no_one_would_choose_is_still_read(
+    project: pathlib.Path,
+) -> None:
+    """Quotes, braces and backslashes survive SQL, the template and Turtle."""
+    odd = 'physical_name: \'the "{code}" \\ """\''
+    change(project, CARRIER, "    title: SCAC\n", f"    {odd}\n")
+    connection = database(
+        project,
+        "INSERT INTO mart.dim_carrier VALUES (1, 'ACMR', 'Rhine Road')",
+    )
+    query = query_of(mapping(project), "Carrier")
+    assert connection.execute(query).fetchall() == [("ACMR", "Rhine Road")]
+
+
+def test_a_long_name_is_not_cut_by_the_database(project: pathlib.Path) -> None:
+    long = "physical_name: " + "x" * 60
+    change(project, CARRIER, "    title: SCAC\n", f"    {long}\n")
+    query = query_of(mapping(project), "Shipment")
+    aliases = [
+        line.rsplit(" AS ", 1)[1].strip('",')
+        for line in query.splitlines()
+        if " AS " in line
+    ]
+    assert len(set(aliases)) == len(aliases)
+    assert max(map(len, aliases)) <= 63
+
+
+@pytest.mark.parametrize(
+    "dialect", ["postgres", "duckdb", "snowflake", "sqlserver"]
+)
+def test_every_query_is_one_the_database_reads(
+    project: pathlib.Path, dialect: str
+) -> None:
+    sqlglot = pytest.importorskip("sqlglot")
+    text = mapping(project, Options(dialect=dialect, schema=""))
+    read = "tsql" if dialect == "sqlserver" else dialect
+    for table in ("Carrier", "Shipment", "TransportMode"):
+        assert sqlglot.parse_one(query_of(text, table), read=read)

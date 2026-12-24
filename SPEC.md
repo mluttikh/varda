@@ -56,7 +56,8 @@ table files*, has the reasoning.
 | `gen_bindings.py` | ~350 | The binding manifest, `bindings.json`: what each table and column means, for the vocabulary's side to read. |
 | `gen_comments.py` | ~360 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned vocabulary. |
 | `gen_binding_assertions.py` | ~360 | `sql/binding_assertions.sql`: rows holding a code the vocabulary retired, and comments the database holds differently from `comments.sql`. |
-| `generators.py` | ~93 | Varda's generators, registered through the public interface. |
+| `gen_r2rml.py` | ~560 | `rdf/mart.r2rml.ttl`: how each row becomes a thing of the vocabulary, in R2RML, once `rows:` gives rows an address. |
+| `generators.py` | ~106 | Varda's generators, registered through the public interface. |
 | `bind.py` | ~960 | The pinned vocabulary: `vocabulary:` in `varda.yaml`, the `ontology-digest/1` files read as one (`Pinned`), what a term is, and the codes below it. |
 | `pin.py` | ~270 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it, and saying what changed between two. |
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
@@ -65,15 +66,15 @@ table files*, has the reasoning.
 | `project/` | ~11240 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**25,654 lines of source**: 17,643 of code, 3,426 of docstrings, 1,157 of
-comment, 3,428 blank. The prose share is deliberate and is house style —
+**26,247 lines of source**: 18,067 of code, 3,495 of docstrings, 1,182 of
+comment, 3,503 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 950 tests in
-15,559 lines.
+checks and the reference page are all made from it. And 970 tests in
+15,984 lines.
 
 ### The five seams
 
@@ -224,6 +225,19 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — the mart as RDF.** A ninth generator, `r2rml`, writes how an RDF
+tool reads the tables as things of the vocabulary, in the W3C's R2RML. It needs
+an address for each row, which only a project can give, so it writes nothing
+until `generators: r2rml: rows:` does. An address has the natural key or the
+grain, never a surrogate key. Only what is meant exactly is written, and a
+comment names the rest with the reason. The suite makes the example's rows into
+RDF with Morph-KGC, an engine of somebody else's, and asks how many shipments
+there are per kind of transport, in Dutch. Reasoning in `docs/design.md`.
+*`test_an_engine_answers_in_the_vocabularys_words`,
+`test_only_what_is_meant_exactly_is_written`,
+`test_a_shared_row_has_the_address_its_own_project_gives`,
+`test_a_dimension_with_history_is_one_thing`*
 
 **After 0.5 — two editors on the web.** On one computer the editors find each
 other by asking; on websites nothing can answer, so the files say it. The

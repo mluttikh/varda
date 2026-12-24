@@ -469,6 +469,36 @@ file carries it, rather than a `CHECK` that means different things in different
 places. A minimum above the maximum is an error: no row could satisfy the
 `CHECK`.
 
+## Why the RDF mapping needs a setting, and writes so little
+
+Every other generator writes its file for every model. `r2rml` writes nothing
+until `rows:` says where the rows have their addresses, and that is not a
+default waiting to be chosen. An address is a promise to whoever keeps it. One
+Varda made up, from `iri:` say, would be in other people's systems before
+anybody decided on it, and a different one later would break them all. It is a
+setting in the committed file and not a flag, so `generate` and `verify` still
+agree on what there is.
+
+The key in an address is the natural key because it is the only one that means
+something outside the database. A surrogate key is the loader's: number the rows
+anew and every address names another thing.
+
+The mapping holds only what is meant exactly, and a mart usually means a good
+part of itself less than exactly. A total weight is close to a weight, and
+written as one it would be summed with the weights of its parts. The binding
+manifest has every grade, because a person reads it. An RDF tool reads no
+grades: a statement is there or it isn't. So what is left out is named in a
+comment, with the reason, and the way to have it in is to say what it means.
+
+For the same reason a column of codes needs a property. The code says which term
+it is and nothing says what the row has to do with it: *is a*, *travels by* and
+*was refused because of* are all columns of codes. Varda could write one general
+property for them all, and it would be a statement nobody made.
+
+The queries join and choose the last version themselves, rather than leaving
+that to R2RML's own joins. An engine then needs only the simplest part of the
+standard, and what comes out can be read, and run, as plain SQL.
+
 ## Why there is a dialect, and why its default is named
 
 There is no neutral SQL to emit, and saying there was is how the wrong thing

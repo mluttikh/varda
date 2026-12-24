@@ -2240,7 +2240,7 @@ def test_verify_passes_on_what_generate_wrote(
     args, _ = _committed(tmp_path)
     capsys.readouterr()
     assert cli.main(["verify", *args]) == 0
-    assert "8 artifacts from 8 generators up to date" in capsys.readouterr().out
+    assert "8 artifacts from 9 generators up to date" in capsys.readouterr().out
 
 
 def test_verify_fails_on_a_file_that_drifted(

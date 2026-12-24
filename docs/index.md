@@ -55,8 +55,8 @@ your comments and layout stay. See [Table files](table-files.md).
 **A documentation site.** `varda site` writes a page per table, the bus matrix,
 the vocabulary and your own metadata.
 
-**Eight generators** — `sql`, `docs`, `assertions`, `expectations`,
-`sqlalchemy`, `bindings`, `comments` and `binding_assertions`. All
+**Nine generators** — `sql`, `docs`, `assertions`, `expectations`,
+`sqlalchemy`, `bindings`, `comments`, `binding_assertions` and `r2rml`. All
 deterministic: the same model gives the same bytes, so the output can be
 committed and compared.
 

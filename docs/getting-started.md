@@ -168,8 +168,11 @@ wrote out/sql/comments.sql
 wrote out/sql/expectations.sql
 wrote out/sql/mart.sql
 
-8 artifacts from 8 generators
+8 artifacts from 9 generators
 ```
+
+The ninth, `r2rml`, writes a file only when a project
+[says where its rows have an address](binding.md#read-the-mart-as-rdf).
 
 `sql/mart.sql` creates the tables:
 
@@ -298,7 +301,7 @@ missing, or is left over from a run that no longer produces it:
 $ varda verify --out out
 out/sql/mart.sql differs
 
-1 of 8 artifacts from 8 generators out of date; run `varda generate` with the same options to update them
+1 of 8 artifacts from 9 generators out of date; run `varda generate` with the same options to update them
 ```
 
 `--diff` shows how each file would change. Line endings are not compared, and a

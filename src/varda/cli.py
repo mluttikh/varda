@@ -302,6 +302,12 @@ def cmd_generate(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     for target in written:
         print(f"wrote {_shown(target)}")
+    if not written:
+        # Asked for by name: in a full run there is always the DDL.
+        print(
+            "nothing to write; a generator may need a setting first, as "
+            "r2rml needs generators: r2rml: rows: in varda.yaml"
+        )
     print(
         f"\n{len(written)} artifacts from "
         f"{len(generation.generators)} generators"

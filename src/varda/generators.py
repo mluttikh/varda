@@ -14,6 +14,7 @@ from . import (
     gen_comments,
     gen_docs,
     gen_expectations,
+    gen_r2rml,
     gen_sql,
     gen_sqlalchemy,
 )
@@ -89,5 +90,15 @@ BUILTIN: tuple[Generator, ...] = (
         name="binding_assertions",
         artifacts=(gen_binding_assertions.ARTIFACT,),
         run=gen_binding_assertions.run,
+    ),
+    # Always registered, and it writes nothing until the project says where
+    # its rows have their addresses. That is not a flag: it is in the
+    # committed varda.yaml, so `generate` and `verify` agree on it, and no
+    # default could be right — an address, once given, has to stay.
+    Generator(
+        name="r2rml",
+        artifacts=(gen_r2rml.ARTIFACT,),
+        run=gen_r2rml.run,
+        settings=gen_r2rml.SETTINGS,
     ),
 )

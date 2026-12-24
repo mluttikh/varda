@@ -27,6 +27,11 @@ requirements:
     source: {system: required}
   measures: {unit: required, description: recommended}
 
+# Where each row has its address, so `varda generate` also writes how to read
+# the mart as RDF. A carrier is then at https://example.org/acme/id/carrier/ACMR.
+generators:
+  r2rml: {rows: https://example.org/acme/id/}
+
 # The vocabulary that `means:` picks its terms from.
 vocabulary:
   pinned: {acme: meaning/acme.digest.json}

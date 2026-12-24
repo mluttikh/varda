@@ -366,12 +366,19 @@ def test_the_website_has_all_the_editor_needs(
     assert said.stdout.strip() == '{"status": 200', said.stderr
 
 
+def named(root: pathlib.Path, repository: str) -> None:
+    """Say in the settings where the project is."""
+    path = root / "varda.yaml"
+    text = path.read_text(encoding="utf-8")
+    said = f"generators:\n  bindings: {{repository: {repository}}}\n"
+    path.write_text(text.replace("generators:\n", said), encoding="utf-8")
+
+
 def test_the_page_may_only_run_and_reach_what_it_needs(
     root: pathlib.Path, runtime: pathlib.Path
 ) -> None:
     """Somebody's token can be in it: each script it has is named."""
-    with (root / "varda.yaml").open("a", encoding="utf-8") as file:
-        file.write(f"\ngenerators:\n  bindings:\n    repository: {MART}\n")
+    named(root, MART)
     project = api.load(root).project
     assert project is not None
     made = web.files(project, web.pyodide(runtime))
@@ -571,8 +578,7 @@ def test_a_request_goes_to_the_repository(
 ) -> None:
     """It is what the bindings already name, if it is an address."""
     monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
-    with (root / "varda.yaml").open("a", encoding="utf-8") as file:
-        file.write(f"\ngenerators:\n  bindings:\n    repository: '{said}'\n")
+    named(root, f"'{said}'")
     project = api.load(root).project
     assert project is not None
     assert web.origin(project).repository == found
