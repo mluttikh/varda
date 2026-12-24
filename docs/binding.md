@@ -338,6 +338,12 @@ generators:
     owner: contact.team
 ```
 
+Where a foreign key means a relationship of the vocabulary, your site says how
+many each side has: "Many-to-one: exactly one Shipper per Shipment; any number
+of Shipments per Shipper". The words come from the digest, so they are the same
+on both sites. Digests made by termloom 0.13 and older don't have them; the site
+then leaves them out.
+
 [Publish the site](publishing.md) shows how to put the site and the manifest on
 GitHub Pages together.
 

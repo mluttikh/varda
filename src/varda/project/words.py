@@ -184,3 +184,21 @@ def meanings(model: Model, element: Any) -> list[dict[str, str]]:
                 entry["page"] = f"{digest.site}{page}"
         out.append(entry)
     return out
+
+
+def relationship(model: Model, column: Column) -> str:
+    """Say how many rows each side of a join has, as the vocabulary has it.
+
+    "Many-to-one: exactly one Shipper per Shipment; …", from the digest
+    (since termloom 0.14), or "" when the column joins nothing, does not
+    mean a relationship, or the digest doesn't say.
+    """
+    pinned = model.registry.pinned
+    if column.references is None or not column.uri or pinned is None:
+        return ""
+    found = pinned.find(model.expand(column.uri) or column.uri)
+    said = found[1].get("relationship") if found is not None else None
+    if not isinstance(said, dict) or not said.get("text"):
+        return ""
+    shape = str(said.get("shape") or "").capitalize()
+    return sentence(f"{shape}: {said['text']}" if shape else said["text"])
