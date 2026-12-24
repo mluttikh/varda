@@ -16,8 +16,9 @@ import shutil
 import subprocess
 import sys
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+import jsonschema  # type: ignore[import-untyped]
 import pytest
 import yaml
 
@@ -45,6 +46,12 @@ if TYPE_CHECKING:
 LINKML = pathlib.Path(__file__).parent / "fixtures" / "linkml"
 EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
 LOGISTICS = EXAMPLES / "logistics"
+SITE_LINE = "site: https://mluttikh.github.io/acme-logistics-mart-demo/\n"
+MANIFEST_SCHEMA = (
+    pathlib.Path(__file__).parent
+    / "fixtures"
+    / "binding-manifest-1.schema.json"
+)
 
 
 @pytest.fixture
@@ -97,7 +104,7 @@ def test_a_converted_model_generates_the_same_files(
     """The retail example comes out of every generator byte for byte.
 
     But for the logical names, which lose the ``Dim`` and ``Fct`` that a
-    table file has no use for, and the name of the file read.
+    table file has no use for, also as words, and the name of the file read.
     """
     before = api.generate(described(LINKML / "retail.yaml")).artifacts
     root = converted("retail.yaml", tmp_path / "retail")
@@ -105,6 +112,11 @@ def test_a_converted_model_generates_the_same_files(
     assert set(before) == set(after)
     for rel, text in before.items():
         short = re.sub(r"\b(Dim|Fct|Bridge)(?=[A-Z])", "", text)
+        short = re.sub(
+            r'(?<="title": ")(?:Dim|Fct|Bridge) (.)',
+            lambda found: found[1].upper(),
+            short,
+        )
         assert short.replace("retail.yaml", "varda.yaml") == after[rel], rel
 
 
@@ -239,6 +251,101 @@ def test_a_request_goes_to_the_vocabulary_in_its_own_words(
     assert columns["country_code"]["description"].endswith("alpha-2.")
 
 
+def published(root: pathlib.Path) -> dict[str, Any]:
+    """Write a project's manifest, in the format termloom publishes."""
+    text = api.generate(api.load(root)).artifacts["bindings.json"]
+    manifest: dict[str, Any] = json.loads(text)
+    schema = json.loads(MANIFEST_SCHEMA.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(schema).validate(manifest)
+    return manifest
+
+
+def test_every_page_in_the_manifest_is_on_the_site(
+    project: pathlib.Path,
+) -> None:
+    """What links to a table or a column lands on it."""
+    change(
+        project, "varda.yaml", SITE_LINE, "site: https://data.example.org/a\n"
+    )
+    manifest = published(project)
+    assert manifest["source"]["site"] == "https://data.example.org/a/"
+    pages = site.build(api.load(project))
+    for table in manifest["tables"]:
+        assert table["page"] in pages, table["name"]
+        for column in table["columns"]:
+            if column["role"] == "surrogate_key":
+                assert "page" not in column, column["name"]
+                continue
+            page, _, place = column["page"].partition("#")
+            assert page == table["page"]
+            assert f' id="{place}"' in pages[page], column["name"]
+
+
+def test_without_a_site_the_manifest_has_no_pages(
+    project: pathlib.Path,
+) -> None:
+    change(project, "varda.yaml", SITE_LINE, "")
+    manifest = published(project)
+    assert "site" not in manifest["source"]
+    assert "page" not in json.dumps(manifest["tables"])
+
+
+def test_the_manifest_calls_a_table_what_people_call_it() -> None:
+    """With a title it has none of, the name of its model in words."""
+    titles = {t["name"]: t["title"] for t in published(LOGISTICS)["tables"]}
+    assert titles["mart.fct_shipment"] == "Shipment"
+    assert titles["mart.dim_storage_location"] == "Storage location"
+    assert titles["mart.dim_sku"] == "SKU"
+
+
+def test_the_manifest_says_who_answers_for_a_table(
+    project: pathlib.Path,
+) -> None:
+    """From the field the project keeps its owners in."""
+
+    def owners() -> dict[str, str | None]:
+        return {t["name"]: t.get("owner") for t in published(project)["tables"]}
+
+    # Said by its folder, and by nobody but the project's own field.
+    assert owners()["mart.fct_shipment"] == "Transport"
+    settings = project / "varda.yaml"
+    before = settings.read_text(encoding="utf-8")
+
+    def named(field: str) -> None:
+        settings.write_text(
+            f"{before}\ngenerators: {{bindings: {{owner: {field}}}}}\n",
+            encoding="utf-8",
+        )
+
+    named("ownership.steward")
+    assert owners()["mart.fct_shipment"] == "transport-data@acme.example"
+    named("ownership.boss")
+    with pytest.raises(
+        api.GeneratorFailedError, match=r"no table has a field ownership\.boss"
+    ):
+        owners()
+
+
+def test_an_owner_on_github_has_its_mark(project: pathlib.Path) -> None:
+    """Several stand after one another, as on the table's page."""
+    own = project / "fields/ownership.yaml"
+    own.write_text(
+        "title: Ownership\ntable:\n"
+        "  owner: {title: Owner, type: github, many: true}\n"
+        "  steward: {title: Steward}\n",
+        encoding="utf-8",
+    )
+    for path in (project / "tables").rglob("*.yaml"):
+        text = path.read_text(encoding="utf-8")
+        path.write_text(
+            re.sub(r"owner: [^,}]+", "owner: [mona, acme/data]", text),
+            encoding="utf-8",
+        )
+    made = api.generate(api.load(project), force=True).artifacts
+    tables = json.loads(made["bindings.json"])["tables"]
+    assert {t["owner"] for t in tables} == {"@mona, @acme/data"}
+
+
 def test_a_field_file_is_an_extension() -> None:
     model = api.load(LOGISTICS)
     table = model.table("Shipment")
@@ -348,7 +455,7 @@ WAREHOUSING = "tables/warehousing/_folder.yaml"
             "  measures: {unit: required,",
             "  dimensions: {to: optional}\n  measures: {unit: required,",
             (
-                "P001 varda.yaml:27 requirements.dimensions.to: to is always "
+                "P001 varda.yaml:28 requirements.dimensions.to: to is always "
                 "required: varda cannot build the table without it"
             ),
         ),
@@ -440,8 +547,17 @@ WAREHOUSING = "tables/warehousing/_folder.yaml"
             "vocabulary:",
             "vocabluary:",
             (
-                "P001 varda.yaml:30 vocabluary: there is no setting "
+                "P001 varda.yaml:31 vocabluary: there is no setting "
                 "vocabluary; did you mean vocabulary?"
+            ),
+        ),
+        (
+            "varda.yaml",
+            "site: https://",
+            "site: ",
+            (
+                "P001 varda.yaml:5 site: write the whole address of the site, "
+                "as in https://data.example.org/"
             ),
         ),
     ],

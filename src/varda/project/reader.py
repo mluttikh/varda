@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import pathlib
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -128,6 +129,7 @@ PROJECT_KEYS = (
     "description",
     "iri",
     "version",
+    "site",
     "naming",
     "types",
     "defaults",
@@ -145,10 +147,12 @@ PROJECT_KEYS = (
 FOLDER_KEYS = ("title", "description", "defaults", "requirements")
 VOCABULARY_KEYS = ("pinned", "releases", "standard", "language")
 RULES_KEYS = ("skip", "severity")
+#: What the address of a website looks like.
+ADDRESS = re.compile(r"https?://[^\s/]+")
 
 #: What a setting has to hold, for those everything here is read with.
 SETTING_SHAPES: tuple[tuple[Path, str], ...] = (
-    *(((key,), "text") for key in PROJECT_KEYS[:5]),
+    *(((key,), "text") for key in PROJECT_KEYS[:6]),
     *(
         ((key,), "names")
         for key in ("naming", "types", "vocabulary", "prefixes", "rules")
@@ -225,6 +229,12 @@ class Project:
         data = self.settings.data
         name = str(data.get("name") or self.root.name)
         return str(data.get("title") or words.spoken(name))
+
+    @property
+    def site(self) -> str:
+        """The address of its documentation site, ending in ``/``, or ``""``."""
+        said = str(self.settings.data.get("site") or "").strip()
+        return f"{said.rstrip('/')}/" if ADDRESS.match(said) else ""
 
     @property
     def types(self) -> dict[str, dict[str, Any]]:
@@ -569,6 +579,14 @@ def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
     ]
     if not data.get("name"):
         out.append(Problem((), "give the project a name:"))
+    if data.get("site") and not ADDRESS.match(str(data["site"]).strip()):
+        out.append(
+            Problem(
+                ("site",),
+                "write the whole address of the site, as in "
+                "https://data.example.org/",
+            )
+        )
     for name, raw in (data.get("types") or {}).items():
         written = raw.get("type") if isinstance(raw, Mapping) else raw
         found = fields.DATATYPE.fullmatch(str(written))

@@ -101,6 +101,7 @@ nav:
   - Table files: table-files.md
   - Concepts: concepts.md
   - Linking to a vocabulary: binding.md
+  - Publishing the site: publishing.md
   - Reference:
       - Fields: reference/fields.md
       - Rules: reference/rules.md

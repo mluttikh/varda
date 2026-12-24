@@ -315,6 +315,32 @@ generators:
     repository: https://github.com/acme/logistics-mart
 ```
 
+### Link to your site
+
+Say in `varda.yaml` where you publish the site that `varda site` writes:
+
+```yaml
+site: https://data.example.org/logistics/
+```
+
+The manifest then has that address, and the page of every table and column on
+it. termloom uses them on its own website: a term's page links to the tables
+that hold it, on your site. Your site already links each table to its terms, so
+people can go both ways.
+
+The manifest also says who answers for a table. It takes that from the field
+`ownership.owner`, if your project has [one](table-files.md#your-own-metadata).
+To take it from another field, name that field:
+
+```yaml
+generators:
+  bindings:
+    owner: contact.team
+```
+
+[Publish the site](publishing.md) shows how to put the site and the manifest on
+GitHub Pages together.
+
 ## Comment the database
 
 `varda generate` also writes `sql/comments.sql`, which sets a comment on every

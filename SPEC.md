@@ -53,7 +53,7 @@ table files*, has the reasoning.
 | `gen_assertions.py` | ~260 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
 | `claims.py` | ~560 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_expectations.py` | ~400 | Renders every active extension's claims, Varda's included, as queries over the data. |
-| `gen_bindings.py` | ~290 | The binding manifest, `bindings.json`: what each table and column means, for the vocabulary's side to read. |
+| `gen_bindings.py` | ~350 | The binding manifest, `bindings.json`: what each table and column means, for the vocabulary's side to read. |
 | `gen_comments.py` | ~360 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned vocabulary. |
 | `gen_binding_assertions.py` | ~360 | `sql/binding_assertions.sql`: rows holding a code the vocabulary retired, and comments the database holds differently from `comments.sql`. |
 | `generators.py` | ~93 | Varda's generators, registered through the public interface. |
@@ -65,7 +65,7 @@ table files*, has the reasoning.
 | `project/` | ~8190 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**22,273 lines of source**: 15,146 of code, 3,119 of docstrings, 1,069 of
+**22,363 lines of source**: 15,146 of code, 3,119 of docstrings, 1,069 of
 comment, 2,939 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -73,7 +73,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 827 tests in
-13,411 lines.
+13,527 lines.
 
 ### The five seams
 
@@ -224,6 +224,17 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — links from the vocabulary to a table.** The site linked each table
+to its terms, and nothing led back: `bindings.json` did not say where a table's
+page is. A project can now say where its site is published, `site:` in
+`varda.yaml`. The manifest then has `source.site`, and a `page` for every table
+and every column that has a place on one. Every table also has a `title`, the
+words people use for it, and its `owner`, from the field `ownership.owner` or
+the one `generators: bindings: owner:` names. All of it is optional in
+`binding-manifest/1`, so a reader of the old file reads the new one.
+*`test_every_page_in_the_manifest_is_on_the_site`,
+`test_the_manifest_says_who_answers_for_a_table`*
 
 **After 0.5 — a request in its own words.** `bindings.json` listed the terms a
 project wants, but with the column's description: what this column holds, and

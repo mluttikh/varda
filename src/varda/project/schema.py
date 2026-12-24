@@ -283,6 +283,12 @@ class _Builder:
                 "description": text,
                 "iri": {**text, "description": "What identifies the model."},
                 "version": {"type": ["string", "number"]},
+                "site": {
+                    **text,
+                    "description": "The address its documentation site is "
+                    "published at. bindings.json then has a link to each "
+                    "table's page.",
+                },
                 "types": {
                     "type": "object",
                     "description": "Types to use in every table, such as "

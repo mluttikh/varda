@@ -73,6 +73,7 @@ it is what the editor completes from.
 |---|---|
 | `name`, `title`, `description`, `version` | What the model is called. Only `name` is needed |
 | `iri` | What identifies the model outside this folder |
+| `site` | [Where its documentation site is published](binding.md#link-to-your-site), so that the vocabulary's website can link to each table |
 | `types` | Types to use in any table, as in `weight: {type: "decimal(12,1)", unit: kg}` |
 | `naming` | How table names in the database start, as in `naming: {fact: fact_}`. Without it that is `dim_`, `fct_` and `bridge_` |
 | `defaults` | Your own metadata for every table, until a folder or the table says otherwise |
