@@ -23,11 +23,24 @@ python bench/ask.py                                  # what it would cost
 python bench/ask.py --run --model claude-opus-5-6    # costs money
 ```
 
+With a Claude plan and [Claude Code](https://code.claude.com/docs) you need no
+credit for the API:
+
+```console
+python bench/ask.py --run --model claude-haiku-5-5 --through claude-code
+```
+
+The model then gets the same words, none of Claude Code's own tools and none of
+your settings, and the real `varda mcp`. It counts towards the limits of your
+plan, and stops when 90% of one is used (`--most`). The dollars it reports are
+what the API would have asked. Results of the two ways are kept apart.
+
 `--run` stops at `--budget`, 5 dollars unless you say otherwise, give or take
 the few questions under way. A run that stopped goes on when you start it again.
-The answers are kept in `bench/results/`, which git ignores.
+The answers are kept in `bench/results/`, which git ignores. When nothing can
+be answered, because there is no credit or no sign-in, it stops at once.
 
-Three things to know when you read a result:
+Four things to know when you read a result:
 
 - **The names in the examples are good ones.** A strong model may avoid most
   traps by itself, so the difference can be small. In a database with names such
@@ -37,6 +50,28 @@ Three things to know when you read a result:
 - **A difference smaller than the ranges in the report is no difference.** Each
   question is asked three times, and three answers to one question are more alike
   than answers to three questions, so the true ranges are wider still.
+
+- **A row too many is wrong.** *How many shipments did each carrier move?* gives
+  no row for a carrier with none. A model that lists it with a 0 gets it wrong,
+  though many people would be happy with it. Look at the wrong answers before
+  you draw a conclusion.
+
+## Results
+
+| When | Model | Through | Times | `schema` | `tools` |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-24 | Haiku 5.5, medium effort | Claude Code | 3 | 83 of 93 (89%) | 91 of 93 (98%) |
+
+| Question | `schema` | `tools` | What went wrong |
+| --- | --- | --- | --- |
+| `carrier-february` | 0/3 | 3/3 | A carrier too many, with 0 shipments |
+| `online` | 0/3 | 3/3 | Looked for *online* in the store's name |
+| `monday` | 1/3 | 3/3 | Counted only the outbound shipments |
+| `fiscal-quarter` | 2/3 | 3/3 | Looked for `Q2`, and it is written `FY25-Q2` |
+| `dutch` | 2/3 | 2/3 | A carrier too many, with 0 shipments |
+| `segment-revenue` | 3/3 | 2/3 | Took the segments of today, and not those at the sale |
+
+The other 25 were right every time, both ways. `comments` was not asked.
 
 `tests/test_bench.py` checks the questions without asking any model: that each
 right query runs, and that the rows tell each trap from it.

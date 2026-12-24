@@ -92,4 +92,29 @@ in termloom's documentation.
 The source has a fixed list of questions to measure that with, in
 [`bench/`](https://github.com/mluttikh/varda/tree/main/bench). A model answers
 each one with and without the tools, and the SQL it writes runs on made-up
-rows. There are no results yet.
+rows.
+
+The first result is from 24 December 2026: Claude Haiku 5.5, a small model, on
+31 questions, each asked three times.
+
+| | Right | Questions with a trap | Easy questions |
+| --- | --- | --- | --- |
+| The tables, as a database shows them | 83 of 93 (89%) | 61 of 66 | 22 of 27 |
+| The same, with `varda mcp` | 91 of 93 (98%) | 64 of 66 | 27 of 27 |
+
+It helped where a name says too little. *What did our online stores sell?* went
+wrong every time without the tools, because no store has *online* in its name.
+With them it went right every time: an online store is one without a region.
+
+Read it as a good sign, and not as proof:
+
+- With the tools it did better on 4 questions, worse on 1, and the same on 26.
+- 5 of the 12 wrong answers only listed a carrier too many, with 0 shipments.
+  Without those it is 6 wrong against 1.
+- The names in the examples are clear ones, and the model avoided most traps by
+  itself. A database with names such as `T_SHP.DIR_CD` was not measured.
+- An answer with the tools took 6 seconds and not 4.5, and cost almost three
+  times as much: $0.0012 and not $0.0004.
+
+You can repeat it on your own Claude plan: see the
+[README of `bench/`](https://github.com/mluttikh/varda/tree/main/bench#readme).

@@ -206,7 +206,10 @@ def run(tmp_path: pathlib.Path) -> Callable[..., Any]:
             "budget": 100.0,
         }
         space = argparse.Namespace(**{**args, **given})
-        return ask.Run(models, space, tmp_path / "out.jsonl")
+        asks = models
+        if hasattr(models, "create"):
+            asks = ask.Api(models, space.model, space.effort)
+        return ask.Run(asks, space, tmp_path / "out.jsonl")
 
     return make
 
@@ -272,6 +275,238 @@ def test_a_line_that_fails_is_no_wrong_answer(
         "not asked: ConnectionError: overloaded": 2 * len(QUESTIONS)
     }
     assert ask.read(tmp_path / "out.jsonl") == []
+
+
+@pytest.mark.parametrize("falls", [1, 2])
+def test_only_a_first_failure_stops_the_run(
+    falls: int, run: Callable[..., Any], tmp_path: pathlib.Path
+) -> None:
+    class Shaky(Knowing):
+        """Answers all but one."""
+
+        asked = 0
+
+        def create(self, **request: Any) -> Any:
+            """Fail one time."""
+            self.asked += 1
+            if self.asked == falls:
+                raise ConnectionError
+            return super().create(**request)
+
+    failed = run(Shaky(), arms=("schema",), jobs=1).all()
+
+    lost = len(QUESTIONS) if falls == 1 else 1
+    assert sum(failed.values()) == lost
+    rows = ask.read(tmp_path / "out.jsonl")
+    assert len(rows) == len(QUESTIONS) - lost
+
+
+def test_no_credit_stops_the_run_at_once(
+    run: Callable[..., Any], tmp_path: pathlib.Path
+) -> None:
+    class Poor:
+        """A sign-in without credit."""
+
+        asked = 0
+
+        def create(self, **_request: Any) -> Any:
+            """Refuse, as the API does."""
+            self.asked += 1
+            exc = RuntimeError(f"no credit, request {self.asked}")
+            exc.status_code = 400  # type: ignore[attr-defined]
+            raise exc
+
+    models = Poor()
+
+    failed = run(models, jobs=1).all()
+
+    assert models.asked == 1
+    assert failed == {
+        "not asked: RuntimeError: no credit, request 1": 2 * len(QUESTIONS)
+    }
+    assert ask.read(tmp_path / "out.jsonl") == []
+
+
+# ---------------------------------------------------------------------------
+# Through Claude Code, with a stand-in
+# ---------------------------------------------------------------------------
+
+HAIKU = "claude-haiku-5-5"
+
+
+def events(arm: str, sql: str, **end: Any) -> list[dict[str, Any]]:
+    """Make what Claude Code prints about one question."""
+    server = [{"name": "varda", "status": "connected"}]
+    call = {
+        "type": "tool_use",
+        "name": "mcp__varda__get_table",
+        "input": {"table": "fct_sale"},
+    }
+    usage = {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 3000,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 500,
+    }
+    window = {"five_hour": {"utilization": 0.5}}
+    return [
+        {
+            "type": "system",
+            "subtype": "init",
+            "apiKeySource": "none",
+            "mcp_servers": server if arm == "tools" else [],
+        },
+        {
+            "type": "rate_limit_event",
+            "rate_limit_info": {"utilization": 0.4, "unifiedWindows": window},
+        },
+        {
+            "type": "assistant",
+            "message": {
+                "model": HAIKU,
+                "content": [call] if arm == "tools" else [],
+            },
+        },
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "stop_reason": "end_turn",
+            "result": f"```sql\n{sql}\n```",
+            "usage": usage,
+            "total_cost_usd": 0.001,
+            **end,
+        },
+    ]
+
+
+class Started:
+    """Stands in for starting Claude Code."""
+
+    def __init__(
+        self, change: Callable[[list[dict[str, Any]]], Any] | None = None
+    ) -> None:
+        """Keep the commands; ``change`` spoils what comes back."""
+        self.commands: list[list[str]] = []
+        self.given: list[dict[str, Any]] = []
+        self.change = change
+
+    def __call__(self, command: list[str], **given: Any) -> SimpleNamespace:
+        """Answer with the right SQL."""
+        self.commands.append(command)
+        self.given.append(given)
+        question = next(q for q in QUESTIONS if q.text == command[2])
+        arm = "tools" if "--mcp-config" in command else "schema"
+        out = events(arm, question.sql)
+        if self.change:
+            self.change(out)
+        lines = "\n".join(json.dumps(event) for event in out)
+        return SimpleNamespace(stdout=lines, stderr="")
+
+
+def through(start: Started, most: float = 0.9) -> Any:
+    return ask.ClaudeCode(HAIKU, "medium", most, start)
+
+
+def test_claude_code_answers_on_the_plan(
+    run: Callable[..., Any],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "costs money")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    start = Started()
+
+    assert run(through(start), model=HAIKU).all() == {}
+
+    rows = ask.read(tmp_path / "out.jsonl")
+    assert {r["how"] for r in rows} == {"right"}
+    assert {r["dollars"] for r in rows} == {0.001}
+    calls = [r["calls"] for r in rows if r["arm"] == "tools"]
+    assert calls[0] == [["get_table", {"table": "fct_sale"}]]
+    env = start.given[0]["env"]
+    assert "ANTHROPIC_API_KEY" not in env
+    assert "CLAUDECODE" not in env
+    assert "PATH" in {name.upper() for name in env}
+
+
+def test_claude_code_gets_the_same_words_and_only_the_tools(
+    marts: dict[str, Any],
+) -> None:
+    question = QUESTIONS[0]
+    mart = marts[question.project]
+    asks = through(Started())
+    for arm in ("schema", "tools"):
+        command = asks.command(mart, question, arm)
+        words = command[command.index("--system-prompt-file") + 1]
+        same = ask.request(mart, arm, HAIKU, "medium")["system"]
+        assert pathlib.Path(words).read_text(encoding="utf-8") == same
+        assert command[command.index("--tools") + 1] == ""
+        assert ("--mcp-config" in command) == (arm == "tools")
+        assert "--strict-mcp-config" in command
+
+
+def spoil(at: int, **change: Any) -> Callable[[list[dict[str, Any]]], None]:
+    return lambda out: out[at].update(change)
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        (spoil(-1, is_error=True, result="Limit reached"), "Limit reached"),
+        (spoil(0, apiKeySource="ANTHROPIC_API_KEY"), "an API key"),
+        (spoil(0, mcp_servers=[{"status": "failed"}]), "varda mcp didn't"),
+        (lambda out: out.clear(), "no answer"),
+    ],
+)
+def test_claude_code_that_can_not_go_on_stops_the_run(
+    change: Any, why: str, run: Callable[..., Any], tmp_path: pathlib.Path
+) -> None:
+    start = Started(change)
+
+    failed = run(through(start), arms=("tools",), jobs=1).all()
+
+    assert len(start.commands) == 1
+    ((how, count),) = failed.items()
+    assert why in how
+    assert count == len(QUESTIONS)
+    assert ask.read(tmp_path / "out.jsonl") == []
+
+
+def test_claude_code_leaves_some_of_the_plan(run: Callable[..., Any]) -> None:
+    start = Started()
+
+    failed = run(through(start, most=0.5), jobs=1).all()
+
+    assert len(start.commands) == 1
+    assert "not asked: 50% of the plan's limit is used" in failed
+
+
+@pytest.mark.parametrize(
+    ("change", "how"),
+    [
+        (
+            spoil(-1, subtype="error_max_turns", is_error=True, result=None),
+            "never answered",
+        ),
+        (
+            spoil(-1, stop_reason="refusal", is_error=True, result=""),
+            "refusal",
+        ),
+        (
+            spoil(2, message={"model": "claude-other", "content": []}),
+            "answered by claude-other",
+        ),
+    ],
+)
+def test_claude_code_tells_no_answer_from_a_wrong_one(
+    change: Any, how: str, marts: dict[str, Any]
+) -> None:
+    question = QUESTIONS[0]
+
+    out = through(Started(change))(marts[question.project], question, "schema")
+
+    assert out["how"] == how
 
 
 @pytest.mark.parametrize(

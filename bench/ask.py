@@ -18,8 +18,11 @@ those of the right SQL. No model judges another.
 
     python bench/ask.py                                  # what it would cost
     python bench/ask.py --run --model claude-opus-5-6    # costs money
+    python bench/ask.py --run --model claude-haiku-5-5 --through claude-code
 
-It needs `pip install duckdb anthropic`, and a sign-in for the Claude API.
+It needs `pip install duckdb`. By itself it asks the Claude API, which also
+needs `pip install anthropic` and a sign-in with credit. Through Claude Code it
+asks on your Claude plan, and the model has the real ``varda mcp``.
 """
 
 from __future__ import annotations
@@ -32,9 +35,13 @@ import importlib
 import itertools
 import json
 import math
+import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any, Protocol
@@ -65,6 +72,8 @@ TURNS = 12
 WIDEST = 6
 #: How long a query may run, in seconds.
 PATIENCE = 20.0
+#: How long Claude Code may take over one question, in seconds.
+WAIT = 600.0
 #: How far a number may be from the right one: half a cent.
 NEAR = 0.005
 
@@ -248,6 +257,10 @@ def judge(mart: Mart, question: Question, text: str) -> tuple[str, str]:
 # ---------------------------------------------------------------------------
 
 
+class Refused(Exception):  # noqa: N818 — it says what happened
+    """Nothing is answered any more: no credit, no sign-in, a full plan."""
+
+
 class Models(Protocol):
     """What answers: the Claude API, or a stand-in for it."""
 
@@ -350,6 +363,197 @@ def _result(mart: Mart, block: Any) -> dict[str, Any]:
         return {**said, "content": str(exc), "is_error": True}
 
 
+class Asks(Protocol):
+    """One way to put a question to a model."""
+
+    def __call__(
+        self, mart: Mart, question: Question, arm: str
+    ) -> dict[str, Any]:
+        """Ask it, and say what came of it."""
+
+
+class Api:
+    """Through the Claude API, which costs money."""
+
+    #: Too slow, and two at once: those can go well the next time.
+    PASSING = (408, 409)
+
+    def __init__(self, models: Models, model: str, effort: str) -> None:
+        """Take what answers, and which model."""
+        self.models, self.model, self.effort = models, model, effort
+
+    def __call__(
+        self, mart: Mart, question: Question, arm: str
+    ) -> dict[str, Any]:
+        """Ask it, and answer the calls of the tools here."""
+        common = request(mart, arm, self.model, self.effort)
+        try:
+            return ask(self.models, mart, question, common)
+        except Exception as exc:
+            # Every question is sent the same way, so what is wrong with one
+            # request (no credit, no sign-in) is wrong with all of them.
+            status = getattr(exc, "status_code", None) or 0
+            if status in range(400, 500) and status not in self.PASSING:
+                msg = f"{type(exc).__name__}: {exc}"
+                raise Refused(msg) from exc
+            raise
+
+
+class ClaudeCode:
+    """Through Claude Code, on the Claude plan it is signed in with.
+
+    The model gets the same words as through the API, none of Claude Code's
+    own tools, and none of your settings. The tools are those of the real
+    ``varda mcp``, which Claude Code starts.
+    """
+
+    def __init__(
+        self,
+        model: str,
+        effort: str,
+        most: float,
+        start: Callable[..., Any] = subprocess.run,
+    ) -> None:
+        """Take which model, and the share of the plan that may be used."""
+        self.model, self.effort, self.most = model, effort, most
+        self.start = start
+        self.used = 0.0
+        self._folder = tempfile.TemporaryDirectory(prefix="varda-bench-")
+        self.folder = pathlib.Path(self._folder.name)
+        for name in ("here", "no-console"):
+            (self.folder / name).mkdir()
+
+    def __call__(
+        self, mart: Mart, question: Question, arm: str
+    ) -> dict[str, Any]:
+        """Ask it, and read what Claude Code says it did."""
+        if self.used >= self.most:
+            msg = f"{self.used:.0%} of the plan's limit is used"
+            raise Refused(msg)
+        done = self.start(
+            self.command(mart, question, arm),
+            cwd=self.folder / "here",
+            env=self.surroundings(),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=WAIT,
+            check=False,
+        )
+        events = [
+            json.loads(line)
+            for line in done.stdout.splitlines()
+            if line.startswith("{")
+        ]
+        return self.heard(mart, question, arm, events, done.stderr)
+
+    def surroundings(self) -> dict[str, str]:
+        """Leave out what would have it answer on something else than a plan.
+
+        A key, or a sign-in for the Claude API, costs money.
+        """
+        kept = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN")
+        env = {
+            name: value
+            for name, value in os.environ.items()
+            if name in kept or not name.startswith(("ANTHROPIC", "CLAUDE"))
+        }
+        return {
+            **env,
+            "ANTHROPIC_CONFIG_DIR": str(self.folder / "no-console"),
+            # The tools are there from the start, as through the API.
+            "ENABLE_TOOL_SEARCH": "false",
+        }
+
+    def command(self, mart: Mart, question: Question, arm: str) -> list[str]:
+        """Write the command for one question."""
+        words = self.folder / f"{question.project}-{arm}.txt"
+        if not words.exists():
+            system = request(mart, arm, self.model, self.effort)["system"]
+            new = words.with_suffix(f".{threading.get_ident()}")
+            new.write_text(system, encoding="utf-8")
+            new.replace(words)
+        out = [shutil.which("claude") or "claude", "-p", question.text]
+        out += ["--model", self.model, "--effort", self.effort]
+        out += ["--system-prompt-file", str(words), "--tools", ""]
+        out += ["--setting-sources", "", "--disable-slash-commands"]
+        out += ["--no-session-persistence", "--max-turns", str(TURNS)]
+        out += ["--output-format", "stream-json", "--verbose"]
+        out += ["--strict-mcp-config"]
+        if arm == "tools":
+            project = str(EXAMPLES / question.project)
+            server = {
+                "command": sys.executable,
+                "args": ["-m", "varda", "mcp", project],
+            }
+            out += [
+                "--mcp-config",
+                json.dumps({"mcpServers": {"varda": server}}),
+            ]
+            out += ["--allowedTools"]
+            out += [f"mcp__varda__{tool['name']}" for tool in mcp.TOOLS]
+        return out
+
+    def heard(
+        self,
+        mart: Mart,
+        question: Question,
+        arm: str,
+        events: Sequence[dict[str, Any]],
+        wrong: str,
+    ) -> dict[str, Any]:
+        """Tell an answer from no answer, and judge it."""
+        begun = next((e for e in events if e.get("subtype") == "init"), {})
+        end = next((e for e in events if e["type"] == "result"), None)
+        if begun and begun.get("apiKeySource") != "none":
+            msg = "Claude Code would use an API key, and not a plan"
+            raise Refused(msg)
+        servers = [s["status"] for s in begun.get("mcp_servers", [])]
+        if begun and arm == "tools" and servers != ["connected"]:
+            msg = f"varda mcp didn't start: {servers}"
+            raise Refused(msg)
+        for event in events:
+            if event["type"] == "rate_limit_event":
+                self._count(event["rate_limit_info"])
+        lost = end is not None and end["subtype"] == "error_max_turns"
+        declined = end is not None and end.get("stop_reason") == "refusal"
+        if end is None or (end.get("is_error") and not lost and not declined):
+            msg = str((end or {}).get("result") or wrong or "no answer")
+            raise Refused(msg.strip())
+        said = [e["message"] for e in events if e["type"] == "assistant"]
+        how, sql = judge(mart, question, end.get("result") or "")
+        if lost:
+            how, sql = "never answered", ""
+        elif how == "no sql" and declined:
+            how = "refusal"
+        elif said and said[-1]["model"] != self.model:
+            how = f"answered by {said[-1]['model']}"
+        spent = Spent()
+        spent.add(argparse.Namespace(**end["usage"]))
+        return {
+            "how": how,
+            "sql": sql,
+            "calls": [
+                [block["name"].removeprefix("mcp__varda__"), block["input"]]
+                for message in said
+                for block in message["content"]
+                if block["type"] == "tool_use"
+            ],
+            "spent": dataclasses.asdict(spent),
+            # What it would have cost through the API. The plan pays.
+            "dollars": end["total_cost_usd"],
+        }
+
+    def _count(self, limits: dict[str, Any]) -> None:
+        """Keep the fullest of the plan's limits: five hours, or a week."""
+        windows = (limits.get("unifiedWindows") or {}).values()
+        shares = [
+            limits.get("utilization"),
+            *(w.get("utilization") for w in windows),
+        ]
+        self.used = max(share or 0.0 for share in shares)
+
+
 # ---------------------------------------------------------------------------
 # A run
 # ---------------------------------------------------------------------------
@@ -373,14 +577,16 @@ class Run:
     """All the asking for one model, within a budget, kept in a file."""
 
     def __init__(
-        self, models: Models, args: argparse.Namespace, out: pathlib.Path
+        self, asks: Asks, args: argparse.Namespace, out: pathlib.Path
     ) -> None:
-        """Take who answers, how to ask, and where to keep the answers."""
-        self.models = models
+        """Take the way to ask, how much, and where to keep the answers."""
+        self.asks = asks
         self.args = args
         self.out = out
         self.marts = {q.project: mart_of(q.project) for q in questions()}
         self.cost = 0.0
+        self.answered = 0
+        self.stopped = ""
         self._lock = threading.Lock()
 
     def cases(self) -> list[Case]:
@@ -396,20 +602,33 @@ class Run:
 
     def one(self, case: Case) -> str:
         """Ask one, and write down what came of it."""
+        if self.stopped:
+            return self.stopped
         if self.cost >= self.args.budget:
             return "over budget"
-        args, question = self.args, case.question
+        question = case.question
         mart = self.marts[question.project]
-        common = request(mart, case.arm, args.model, args.effort)
         try:
-            said = ask(self.models, mart, question, common)
+            said = self.asks(mart, question, case.arm)
+        except Refused as exc:
+            # The others would be refused as well, so they are not asked.
+            with self._lock:
+                self.stopped = self.stopped or f"not asked: {exc}"
+            return self.stopped
         except Exception as exc:  # noqa: BLE001 — the line failed, not the model
             # Not in the file, so it is not counted as a wrong answer, and
-            # the next run asks it again.
-            return f"not asked: {type(exc).__name__}: {exc}"
-        spent = Spent(**said["spent"])
-        dollars = spent.dollars(args.model)
+            # the next run asks it again. When nothing was answered yet, it
+            # is no accident: there is no sign-in, or no connection.
+            how = f"not asked: {type(exc).__name__}: {exc}"
+            with self._lock:
+                if not self.answered:
+                    self.stopped = self.stopped or how
+            return how
+        dollars = said.pop("dollars", None)
+        if dollars is None:
+            dollars = Spent(**said["spent"]).dollars(self.args.model)
         with self._lock:
+            self.answered += 1
             self.cost += dollars
             with self.out.open("a", encoding="utf-8") as file:
                 row = {
@@ -546,7 +765,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--budget", type=float, default=5.0, help="stop at so many dollars"
     )
     parser.add_argument(
-        "--run", action="store_true", help="ask, which costs money"
+        "--run",
+        action="store_true",
+        help="ask, which costs money, or a part of your plan",
+    )
+    parser.add_argument(
+        "--through",
+        choices=("api", "claude-code"),
+        default="api",
+        help="the Claude API, or Claude Code on your Claude plan",
+    )
+    parser.add_argument(
+        "--most",
+        type=int,
+        default=90,
+        metavar="PERCENT",
+        help="through Claude Code: stop when so much of the plan's limit for "
+        "five hours or for the week is used (default: %(default)s)",
     )
     parser.add_argument("--out", type=pathlib.Path, default=HERE / "results")
     args = parser.parse_args(argv)
@@ -562,12 +797,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     if len(models) != 1 or not args.model:
         parser.error("--run needs one --model")
     args.model = models[0]
-    client = importlib.import_module("anthropic").Anthropic(max_retries=5)
+    asks: Asks
+    if args.through == "api":
+        client = importlib.import_module("anthropic").Anthropic(max_retries=5)
+        asks, where = Api(client.messages, args.model, args.effort), ""
+        paid = "This run cost ${:.2f}."
+    else:
+        most = args.most / 100
+        asks = ClaudeCode(args.model, args.effort, most)
+        where = "-claude-code"
+        paid = "Your plan paid. At the API's prices it was ${:.2f}."
     args.out.mkdir(parents=True, exist_ok=True)
-    out = args.out / f"{args.model}-{args.effort}.jsonl"
-    run = Run(client.messages, args, out)
+    out = args.out / f"{args.model}-{args.effort}{where}.jsonl"
+    run = Run(asks, args, out)
     failed = run.all()
-    say(report(read(out)) + f"\n\nThis run cost ${run.cost:.2f}.\n")
+    say(f"{report(read(out))}\n\n{paid.format(run.cost)}\n")
     for how, count in failed.items():
         say(f"{count} times: {how}\n")
     return 1 if failed else 0
