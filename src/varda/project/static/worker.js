@@ -1,6 +1,8 @@
 // varda in the visitor's browser, beside the page so that typing never waits
 // for it. It starts Python once, and then answers one question at a time.
 let session = null;
+let browser = null;
+let homes = 0;
 let answer = null;
 
 // Files come through here, to show how much there is already and to ask again
@@ -56,15 +58,24 @@ const start = async (given) => {
   self.fetch = usual;
   python.unpackArchive(varda, "zip", { extractDir: "/varda" });
   python.runPython("import sys; sys.path.insert(0, '/varda')");
-  const browser = python.pyimport("varda.project.browser");
-  session = browser.start("/project", project, JSON.stringify(given.work));
+  browser = python.pyimport("varda.project.browser");
   answer = browser.ask;
-  return { crossed: session.crossed.toJs() };
+  return begin({ project, work: given.work, draft: {} });
+};
+
+// Begin with these files: the website's, or later what GitHub has.
+const begin = ({ project, work, draft }) => {
+  homes += 1;
+  const last = session;
+  session = browser.start(`/project-${homes}`, project, JSON.stringify(work), JSON.stringify(draft));
+  last?.destroy();
+  return {};
 };
 
 self.onmessage = async ({ data }) => {
   try {
-    if (data.start) self.postMessage({ id: data.id, found: await start(data) });
+    if (data.begin) self.postMessage({ id: data.id, found: begin(data) });
+    else if (data.start) self.postMessage({ id: data.id, found: await start(data) });
     else self.postMessage({ id: data.id, said: JSON.parse(answer(session, data.command, data.path, JSON.stringify(data.given))) });
   } catch (error) {
     self.postMessage({ id: data.id, failed: String(error.message || error) });

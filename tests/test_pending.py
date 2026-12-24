@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from varda import api
-from varda.project import editor, questions, reader, server
+from varda.project import browser, editor, questions, reader, server
 
 EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
 SHIPMENT = "tables/transport/shipment.yaml"
@@ -320,7 +320,8 @@ def test_the_page_can_ask_for_all_of_it(project: pathlib.Path) -> None:
     script = (server.STATIC / "edit.js").read_text(encoding="utf-8")
     asked = set(re.findall(r'"(/api/[a-z/-]+)"', script))
     assert {"/api/changes", "/api/undo", "/api/places"} <= asked
-    assert asked <= {path for _, path in questions.QUESTIONS}
+    known = {path for _, path in questions.QUESTIONS}
+    assert asked <= known | browser.OWN
     change(project, SHIPMENT, "hourly", "daily")
     edit = editor.Editor(project)
     say = {"file": SHIPMENT, "only_say": True}

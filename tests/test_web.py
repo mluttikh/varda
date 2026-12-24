@@ -6,6 +6,7 @@ that needs none.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -24,6 +25,7 @@ from varda import api
 from varda.cli import main
 from varda.project import browser, questions, web
 
+STATIC = web.STATIC
 EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
 CARRIER = "tables/transport/carrier.yaml"
 SHIPMENT = "tables/transport/shipment.yaml"
@@ -118,9 +120,22 @@ def test_what_was_changed_is_there_again(
     again = visit(given, tmp_path / "two", said["work"])
     [one] = ask(again, "GET", "/api/changes")["found"]["changes"]
     assert one["title"] == "Carrier"
-    assert again.crossed == []
+    assert again.crossed == {}
     undone = ask(again, "POST", "/api/undo", file=CARRIER)
     assert undone["work"] == {}
+
+
+def test_every_question_of_the_website_has_an_answer(
+    root: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    """The server on somebody's computer doesn't know these."""
+    session = visit(bundled(root), tmp_path / "home")
+    given = {"files": {}, "file": CARRIER, "mine": True}
+    for path in browser.OWN:
+        assert ask(session, "POST", path, **given)["status"] == 200, path
+    text = (STATIC / "web.js").read_text(encoding="utf-8")
+    text += (STATIC / "edit.js").read_text(encoding="utf-8")
+    assert {p for p in browser.OWN if f'"{p}"' in text} == browser.OWN
 
 
 def test_only_a_change_is_kept(
@@ -149,7 +164,85 @@ def test_a_newer_website_goes_on_with_the_work(
         file.write("\n# Somebody else was here.\n")
     again = visit(bundled(root), tmp_path / "two", work)
     assert list(again.work) == [SHIPMENT]
-    assert again.crossed == [SHIPMENT]
+    assert list(again.crossed) == [SHIPMENT]
+
+
+def test_a_draft_goes_on_at_another_computer(
+    root: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    """What GitHub has is no work to keep; what it doesn't have yet, is."""
+    given = bundled(root)
+    one = visit(given, tmp_path / "one")
+    describe(one, CARRIER, "Who drives.")
+    unsent = ask(one, "POST", "/api/unsent")["found"]
+    assert unsent["title"] == "Change Carrier"
+    [file] = unsent["files"]
+    assert file["was"] == (root / CARRIER).read_text(encoding="utf-8")
+    draft = {file["path"]: file["text"]}
+    assert ask(one, "POST", "/api/sent", files=draft)["work"] == {}
+    assert ask(one, "POST", "/api/unsent")["found"]["files"] == []
+
+    two = browser.start(
+        str(tmp_path / "two"), json.dumps(given), "{}", json.dumps(draft)
+    )
+    assert two.work == {}
+    [change] = ask(two, "GET", "/api/changes")["found"]["changes"]
+    assert change["title"] == "Carrier"
+    said = ask(two, "POST", "/api/proposal")["found"]
+    assert said["title"] == "Change Carrier"
+    assert "Different: description" in said["body"]
+    assert "```" not in said["body"]
+
+
+def test_a_draft_can_take_a_table_away(
+    root: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    """A file that the draft removed is not there, and is a change."""
+    warehouse = {"tables/warehousing/sku.yaml": None}
+    session = browser.start(
+        str(tmp_path / "home"),
+        json.dumps(bundled(root)),
+        "{}",
+        json.dumps(warehouse),
+    )
+    assert not (session.root / "tables/warehousing/sku.yaml").exists()
+    [change] = ask(session, "GET", "/api/changes")["found"]["changes"]
+    assert change["state"] == "deleted"
+    assert session.work == {}
+
+
+@pytest.mark.parametrize("mine", [True, False])
+def test_a_change_from_elsewhere_waits_for_a_choice(
+    root: pathlib.Path, tmp_path: pathlib.Path, *, mine: bool
+) -> None:
+    """It is not sent, is still known the next time, and then is settled."""
+    given = bundled(root)
+    first = visit(given, tmp_path / "one")
+    work = describe(first, CARRIER, "Mine.")["work"]
+    other = visit(given, tmp_path / "other")
+    draft = {CARRIER: describe(other, CARRIER, "Theirs.")["work"][CARRIER][1]}
+
+    def meet(name: str, kept: Any) -> browser.Session:
+        home = str(tmp_path / name)
+        kept = json.dumps(kept)
+        return browser.start(home, json.dumps(given), kept, json.dumps(draft))
+
+    both = meet("two", work)
+    [crossed] = ask(both, "GET", "/api/changes")["found"]["crossed"]
+    assert crossed["title"] == "Carrier"
+    assert crossed["what"] == ["Different: description"]
+    assert ask(both, "POST", "/api/unsent")["found"]["files"] == []
+    # Work on another table goes on, and this is not forgotten by it.
+    later = describe(both, SHIPMENT, "What goes.")["work"]
+    unsent = ask(both, "POST", "/api/unsent")["found"]
+    assert [f["path"] for f in unsent["files"]] == [SHIPMENT]
+    assert list(meet("three", later).crossed) == [CARRIER]
+
+    said = ask(both, "POST", "/api/settle", file=CARRIER, mine=mine)
+    assert (CARRIER in said["work"]) is mine
+    text = (both.root / CARRIER).read_text(encoding="utf-8")
+    assert ("Mine." if mine else "Theirs.") in text
+    assert ask(both, "GET", "/api/changes")["found"]["crossed"] == []
 
 
 def test_kept_work_stays_inside_the_project(
@@ -271,6 +364,46 @@ def test_the_website_has_all_the_editor_needs(
         check=False,
     )
     assert said.stdout.strip() == '{"status": 200', said.stderr
+
+
+def test_the_page_may_only_run_and_reach_what_it_needs(
+    root: pathlib.Path, runtime: pathlib.Path
+) -> None:
+    """Somebody's token can be in it: each script it has is named."""
+    with (root / "varda.yaml").open("a", encoding="utf-8") as file:
+        file.write(f"\ngenerators:\n  bindings:\n    repository: {MART}\n")
+    project = api.load(root).project
+    assert project is not None
+    made = web.files(project, web.pyodide(runtime))
+    page = made["index.html"].decode()
+    policy = re.search(r'Content-Security-Policy" content="([^"]*)"', page)
+    assert policy is not None
+    rules = dict(r.split(" ", 1) for r in policy.group(1).split("; "))
+    assert rules["default-src"] == "'none'"
+    assert rules["connect-src"] == "'self' https://api.github.com"
+    assert "unsafe-inline" not in rules["script-src"]
+    for text in re.findall(r"<script>(.*?)</script>", page, re.DOTALL):
+        known = base64.b64encode(hashlib.sha256(text.encode()).digest())
+        assert f"'sha256-{known.decode()}'" in rules["script-src"]
+    # Its own scripts name each other with their version too.
+    for name in re.findall(r'from "\./([^"]+)"', made["draft.js"].decode()):
+        assert name.partition("?")[0] in made
+        assert "?" in name
+
+
+@pytest.mark.parametrize(
+    ("address", "answers"),
+    [
+        (MART, "https://api.github.com"),
+        ("https://acme.ghe.com/data/mart", "https://api.acme.ghe.com"),
+        ("https://git.acme.example/a/b", "https://git.acme.example/api/v3"),
+    ],
+)
+def test_a_company_can_have_its_own_github(address: str, answers: str) -> None:
+    """Where programs ask is another place for each kind."""
+    where = web._api(address)
+    assert where["apiUrl"] == answers
+    assert f"{where['webUrl']}/{where['repo']}" == address
 
 
 def test_a_website_without_the_editor_does_not_lead_to_it(

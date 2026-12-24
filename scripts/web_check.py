@@ -12,7 +12,9 @@ It makes the website of an example with ``web_editor: true``, serves it from
 a folder as GitHub Pages does, and does what a visitor would: add a column,
 save, close the tab, come back, and ask for the change. GitHub is a stand-in,
 so nothing is sent. Then Git applies the request to the files, which must give
-what the visitor saw. Run it after changing the version of Pyodide, or
+what the visitor saw. And it does what somebody with write access would: sign
+in, save drafts, go on at another computer, meet somebody else's change, and
+propose. Run it after changing the version of Pyodide, or
 anything in ``static/``.
 """
 
@@ -30,7 +32,13 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ProcessPoolExecutor
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
+
+from fake_github import GitHub
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Browser, ConsoleMessage, Page, Route
 
 TOP = pathlib.Path(__file__).parent.parent
 sys.path.insert(0, str(TOP / "src"))
@@ -38,8 +46,15 @@ sys.path.insert(0, str(TOP / "src"))
 NAME = "Country of registration"
 COLUMN = "country_of_registration"
 CARRIER = "tables/transport/carrier.yaml"
+WAREHOUSE = "tables/warehousing/warehouse.yaml"
+INSIDE = "marts/logistics/"
 BROWSERS = ("chromium", "webkit", "firefox")
-WAIT = 30_000
+WAIT = 20_000
+CORS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "*, Authorization",
+    "Access-Control-Allow-Methods": "*",
+}
 
 
 def git(folder: pathlib.Path, *args: str) -> None:
@@ -178,6 +193,232 @@ def visit(browser: str, home: str, address: str, shots: str | None) -> str:
     return f"ok {browser}: started in {first:.1f} s, then in {second:.1f} s"
 
 
+class Maintainer:
+    """Somebody who may change the repository, at two computers."""
+
+    def __init__(
+        self, browser: Browser, home: pathlib.Path, address: str, shots: str
+    ) -> None:
+        """Begin with a repository that is newer than its website."""
+        self.browser = browser
+        self.address = address
+        self.shots = shots
+        self.wrong: list[str] = []
+        repository = home / "repository"
+        files = {
+            p.relative_to(repository).as_posix(): p.read_text(encoding="utf-8")
+            for p in sorted((repository / "marts").rglob("*"))
+            if p.is_file()
+        }
+        self.github = GitHub("acme/mart", {**files, "README.md": "Not ours\n"})
+        newer = files[INSIDE + WAREHOUSE] + "# Newer.\n"
+        self.github.change("main", INSIDE + WAREHOUSE, newer)
+
+    def answer(self, route: Route) -> None:
+        """Answer the page as GitHub does."""
+        asks, github = route.request, self.github
+        if github.is_down:
+            route.abort()
+        elif asks.method == "OPTIONS":
+            route.fulfill(status=204, headers=CORS)
+        elif asks.headers.get("authorization") != "Bearer good":
+            route.fulfill(status=401, json={"message": "no"}, headers=CORS)
+        else:
+            status, said = github.answer(asks.method, asks.url, asks.post_data)
+            route.fulfill(status=status, json=said, headers=CORS)
+
+    def computer(self) -> Page:
+        """Open the editor in a browser that knows nothing yet."""
+        context = self.browser.new_context(
+            viewport={"width": 1280, "height": 900}
+        )
+        context.set_default_timeout(WAIT)
+        context.route("https://api.github.com/**", self.answer)
+        page = context.new_page()
+        page.on("pageerror", lambda e: self.wrong.append(str(e)))
+        page.on("console", self.hear)
+        page.goto(f"{self.address}/mart/edit/index.html#/{CARRIER}")
+        page.get_by_role("button", name="Rename").wait_for()
+        return page
+
+    def hear(self, said: ConsoleMessage) -> None:
+        """Keep what the page was not allowed to do."""
+        if "Content Security" in said.text or "Content-Security" in said.text:
+            self.wrong.append(said.text)
+
+    def sees(self, page: Page, where: str, text: str) -> None:
+        """Wait until something is said there."""
+        there = page.locator(where).filter(has_text=text)
+        try:
+            there.first.wait_for(state="attached", timeout=10_000)
+        except Exception:  # noqa: BLE001 - say what there is instead
+            now = page.locator(where).all_inner_texts()
+            msg = f"{where} says {now}, not {text!r}"
+            raise AssertionError(msg) from None
+
+    def check(self, what: str, *, holds: bool) -> None:
+        """Keep what is not as it should be."""
+        if not holds:
+            self.wrong.append(what)
+
+    def sign_in(self, page: Page, token: str) -> None:
+        """Sign in, from the list of changes."""
+        page.locator("#changes").click()
+        page.get_by_role("button", name="Sign in to GitHub").click()
+        page.get_by_label("Token").fill(token)
+        page.get_by_role("button", name="Sign in", exact=True).click()
+
+    def describe(self, page: Page, text: str) -> None:
+        """Write what a carrier is, and save it."""
+        page.keyboard.press("Escape")
+        page.locator("#view textarea").first.fill(text)
+        page.locator("#save").click()
+
+    def shot(self, page: Page, name: str) -> None:
+        """Keep a picture."""
+        if self.shots:
+            page.screenshot(path=f"{self.shots}/{name}.png")
+
+    @property
+    def draft(self) -> str:
+        """The branch the drafts are on."""
+        return next((r for r in self.github.refs if r != "main"), "main")
+
+    def has(self, ref: str, text: str) -> bool:
+        """Say whether the carrier is described so on GitHub."""
+        return text in self.github.files(ref)[INSIDE + CARRIER]
+
+    def drafts(self, page: Page) -> None:
+        """Sign in: what was changed before goes to a branch."""
+        self.describe(page, "Written before signing in.")
+        self.sees(page, "#status", "Saved in this browser")
+        self.sign_in(page, "bad")
+        self.sees(page, "#dialog", "accept this token")
+        page.get_by_label("Token").fill("good")
+        self.shot(page, "sign-in")
+        page.get_by_role("button", name="Sign in", exact=True).click()
+        self.sees(page, "#dialog", "Signed in to GitHub as ann")
+        self.sees(page, "#status", "Saved in your draft")
+        self.shot(page, "draft")
+        was = self.github.files("main")
+        now = self.github.files(self.draft)
+        changed = [f for f in {**was, **now} if now.get(f) != was.get(f)]
+        self.check(f"changed: {changed}", holds=changed == [INSIDE + CARRIER])
+        said = self.github.messages
+        self.check(f"commits: {said}", holds=said == ["Change Carrier"])
+        self.check(self.draft, holds=self.draft.startswith("varda/logistics"))
+
+    def renames(self, page: Page) -> None:
+        """Give a table another name: one commit, with all that use it."""
+        page.keyboard.press("Escape")
+        page.evaluate(
+            """async () => {
+              const file = "tables/warehousing/sku.yaml";
+              const { hash } = await vardaWeb.ask(`/api/table?file=${file}`);
+              await vardaWeb.ask("/api/rename",
+                { file, name: "StockUnit", title: "", hash });
+              await vardaWeb.send();
+            }"""
+        )
+        said = self.github.messages
+        self.check(f"commits: {said}", holds=len(said) == 2)  # noqa: PLR2004
+        files = self.github.files(self.draft)
+        self.check(
+            "the old name is there", holds=not any("sku." in f for f in files)
+        )
+        [stock] = [f for f in files if "inventory_snapshot" in f]
+        self.check(
+            "a table has the old name", holds="StockUnit" in files[stock]
+        )
+
+    def meets(self, page: Page) -> None:
+        """Change one table at two computers."""
+        other = self.computer()
+        self.sign_in(other, "good")
+        self.sees(other, "#dialog", "Stock unit")
+        self.describe(other, "From the other computer.")
+        self.sees(other, "#status", "Saved in your draft")
+        self.describe(page, "From the first computer.")
+        self.sees(page, "#notice", "also changed elsewhere")
+        self.check(
+            "a save went over it", holds=self.has(self.draft, "the other")
+        )
+        page.get_by_role("button", name="Look at both").click()
+        self.shot(page, "both")
+        page.get_by_role("button", name="Keep mine").click()
+        self.sees(page, "#status", "Saved in your draft")
+        self.check(
+            "the choice is lost", holds=self.has(self.draft, "the first")
+        )
+        other.context.close()
+
+    def loses_the_line(self, page: Page) -> None:
+        """Save without a line: it is kept, and goes later."""
+        self.github.is_down = True
+        self.describe(page, "Without a line.")
+        self.sees(page, "#notice", "GitHub can't be reached")
+        self.github.is_down = False
+        page.locator("#notice button").click()
+        self.sees(page, "#status", "Saved in your draft")
+        self.check("it is lost", holds=self.has(self.draft, "Without a line."))
+
+    def proposes(self, page: Page) -> None:
+        """Propose the draft, and add to the proposal."""
+        page.locator("#changes").click()
+        page.get_by_label("Why is it needed?").fill("For the customs report.")
+        page.get_by_role("button", name="Propose these changes").click()
+        self.sees(page, "#dialog", "in review: #1")
+        self.shot(page, "proposed")
+        said = [p["body"] for p in self.github.pulls]
+        whole = len(said) == 1 and "customs" in said[0] and "Carrier" in said[0]
+        self.check(f"proposed: {said}", holds=whole)
+        self.describe(page, "Added to the proposal.")
+        self.sees(page, "#status", "Saved in proposal #1")
+        self.check("it is lost", holds=self.has(self.draft, "Added to"))
+
+    def is_accepted(self, page: Page) -> None:
+        """Go on after it was accepted: the next save is a new draft."""
+        self.github.merge(1)
+        self.describe(page, "After it was accepted.")
+        self.sees(page, "#status", "Saved in your draft")
+        after = self.has(self.draft, "After it"), self.has("main", "After it")
+        self.check("the next draft", holds=after == (True, False))
+        files = self.github.files("main")
+        kept = files["README.md"] == "Not ours\n"
+        self.check("another file changed", holds=kept)
+        newer = "# Newer." in files[INSIDE + WAREHOUSE]
+        self.check("a newer change is lost", holds=newer)
+
+
+def maintain(browser: str, home: str, address: str, shots: str | None) -> str:
+    """Do what somebody does who may change the repository."""
+    from playwright.sync_api import sync_playwright  # noqa: PLC0415
+
+    with sync_playwright() as p:
+        started = getattr(p, browser).launch()
+        where = f"{shots}/{browser}" if shots else ""
+        if where:
+            pathlib.Path(where).mkdir(exist_ok=True)
+        somebody = Maintainer(started, pathlib.Path(home), address, where)
+        page = somebody.computer()
+        for step in (
+            somebody.drafts,
+            somebody.renames,
+            somebody.meets,
+            somebody.loses_the_line,
+            somebody.proposes,
+            somebody.is_accepted,
+        ):
+            try:
+                step(page)
+            except Exception as exc:  # noqa: BLE001 - said with the step
+                somebody.wrong.append(str(exc))
+            if somebody.wrong:
+                said = "; ".join(somebody.wrong)
+                return f"{browser}, signed in, {step.__name__}: {said}"
+    return f"ok {browser}, signed in: {len(somebody.github.messages)} commits"
+
+
 def run() -> int:
     """Make the website, and visit it with each browser."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -192,9 +433,10 @@ def run() -> int:
         made = serve(home / "www")
         address = f"http://127.0.0.1:{made.server_address[1]}"
         which = [args.only] if args.only else BROWSERS
-        with ProcessPoolExecutor() as pool:
+        with ProcessPoolExecutor(3) as pool:
             visits = [
-                pool.submit(visit, b, folder, address, args.shots)
+                pool.submit(way, b, folder, address, args.shots)
+                for way in (visit, maintain)
                 for b in which
             ]
             said = [one.result() for one in visits]
