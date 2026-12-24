@@ -334,11 +334,34 @@ Both are refused while some file can't be read, because it might use the table.
 database, after the keys, which come first. In the form, drag a column by its
 handle, or press Alt with an arrow key.
 
+## What you changed, and finding your way
+
+When the project is in Git, *Changes* at the top of the form counts the tables,
+code lists, folders and settings that differ from the last commit. It lists
+them with what is different: a new column, another definition, a new name.
+
+- **Undo** puts one of them back as the last commit has it. When another change
+  can't do without it, such as a fact that uses a new dimension, varda says
+  which one, and undoes them together or not at all. *Put them back* takes the
+  undo back.
+- varda never commits. Do that with Git, as usual.
+
+Press ⌘K, or Ctrl+K, to find a table, a column, a code or a term by any of its
+names, also those from the vocabulary: `consignment` finds the table
+`Shipment`. The same box does things: type `new fact`, `rename` or
+`go to grain`. Start with `/` to see only what you can do from where you are,
+and press `?` for all shortcuts. termloom's editor has the same keys.
+
+The button at the top right makes the editor light or dark, or as your computer
+is set. On the documentation site it is the same button.
+
 ## What it does not do yet
 
 - **In the form**, you can only change what is required in `varda.yaml`, and
   nothing in `fields/`. Alternate keys, some hierarchies and a folder in a
   folder can only be written by hand.
+- **Changes** lists what the form can change. For `fields/` and the pinned
+  vocabulary, ask Git.
 - **Sharing** is for tables, code lists, types and the vocabulary. The files in
   `fields/` are not shared; an [extension](extending.md) is the way to use the
   same ones in several projects.

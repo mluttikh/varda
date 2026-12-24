@@ -39,6 +39,8 @@ QUESTIONS: dict[
     ("GET", "/api/project"): lambda e, _: e.project(),
     ("GET", "/api/beside"): lambda e, _: e.beside(),
     ("GET", "/api/place"): lambda e, g: e.place(str(g.get("name"))),
+    ("GET", "/api/places"): lambda e, _: e.places(),
+    ("GET", "/api/changes"): lambda e, _: e.changes(),
     ("GET", "/api/table"): lambda e, g: e.table(str(g.get("file"))),
     ("POST", "/api/preview"): lambda e, g: e.preview(
         str(g.get("file")), g["data"], g.get("was")
@@ -60,6 +62,9 @@ QUESTIONS: dict[
         str(g.get("file")), g.get("hash")
     ),
     ("POST", "/api/restore"): lambda e, g: e.restore(str(g.get("file"))),
+    ("POST", "/api/undo"): lambda e, g: e.undo(
+        str(g.get("file")), only_say=g.get("only_say") is True
+    ),
     ("POST", "/api/requirements"): lambda e, g: e.requirements(g["said"]),
     ("POST", "/api/requirements/save"): lambda e, g: e.save_requirements(
         g["said"], str(g.get("hash"))
@@ -97,10 +102,15 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/":
             text = (STATIC / "edit.html").read_text(encoding="utf-8")
             page = text.replace("{{token}}", self.server.token)
+            page = page.replace("{{theme}}", site.theme_button())
+            for name in ("search", "file-diff"):
+                page = page.replace(f"{{{{{name}}}}}", site.picture(name))
             self._send(page.encode(), "text/html; charset=utf-8")
         elif url.path == "/site.css":
             self._file("site.css", site.styles().encode())
-        elif url.path in {"/edit.css", "/edit.js"}:
+        elif url.path == "/theme.js":
+            self._file("theme.js", site.theme().encode())
+        elif url.path in {"/edit.css", "/edit.js", "/palette.js"}:
             self._file(url.path[1:], (STATIC / url.path[1:]).read_bytes())
         elif url.path == "/bindings.json":
             self._manifest()

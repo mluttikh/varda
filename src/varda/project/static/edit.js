@@ -63,6 +63,7 @@
   const SECTIONS = { dimensions: "link", degenerate_dimensions: "column", attributes: "column", measures: "measure", values: "value" };
   const KIND_NAMES = { fact: "Fact", dimension: "Dimension", bridge: "Bridge", codes: "Code list", folder: "Folder" };
   const FOLDER = "_folder.yaml";
+  const MAKE = [["fact", "New fact"], ["dimension", "New dimension"], ["bridge", "New bridge"], ["codes", "New code list"], ["folder", "New folder"]];
 
   // --- state ---------------------------------------------------------------
 
@@ -78,6 +79,8 @@
     P = await ask("/api/project");
     $("home").textContent = P.title;
     document.title = P.title;
+    places = null;
+    count();
   };
   // The vocabulary's editor may run beside this one: it can open a term and
   // start one, and knows terms that no release has yet. Asked for on its own,
@@ -187,8 +190,7 @@
         h("header", {},
           h("h1", {}, P.title),
           h("div", { class: "make" },
-            [["fact", "New fact"], ["dimension", "New dimension"], ["bridge", "New bridge"], ["codes", "New code list"], ["folder", "New folder"]]
-              .map(([kind, label]) => h("button", { onclick: () => go(`#/new/${kind}`) }, label)),
+            MAKE.map(([kind, label]) => h("button", { onclick: () => go(`#/new/${kind}`) }, label)),
             h("a", { class: "aside", href: "#/requirements" }, "Required fields"))),
         P.broken.length
           ? h("section", {}, h("h2", {}, "Files with a mistake"),
@@ -224,6 +226,16 @@
     preview();
   };
 
+  // Its own part of the form, opened up and in view.
+  const showPlace = (path) => {
+    const node = view.querySelector(`[data-path="${CSS.escape(path)}"]`);
+    if (!node) return;
+    if (node.tagName === "DETAILS") node.open = true;
+    for (let up = node.parentElement.closest("details"); up; up = up.parentElement.closest("details")) up.open = true;
+    node.scrollIntoView({ block: "start" });
+    (node.querySelector(":scope > summary") || node.querySelector("input, select, textarea") || node.querySelector("button"))?.focus({ preventScroll: true });
+  };
+
   // From another tool, which knows a table or column by its name in the
   // database: its file, with its own part of the form in view.
   const openAt = async (name) => {
@@ -231,11 +243,7 @@
     here = `#/${found.file}`;
     history.replaceState(null, "", here);
     await open(found.file);
-    const node = view.querySelector(`[data-path="${CSS.escape(found.path.join(".") || "means")}"]`);
-    if (!node) return;
-    if (node.tagName === "DETAILS") node.open = true;
-    for (let up = node.closest("details"); up; up = up.parentElement.closest("details")) up.open = true;
-    node.scrollIntoView({ block: "start" });
+    showPlace(found.path.join(".") || "means");
   };
 
   const make = (kind) => {
@@ -1340,6 +1348,197 @@
     return node;
   };
 
+  // --- what changed since the last commit ----------------------------------
+
+  let C = { committed: false, changes: [] };
+  // Not waited for: Git may be slow, and nothing else here needs it.
+  const count = async () => {
+    try {
+      C = await ask("/api/changes");
+    } catch { return; }
+    $("changes").hidden = !C.committed;
+    $("changes").querySelector(".number").textContent = C.changes.length;
+    if ($("dialog").open && $("dialog").querySelector(".changed")) drawChanges();
+  };
+
+  const STATES = { new: "new", changed: "changed", deleted: "deleted", renamed: "renamed from", moved: "moved from" };
+  const dialog = (heading, ...kids) => {
+    const node = $("dialog");
+    const close = h("button", { type: "button", onclick: () => node.close() }, "Close");
+    node.replaceChildren(h("h2", { id: "dialog-title" }, heading), ...kids.filter(Boolean), h("div", { class: "foot" }, close));
+    if (!node.open) node.showModal();
+  };
+
+  let undone = null; // {title, file}: what was just undone, to put it back
+  let refused = "";
+  const drawChanges = () => {
+    const act = async (path, file) => {
+      refused = "";
+      let to;
+      try {
+        to = (await ask(path, { file })).now;
+      } catch (error) {
+        refused = error.message;
+        return drawChanges();
+      }
+      // The page behind this shows the file as it is now, if there is one.
+      const shown = S?.file;
+      await load();
+      const still = (at) => [...P.tables, ...P.codes].some((t) => t.file === at) || P.folders.some((f) => `tables/${f.path}/${FOLDER}` === at) || at === "varda.yaml";
+      if (!shown || still(shown)) await route();
+      else go(still(to) ? `#/${to}` : "#/");
+      await count();
+      drawChanges();
+      $("dialog").querySelector(".done button, .foot button").focus();
+    };
+    const undo = (c) => act("/api/undo", c.file).then(() => { if (!refused) { undone = c; drawChanges(); } });
+    const line = (c) => {
+      const link = c.kind === "project" ? c.what.some((w) => /requirements/.test(w)) && "#/requirements" : c.state !== "deleted" && `#/${c.file}`;
+      const row = h("li", {},
+        link ? h("a", { href: link, onclick: () => $("dialog").close() }, c.title) : h("span", {}, c.title),
+        h("span", { class: "muted" }, [STATES[c.state], c.once || (c.state === "moved" && "no folder")].filter(Boolean).join(" ")),
+        h("button", { type: "button", class: "plain", disabled: Boolean(S?.dirty), "aria-label": `Undo the changes to ${c.title}`,
+          title: "Put back what the last commit has", onclick: async (e) => {
+            e.target.disabled = true;
+            try {
+              const also = (await ask("/api/undo", { file: c.file, only_say: true })).with;
+              if (!also.length) return await undo(c);
+              row.append(h("div", { class: "asking" },
+                h("p", {}, `${listed(also)} ${also.length > 1 ? "go" : "goes"} back too: one would be wrong without the other.`),
+                h("div", { class: "foot" }, h("button", { type: "button", class: "main", onclick: () => undo(c) }, "Undo them together"),
+                  h("button", { type: "button", onclick: drawChanges }, "Cancel"))));
+              row.querySelector(".asking button").focus();
+            } catch (error) {
+              refused = error.message;
+              drawChanges();
+            }
+          } }, "Undo"),
+        c.what.map((w) => h("p", {}, w)));
+      return row;
+    };
+    const back = undone;
+    dialog("Your changes",
+      C.committed && h("p", { class: "muted" }, "The tables, code lists, folders and settings that differ from the last commit in Git."),
+      S?.dirty && h("p", { class: "finding warning" }, "What you haven't saved yet isn't in this list. Save it first, and then you can undo things here."),
+      refused ? h("p", { class: "done wrong", role: "alert" }, refused)
+        : back && h("p", { class: "done", role: "status" }, `The changes to ${back.title} are undone.`,
+          h("button", { type: "button", class: "plain", disabled: Boolean(S?.dirty), onclick: () => { undone = null; act("/api/restore", back.file); } }, "Put them back")),
+      C.changes.length ? h("ul", { class: "changed" }, C.changes.map(line))
+        : h("p", { class: "changed" }, C.committed ? "No changes yet." : "This project has no commit in Git yet, so there is nothing to compare it with."),
+      C.changes.length > 0 && h("p", { class: "muted" }, "They are in your project folder. Commit them with Git and open a pull request, as usual."));
+  };
+  const showChanges = async () => {
+    undone = null;
+    refused = "";
+    drawChanges();
+    await count();
+  };
+
+  // --- finding, and doing what was found -----------------------------------
+
+  const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const MOD = MAC ? "⌘" : "Ctrl+";
+  let places = null; // every column, and what else a table is called
+  let wanted = null; // {file, path}: a place to show once its file is open
+
+  const visit = (file, path) => {
+    if (S?.file === file) return showPlace(path);
+    wanted = { file, path };
+    go(`#/${file}`);
+  };
+  const recent = () => recall(`recent-${P.title}`, []);
+  const visited = (file) => remember(`recent-${P.title}`, [file, ...recent().filter((f) => f !== file)].slice(0, 8));
+
+  // Everything there is to open. What is in a table comes after tables.
+  const things = () => {
+    const at = (t) => ({ title: t.title, about: t.description, also: places?.also[t.file] || [], file: t.file, run: () => go(`#/${t.file}`) });
+    return [
+      ...P.tables.map((t) => ({ ...at(t), sub: KIND_NAMES[t.kind] || "Table", weight: 1 })),
+      ...P.codes.map((t) => ({ ...at(t), sub: KIND_NAMES.codes, weight: 0.8 })),
+      ...P.folders.filter((f) => f.path).map((f) => ({ ...at({ ...f, file: `tables/${f.path}/${FOLDER}` }), sub: KIND_NAMES.folder, weight: 0.7 })),
+      ...P.shared.filter((t) => t.page).map((t) => ({ title: t.title, about: t.description, sub: `Shared by ${t.by}`, weight: 0.6,
+        run: () => window.open(`/site/${t.page}`, "_blank", "noopener") })),
+      ...(places?.columns || []).map((c) => ({ title: c.title, about: c.about, also: c.also, sub: `in ${c.in}`, run: () => visit(c.file, c.path.join(".")) })),
+      ...allTerms().map((t) => {
+        const v = besideOf(t);
+        const to = v?.open ? filled(v.open, { iri: t.iri }) : t.page;
+        return to && { title: t.name, about: t.definition, also: t.also, sub: `${t.says} in the vocabulary`, weight: -1,
+          run: () => (v?.open ? window.open(to, `varda-${v.name}`) : window.open(to, "_blank", "noopener")) };
+      }).filter(Boolean)];
+  };
+
+  // What can be done from here. `also` are other words for it, and a rare
+  // one is only listed for somebody who types it.
+  const doable = () => {
+    const out = [];
+    const add = (title, run, { keys, also = "", rare = true, when = true } = {}) => {
+      if (when) out.push({ title, run, keys, rare, also: also.split(" ").filter(Boolean) });
+    };
+    const [rename, remove] = view.querySelectorAll(".form > .kind .actions button");
+    add("Save", save, { keys: `${MOD}S`, also: "store keep write", rare: false, when: Boolean(S?.dirty) });
+    add("Go to the first thing to do", toFirst, { also: "todo missing required recommended wrong error", rare: false, when: !$("todo").hidden });
+    if (rename) add(`Rename this ${thing()}…`, () => rename.click(), { also: "name title change call" });
+    if (remove) add(`Delete this ${thing()}…`, () => remove.click(), { also: "remove erase drop" });
+    if (S) {
+      for (const [name, label] of [["page", "Show the page beside the form"], ["file", "Show the file beside the form"], ["gaps", "Show what is missing"]]) {
+        const button = view.querySelector(`[data-tab="${name}"]`);
+        add(label, () => button.click(), { also: "preview yaml source text", when: Boolean(button) });
+      }
+      for (const field of view.querySelectorAll(".form .field[data-path]")) {
+        const label = field.querySelector(":scope > .label > label, :scope > .label > span")?.textContent;
+        if (label && !field.closest(".entry")) add(`Go to ${label}`, () => showPlace(field.dataset.path), { also: "change edit field fill" });
+      }
+    }
+    for (const [kind, label] of MAKE) add(label, () => go(`#/new/${kind}`), { also: "add create make table", rare: ["bridge", "folder"].includes(kind) });
+    add("Your changes", showChanges, { also: "changed diff undo git commit pending", rare: false });
+    add("Every table", () => go("#/"), { also: "home start overview bus matrix list", rare: false, when: Boolean(S) });
+    add("Required fields", () => go("#/requirements"), { also: "settings requirements recommended optional policy rules", rare: false });
+    add("Documentation", () => window.open("/site/index.html", "_blank", "noopener"), { also: "website site published pages", rare: false });
+    for (const [w, label] of ways()) add(`Group the tables by ${label.toLowerCase()}`, () => { remember("way", w); if (S) go("#/"); else home(); }, { also: "sort order overview" });
+    if (window.termloomTheme && !window.termloomTheme.locked) {
+      for (const [theme, label] of [["light", "light"], ["dark", "dark"], ["", "as your computer is set"]]) {
+        add(`Theme: ${label}`, () => window.termloomTheme(theme), { also: "colours appearance night mode system", when: window.termloomTheme() !== theme });
+      }
+    }
+    add("Keyboard shortcuts", showKeys, { keys: "?", also: "keys hotkeys help", rare: false });
+    return out;
+  };
+
+  const showKeys = () => dialog("Keyboard shortcuts", h("table", {}, h("tbody", {}, [
+    [`${MOD}K`, "Find a table, column or action"], ["/", "Find a table, column or action"], [`${MOD}S`, "Save"],
+    ["F1", "Explain the field you are in"], ["?", "These shortcuts"], ["Esc", "Close a dialog"],
+  ].map(([key, what]) => h("tr", {}, h("td", {}, h("kbd", {}, key)), h("td", {}, what))))));
+
+  const hits = (text) => {
+    const only = text.startsWith("/");
+    const words = (only ? text.slice(1) : text).trim();
+    const can = doable();
+    if (!words) {
+      const known = new Map(only ? [] : things().filter((t) => t.file).map((t) => [t.file, t]));
+      const last = recent().filter((f) => f !== S?.file && known.has(f)).slice(0, 5).map((f) => ({ ...known.get(f), sub: "opened recently" }));
+      return [...last, ...can.filter((a) => only || !a.rare)];
+    }
+    // A name first, in what there is and then in what can be done.
+    const found = only ? [] : window.palette.find(things(), words, 12);
+    const done = window.palette.find(can, words, 8);
+    const sure = done.filter((d) => d.total >= 3 * words.split(/\s+/).length);
+    const say = (f) => ({ ...f.item, sub: [f.item.sub, f.by && `“${f.by}”`].filter(Boolean).join(" · ") });
+    // What was only nearly typed doesn't stand beside what was.
+    const real = found.some((f) => f.total > 0) || !done.length ? found : [];
+    return [...real.slice(0, sure.length ? 10 : 12), ...(real.length && sure.length ? sure : done)].slice(0, 16).map(say);
+  };
+
+  const openPalette = async () => {
+    const again = window.palette.open($("palette"), h, { label: "Find a table, column or action", hits,
+      foot: ["Finds tables, columns, codes and terms by any of their names, and what you want to do: try “required” or “dark”. Start with ",
+        h("kbd", {}, "/"), " for actions only. ", h("kbd", {}, "?"), " shows all shortcuts."] });
+    if (!again || places) return;
+    try {
+      places = await ask("/api/places");
+      if ($("palette").open) again();
+    } catch { /* the tables are there without it */ }
+  };
+
   // --- getting around ------------------------------------------------------
 
   const go = (to) => { location.hash = to; };
@@ -1368,7 +1567,12 @@
       else if (at === "requirements") requirements();
       else if (at.endsWith(`/${FOLDER}`) && !P.folders.find((f) => f.path === folderOf(at))?.described) await describe(at);
       else if (at.startsWith("at/")) await openAt(decodeURIComponent(at.slice(3)));
-      else if (at) await open(at);
+      else if (at) {
+        await open(at);
+        if (S?.file === at) visited(at);
+        if (wanted?.file === at) showPlace(wanted.path);
+        wanted = null;
+      }
       else {
         home();
         offer();
@@ -1385,6 +1589,16 @@
       e.preventDefault();
       if (S?.dirty) save();
     }
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "k") {
+      e.preventDefault();
+      if (!$("dialog").open) openPalette();
+    }
+    const typing = e.target.closest?.("input, select, textarea");
+    if (!typing && !document.querySelector("dialog[open]") && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "/" || e.key === "?")) {
+      e.preventDefault();
+      if (e.key === "/") openPalette();
+      else showKeys();
+    }
     if (e.key === "F1") {
       const ask = e.target.closest?.("[data-path]")?.querySelector(".ask");
       if (ask) {
@@ -1395,6 +1609,11 @@
   });
   window.addEventListener("beforeunload", (e) => { if (S?.dirty) e.preventDefault(); });
   window.addEventListener("hashchange", route);
-  window.addEventListener("focus", look);
+  // Somebody may have committed, or changed a file by hand, in the meantime.
+  window.addEventListener("focus", () => { look(); count(); });
+  $("find").addEventListener("click", openPalette);
+  $("find").querySelector("kbd").textContent = `${MOD}K`;
+  $("changes").addEventListener("click", showChanges);
+  for (const node of [$("palette"), $("dialog")]) node.addEventListener("click", (e) => { if (e.target === node) node.close(); });
   route();
 })();

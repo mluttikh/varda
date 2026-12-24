@@ -41,6 +41,16 @@ SECTIONS = {
     "measures": "measure",
     "values": "value",
 }
+#: The sections that are names with details, and which one an entry that says
+#: a single thing means by it.
+SHORT = {
+    "dimensions": "to",
+    "degenerate_dimensions": "type",
+    "attributes": "type",
+    "measures": "type",
+    "hierarchies": "path",
+    "values": "title",
+}
 #: How much a field is asked for: a gap is an error, a warning, or nothing.
 LEVELS = {
     "required": "An error until it is filled in, and nothing is generated.",

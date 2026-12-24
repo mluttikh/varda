@@ -222,6 +222,17 @@ def names_of(model: Model, iris: Iterable[str]) -> list[str]:
     return list(out)
 
 
+def known_as(model: Model, element: Table | Column) -> list[str]:
+    """List what people call a table or column: by its aliases and its terms.
+
+    A term that no pinned digest holds has only the name it is written with.
+    """
+    found = meanings(model, element)
+    names = [*element.aliases, *(t["name"] for t in found)]
+    names += names_of(model, [t["iri"] for t in found])
+    return list(dict.fromkeys(names))
+
+
 def with_terms(model: Model, iris: Iterable[str]) -> list[str]:
     """Add the terms that classes and properties model, each once."""
     pinned = model.registry.pinned

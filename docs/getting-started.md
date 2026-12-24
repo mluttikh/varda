@@ -115,7 +115,9 @@ $ varda edit
 
 This opens the project in the browser, with a form for each table and an
 explanation behind every word. It writes the same files, and changes only the
-lines you changed. The documentation site of the project is a click away.
+lines you changed. The documentation site of the project is a click away. Press
+⌘K, or Ctrl+K, to find a table or a column, or to do something with it.
+*Changes* lists [what differs from your last commit](table-files.md#what-you-changed-and-finding-your-way).
 
 To write the files by hand, let your editor help. In Visual Studio Code, with
 the *YAML* extension by Red Hat:

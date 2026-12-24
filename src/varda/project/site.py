@@ -51,6 +51,11 @@ def styles() -> str:
     return "\n".join(f.read_text(encoding="utf-8") for f in files)
 
 
+def theme() -> str:
+    """Give the script that keeps a page light or dark, as somebody chose."""
+    return (KIT / "theme.js").read_text(encoding="utf-8")
+
+
 @functools.cache
 def _icons() -> dict[str, Any]:
     text = (KIT / "icons.json").read_text(encoding="utf-8")
@@ -58,7 +63,8 @@ def _icons() -> dict[str, Any]:
     return found
 
 
-def _icon(name: str) -> str:
+def picture(name: str) -> str:
+    """Draw an icon of the kit."""
     return (
         '<svg class="icon" viewBox="0 0 24 24" width="16" height="16" '
         'fill="none" stroke="currentColor" stroke-width="1.75" '
@@ -69,7 +75,7 @@ def _icon(name: str) -> str:
 
 def _status(status: str) -> str:
     """Mark a term's status as its own page does, with the same icon."""
-    icon = _icon(_icons()["statuses"][status])
+    icon = picture(_icons()["statuses"][status])
     return f'<span class="badge s-{status}">{icon}{status.capitalize()}</span>'
 
 
@@ -83,10 +89,10 @@ THEMES = (
 
 
 @functools.cache
-def _theme_button() -> str:
+def theme_button() -> str:
     """Write the top bar's button, which goes to the next theme."""
     names = _join(
-        f'<span data-for="{key}">{_icon(icon)}{name}</span>'
+        f'<span data-for="{key}">{picture(icon)}{name}</span>'
         for key, name, icon in THEMES
     )
     return (
@@ -100,7 +106,7 @@ def _theme_switch() -> str:
     """Write the footer's three buttons."""
     buttons = _join(
         f'<button type="button" data-theme-choice="{key}" '
-        f'aria-pressed="{str(not key).lower()}">{_icon(icon)}{name}</button>'
+        f'aria-pressed="{str(not key).lower()}">{picture(icon)}{name}</button>'
         for key, name, icon in THEMES
     )
     return (
@@ -276,7 +282,7 @@ class Site:
 <div class="search-pop" hidden><ol id="results" class="results"
  role="listbox" aria-label="Search results"></ol></div>
 </div>
-{_theme_button()}
+{theme_button()}
 </div>
 </header>
 <div class="wrap body">
@@ -1216,8 +1222,7 @@ holds what each one means.</p></div></header>
         for table in self.model.tables:
             kind = words.KIND.get(str(table.role), "Table")
             at = self._at(table)
-            also = [*table.aliases, table.physical]
-            also += self._names(table)
+            also = [table.physical, *words.known_as(self.model, table)]
             out.append(
                 {
                     "n": words.title(table),
@@ -1230,8 +1235,8 @@ holds what each one means.</p></div></header>
             for column in table.columns:
                 if words.is_machinery(column):
                     continue
-                also = [*column.aliases, column.physical]
-                also += self._names(column)
+                also = [column.physical]
+                also += words.known_as(self.model, column)
                 out.append(
                     {
                         "n": words.title(column),
@@ -1252,18 +1257,6 @@ holds what each one means.</p></div></header>
             for e in self.model.enums
         ]
         return out + self._terms()
-
-    def _names(self, element: Table | Column) -> list[str]:
-        """List the names of what an element means."""
-        found = words.meanings(self.model, element)
-        # A term that no pinned digest holds has only the name it is
-        # written with.
-        return list(
-            dict.fromkeys(
-                [t["name"] for t in found]
-                + words.names_of(self.model, [t["iri"] for t in found])
-            )
-        )
 
     def _terms(self) -> list[dict[str, str]]:
         """List the terms the model uses that have a page to go to."""
@@ -1401,7 +1394,7 @@ def preview(model: Model, shown: Table | Enumeration | Folder) -> str:
         body = pages.folder(shown)
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        f"<style>{styles()}</style></head>"
+        f"<style>{styles()}</style><script>{theme()}</script></head>"
         f'<body class="preview"><main id="main">{body}</main></body></html>'
     )
 
