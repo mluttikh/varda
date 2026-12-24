@@ -1,15 +1,24 @@
-// Search, the menu on a small screen, and the cards of terms. Everything else
-// is plain pages.
+// Search, the menu on a small screen, what you are reading, and the cards of
+// terms. Everything else is plain pages; the theme is in theme.js, of the kit.
 (() => {
   const up = document.body.dataset.up || "";
   const menu = document.querySelector(".menu");
-  const small = matchMedia("(max-width: 820px)");
+  const small = matchMedia("(max-width: 860px)");
   const fold = () => { menu.open = !small.matches; };
   small.addEventListener("change", fold);
   fold();
+  const here = menu.querySelector("[aria-current]");
+  if (here) menu.scrollTop = here.offsetTop - menu.clientHeight / 2;
 
+  const part = (tag, look, text) => {
+    const made = document.createElement(tag);
+    made.className = look;
+    made.textContent = text;
+    return made;
+  };
   const box = document.getElementById("q");
-  const list = document.getElementById("hits");
+  const list = document.getElementById("results");
+  const pop = list.closest(".search-pop");
   const all = (window.VARDA_SEARCH || []).map((item) => ({
     ...item,
     name: item.n.toLowerCase(),
@@ -31,9 +40,22 @@
     return total;
   };
 
+  const open = (yes) => {
+    pop.hidden = !yes;
+    box.setAttribute("aria-expanded", String(yes));
+    if (!yes) box.removeAttribute("aria-activedescendant");
+  };
+  const mark = () => {
+    [...list.children].forEach((line, i) => {
+      const on = i === chosen && line.id !== "";
+      line.setAttribute("aria-selected", String(on));
+      line.querySelector("a")?.classList.toggle("active", on);
+      if (on) box.setAttribute("aria-activedescendant", line.id);
+    });
+  };
   const show = () => {
     const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
-    list.hidden = !words.length;
+    open(words.length > 0);
     if (!words.length) return;
     const found = all
       .filter((item) => !item.c)
@@ -43,31 +65,30 @@
       .slice(0, 12);
     chosen = 0;
     list.replaceChildren(
-      ...(found.length ? found : [[0, null]]).map(([, item], i) => {
+      ...found.map(([, item], i) => {
         const line = document.createElement("li");
-        if (!item) {
-          line.className = "none";
-          line.textContent = `Nothing is called ${box.value.trim()}`;
-          return line;
-        }
+        line.id = `result-${i}`;
+        line.setAttribute("role", "option");
         const link = document.createElement("a");
-        const kind = document.createElement("span");
+        link.tabIndex = -1;
         link.href = elsewhere(item) ? item.u : up + item.u;
-        link.append(`${item.n} `, kind);
-        kind.textContent = elsewhere(item) ? `${item.k} in the vocabulary` : item.k;
-        line.setAttribute("aria-selected", i === 0);
+        const name = part("span", "r-name", item.n);
+        const kind = part("span", "r-meta", elsewhere(item) ? `${item.k} in the vocabulary` : item.k);
+        link.append(name, kind);
         line.append(link);
         return line;
       }),
     );
+    if (!found.length) list.append(part("li", "r-note muted", `Nothing is called ${box.value.trim()}`));
+    mark();
   };
 
   const choose = (step) => {
-    const lines = [...list.children];
-    lines[chosen]?.setAttribute("aria-selected", false);
-    chosen = (chosen + step + lines.length) % lines.length;
-    lines[chosen].setAttribute("aria-selected", true);
-    lines[chosen].scrollIntoView({ block: "nearest" });
+    const count = list.querySelectorAll("a").length;
+    if (!count) return;
+    chosen = (chosen + step + count) % count;
+    mark();
+    list.children[chosen].scrollIntoView({ block: "nearest" });
   };
 
   box.addEventListener("input", show);
@@ -76,20 +97,45 @@
     if (event.key === "ArrowDown") choose(1);
     else if (event.key === "ArrowUp") choose(-1);
     else if (event.key === "Enter") list.children[chosen]?.querySelector("a")?.click();
-    else if (event.key === "Escape") { list.hidden = true; box.blur(); }
+    else if (event.key === "Escape") { open(false); box.blur(); }
     else return;
     event.preventDefault();
   });
   document.addEventListener("click", (event) => {
-    if (!event.target.closest(".search")) list.hidden = true;
+    if (!event.target.closest(".search")) open(false);
   });
+  // The keys termloom's website has.
   document.addEventListener("keydown", (event) => {
-    if (event.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
-      menu.open = true;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    const command = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
+    if (command || (event.key === "/" && !typing)) {
       box.focus();
+      box.select();
       event.preventDefault();
     }
   });
+
+  // On this page: the part being read is the last one whose heading has
+  // passed the top bar, and at the end of the page the last one there is.
+  const parts = [...document.querySelectorAll(".rail a")].map((link) => [
+    link, document.getElementById(link.hash.slice(1)),
+  ]);
+  const read = () => {
+    const end = scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+    let now = 0;
+    parts.forEach(([, to], i) => { if (end || to.getBoundingClientRect().top < 140) now = i; });
+    parts.forEach(([link], i) => {
+      if (i === now) link.setAttribute("aria-current", "location");
+      else link.removeAttribute("aria-current");
+    });
+  };
+  for (const [link, to] of parts) {
+    link.addEventListener("click", () => { if (to.tagName === "DETAILS") to.open = true; });
+  }
+  if (parts.length) {
+    addEventListener("scroll", read, { passive: true });
+    read();
+  }
 
   // A term's card: its status, module and definition, when someone points at
   // the link or moves to it with the keyboard. The pointer can go onto the
@@ -107,12 +153,6 @@
   let opening = 0;
   let closing = 0;
 
-  const part = (tag, look, text) => {
-    const made = document.createElement(tag);
-    made.className = look;
-    made.textContent = text;
-    return made;
-  };
   const linked = (from) => {
     const link = from.closest?.("a.term");
     return link && terms.has(link.getAttribute("href")) ? link : null;
@@ -139,7 +179,7 @@
     on?.removeAttribute("aria-describedby");
     on = null;
   };
-  const open = (link) => {
+  const openCard = (link) => {
     close();
     const term = terms.get(link.getAttribute("href"));
     const old = term.s === "deprecated" || term.s === "withdrawn";
@@ -162,7 +202,7 @@
     clearTimeout(closing);
     if (link === on) return;
     clearTimeout(opening);
-    opening = setTimeout(() => open(link), 350);
+    opening = setTimeout(() => openCard(link), 350);
   });
   main.addEventListener("pointerout", (event) => {
     if (!linked(event.target)) return;
@@ -173,7 +213,7 @@
   card.addEventListener("pointerleave", later);
   main.addEventListener("focusin", (event) => {
     const link = linked(event.target);
-    if (link?.matches(":focus-visible")) open(link);
+    if (link?.matches(":focus-visible")) openCard(link);
   });
   main.addEventListener("focusout", (event) => { if (on && linked(event.target) === on) close(); });
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && on) close(); });
