@@ -46,7 +46,7 @@ table files*, has the reasoning.
 | `vocabulary.py` | ~63 | The metadata around a table and a column: what each extension and a project's `fields/` declare. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `output:` that cannot work are refused. |
 | `api.py` | ~480 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~1690 | The 46 `V` rules. The five `P` rules are in `project/checks.py`, which makes the 51 rules there are. |
+| `rules.py` | ~1720 | The 47 `V` rules. The five `P` rules are in `project/checks.py`, which makes the 52 rules there are. |
 | `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~340 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying what the model says to runtime under the `info` contract in `docs/sqlalchemy-info.md`. |
@@ -57,23 +57,23 @@ table files*, has the reasoning.
 | `gen_comments.py` | ~360 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned vocabulary. |
 | `gen_binding_assertions.py` | ~360 | `sql/binding_assertions.sql`: rows holding a code the vocabulary retired, and comments the database holds differently from `comments.sql`. |
 | `generators.py` | ~93 | Varda's generators, registered through the public interface. |
-| `bind.py` | ~890 | The pinned vocabulary: `vocabulary:` in `varda.yaml`, the `ontology-digest/1` files read as one (`Pinned`), what a term is, and the codes below it. |
+| `bind.py` | ~960 | The pinned vocabulary: `vocabulary:` in `varda.yaml`, the `ontology-digest/1` files read as one (`Pinned`), what a term is, and the codes below it. |
 | `pin.py` | ~270 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it, and saying what changed between two. |
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
-| `suggest.py` | ~770 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
+| `suggest.py` | ~800 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `cli.py` | ~740 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~9470 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
+| `project/` | ~9520 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**23,750 lines of source**: 16,275 of code, 3,229 of docstrings, 1,102 of
-comment, 3,144 blank. The prose share is deliberate and is house style —
+**23,929 lines of source**: 16,403 of code, 3,251 of docstrings, 1,109 of
+comment, 3,166 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 878 tests in
-14,305 lines.
+checks and the reference page are all made from it. And 884 tests in
+14,469 lines.
 
 ### The five seams
 
@@ -224,6 +224,19 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — a request gets its answer.** `means: {wanted: …}` sent a request
+to the vocabulary, and nothing came back: somebody had to notice the new term
+and type it. Each request now has an `id` in the manifest, the name people use
+(`Party.country_code`), and termloom's digest has the answers under `requests`:
+a term, or a no and why. `bind pull` lists them, `bind suggest` proposes the
+term where it was asked for, and the form has *Use it* beside the field. V911
+says it at `info`, as an answer stops nobody. An answer counts for the same
+source, the same `id` and the same words, so a request that somebody changed is
+a new one. `bind.answers` is the one place that decides this; the rule, the
+proposals, the pull, the form and the site all read it.
+*`test_an_answer_is_offered_where_it_was_asked_for`,
+`test_an_answer_to_other_words_is_no_answer`*
 
 **After 0.5 — the documentation has termloom's menu.** The site is built with
 Zensical, as termloom's is, because Material for MkDocs gets no updates after
@@ -661,9 +674,9 @@ a role-playing dimension — being fine; V905 a foreign key bound to a
 datatype property its target's natural key does not hold; V906 a column of
 values bound to a link, or to another kind of value; V907 a retired term,
 with its replacement and why, and a rename said to change nothing; V908 a
-code list that disagrees with the notations below its term; and V910, at
-`info`, a draft. The draft is a code of its own because a rule has one
-severity. `[bind] standard` names the vocabularies bound without a digest,
+code list that disagrees with the notations below its term; and at `info`,
+V910 a draft and V911 a request that the vocabulary has answered. The draft
+is a code of its own because a rule has one severity. `[bind] standard` names the vocabularies bound without a digest,
 by a prefix Varda knows or a digest declares, or by namespace IRI. The
 digests are read when the registry is built, as `Registry.pinned`, so a
 missing one stops every command. Silent with no digest pinned.

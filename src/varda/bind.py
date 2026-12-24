@@ -31,7 +31,7 @@ from functools import cached_property
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from .snapshot import VERSIONING_ROLES, ColumnRole
+from .snapshot import VERSIONING_ROLES, ColumnRole, UnboundReason
 
 if TYPE_CHECKING:
     import pathlib
@@ -278,6 +278,65 @@ def column_bound(column: Column) -> bool:
     )
 
 
+def source_name(model: Model) -> str:
+    """Name the project as its manifest does, for others to refer to."""
+    given = model.registry.settings("bindings").get("source")
+    return str(given or model.name)
+
+
+def request(element: Table | Column) -> str:
+    """Say what a term asked for should mean: what the manifest asks."""
+    return element.wanted or element.description
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What the ontology's keepers said to one ``means: {wanted: …}``."""
+
+    element: Table | Column
+    digest: Digest
+    #: The term, class or property that answers it; ``None`` for a no.
+    iri: str | None
+    #: Why there is none.
+    why: str = ""
+
+
+def answers(model: Model) -> Iterator[Answer]:
+    """Find the answers to what this model still asks for.
+
+    An answer is to the words of a request. When somebody has changed them
+    since, the answer is to another question, and is left out. So is one
+    that names an entity the digest lacks or has retired.
+    """
+    pinned = model.registry.pinned
+    if pinned is None:
+        return
+    given = {
+        (str(r.get("id")), str(r.get("asked"))): (digest, r)
+        for digest in reversed(pinned.digests)
+        for r in digest.requests
+        if r.get("source") == source_name(model)
+    }
+    for table in model.tables if given else ():
+        if table.is_imported:  # its own project is answered
+            continue
+        elements: list[Table | Column] = [table, *table.columns]
+        for element in elements:
+            if element.unbound != UnboundReason.PENDING:
+                continue
+            found = given.get((str(element), request(element)))
+            if found is None:
+                continue
+            digest, said = found
+            if said.get("status") == "declined":
+                yield Answer(element, digest, None, str(said.get("why") or ""))
+                continue
+            iri = str(said.get("iri"))
+            thing = pinned.find(iri)
+            if thing and thing[1].get("status") not in RETIRED:
+                yield Answer(element, digest, iri)
+
+
 @dataclass(frozen=True)
 class Bound:
     """One IRI the model binds something to, and where it wrote it."""
@@ -380,6 +439,9 @@ class Digest:
     modules: Mapping[str, str] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    #: What the ontology's keepers answered to the terms data asked for
+    #: (``requests``, since termloom 0.14), as the file holds each.
+    requests: tuple[Mapping[str, Any], ...] = ()
 
     @classmethod
     def load(cls, name: str, path: pathlib.Path) -> Digest:
@@ -436,6 +498,9 @@ class Digest:
                     for m in ontology.get("modules") or []
                     if isinstance(m, dict) and "id" in m
                 }
+            ),
+            requests=tuple(
+                r for r in raw.get("requests") or [] if isinstance(r, dict)
             ),
         )
 

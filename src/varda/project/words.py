@@ -167,33 +167,37 @@ def is_machinery(column: Column) -> bool:
 
 def meanings(model: Model, element: Any) -> list[dict[str, str]]:
     """Read what an element means: each term with its name and definition."""
-    pinned = model.registry.pinned
     written = [("is", element.uri)] if element.uri else []
     written += list(element.mappings.items())
-    out = []
-    for grade, term in written:
-        iri = model.expand(term) or term
-        entry = {
-            "grade": GRADE[grade],
-            "curie": term,
-            "iri": iri,
-            "name": term.partition(":")[2] or term,
-            "definition": "",
-            "page": "",
-            "status": "",
-            "kind": "",
-        }
-        found = pinned.find(iri) if pinned is not None else None
-        if found is not None:
-            digest, entity = found
-            page = entity.get("page")
-            entry["name"] = digest.text(entity.get("name")) or entry["name"]
-            entry["definition"] = digest.text(entity.get("definition"))
-            entry["status"] = str(entity.get("status") or "")
-            entry["kind"] = str(entity.get("kind") or "")
-            if page and digest.site:
-                entry["page"] = f"{digest.site}{page}"
-        out.append(entry)
+    return [
+        {**entry(model, term), "grade": GRADE[grade]} for grade, term in written
+    ]
+
+
+def entry(model: Model, term: str) -> dict[str, str]:
+    """Read one term the pinned vocabulary may have, with its definition."""
+    pinned = model.registry.pinned
+    iri = model.expand(term) or term
+    out = {
+        "grade": "",
+        "curie": term,
+        "iri": iri,
+        "name": term.partition(":")[2] or term,
+        "definition": "",
+        "page": "",
+        "status": "",
+        "kind": "",
+    }
+    found = pinned.find(iri) if pinned is not None else None
+    if found is not None:
+        digest, entity = found
+        page = entity.get("page")
+        out["name"] = digest.text(entity.get("name")) or out["name"]
+        out["definition"] = digest.text(entity.get("definition"))
+        out["status"] = str(entity.get("status") or "")
+        out["kind"] = str(entity.get("kind") or "")
+        if page and digest.site:
+            out["page"] = f"{digest.site}{page}"
     return out
 
 

@@ -809,21 +809,24 @@ def _suggestions(
     """Propose what an element may mean, by the path of its field."""
     bind.Settings.read(project.registry.config)
     out: dict[str, dict[str, str]] = {}
-    for found in suggest.plan(project.model).found:
-        if found.table != table.name:
-            continue
-        path: tuple[str, ...] = ()
-        if found.column is not None:
-            column = table.column(found.column)
-            if column is None:
-                continue
-            path = project.path_of(column)
-            if not path:
-                continue
-        close = found.close
-        out[".".join((*path, "means"))] = {
-            "term": found.written,
-            "grade": "close" if close else "is",
-            "why": found.why,
-        }
+    paths = {str(table): (), **_columns(project, table)}
+    plan = suggest.plan(project.model)
+    for found in plan.found:
+        if found.where in paths:
+            out[".".join((*paths[found.where], "means"))] = {
+                "term": found.written,
+                "grade": "close" if found.close else "is",
+                "why": found.why,
+            }
+    for where, why in plan.declined:
+        if where in paths:
+            out[".".join((*paths[where], "means"))] = {"declined": why}
     return out
+
+
+def _columns(
+    project: reader.Project, table: Table
+) -> dict[str, tuple[str, ...]]:
+    """Find where each column is in its table's file, if it is in it."""
+    found = {str(c): project.path_of(c) for c in table.columns}
+    return {where: path for where, path in found.items() if path}

@@ -34,16 +34,16 @@ asked, by :mod:`varda.project.binding`.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from . import bind
-from .snapshot import ColumnRole
+from .snapshot import Column, ColumnRole, Table
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
-    from .snapshot import Column, Model, Table
+    from .snapshot import Model
 
 RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 DCTERMS = "http://purl.org/dc/terms/"
@@ -123,6 +123,8 @@ class Suggestion:
     why: str
     #: Whether it is only close to what the table or column is.
     close: bool = False
+    #: Whether it answers what the table or column asked for.
+    answer: bool = False
 
     @property
     def means(self) -> str:
@@ -158,6 +160,8 @@ class Plan:
     code_lists: tuple[CodeList, ...]
     #: Tables and columns asked for a binding that nothing was found for.
     left: tuple[str, ...]
+    #: What the vocabulary's keepers said no to: where, and why.
+    declined: tuple[tuple[str, str], ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -714,6 +718,30 @@ class Proposer:
             )
         return out
 
+    # -- answers -------------------------------------------------------------
+
+    def answers(self) -> tuple[list[Suggestion], list[tuple[str, str]]]:
+        """Propose what was asked for and is there now; list what is not."""
+        found: list[Suggestion] = []
+        declined: list[tuple[str, str]] = []
+        for answer in bind.answers(self.model):
+            element = answer.element
+            asked = bind.request(element)
+            if answer.iri is None:
+                declined.append((str(element), answer.why))
+                continue
+            entity = self.index.entities.get(answer.iri)
+            if entity is None:  # a group of terms: no kind to propose
+                continue
+            column = element if isinstance(element, Column) else None
+            table = element if isinstance(element, Table) else element.table
+            why = f"it is the answer to what you asked for: {asked}"
+            offer = self.suggestion(table, column, entity, why + entity.note)
+            found.append(replace(offer, answer=True))
+            if column is None and entity.kind == "class":
+                self.classes[table.name] = (entity.iri, True)
+        return found, declined
+
     # -- all -----------------------------------------------------------------
 
     def plan(self) -> Plan:
@@ -727,7 +755,7 @@ class Proposer:
             for t in self.model.tables
             if not t.is_imported and t.unbound is None
         ]
-        found: list[Suggestion] = []
+        found, declined = self.answers()
         left: list[str] = []
         for table in tables:
             if bind.table_bound(table):
@@ -747,7 +775,12 @@ class Proposer:
                 left.append(str(column))
         order = {t.name: i for i, t in enumerate(self.model.tables)}
         found.sort(key=lambda s: (order.get(s.table, 0), s.column is not None))
-        return Plan(tuple(found), tuple(self.code_lists()), tuple(left))
+        return Plan(
+            tuple(found),
+            tuple(self.code_lists()),
+            tuple(left),
+            tuple(declined),
+        )
 
 
 def _asked(column: Column) -> bool:

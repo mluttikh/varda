@@ -2776,3 +2776,166 @@ def test_every_field_type_has_a_check_or_is_free_text() -> None:
         assert name in fields.CHECKS, name
         known = re.search(rf'[\s".]{re.escape(name)}"?(\]| =|:)', drawn)
         assert known or name in {"keys", "values"}, name
+
+
+# ---------------------------------------------------------------------------
+# A term asked for, and its answer
+# ---------------------------------------------------------------------------
+
+STOCK = "tables/warehousing/inventory_snapshot.yaml"
+
+ON_HAND = "The number of units of a SKU in stock at one moment"
+COUNTRY = "The country a party is established in"
+
+
+@pytest.fixture
+def answered(project: pathlib.Path) -> pathlib.Path:
+    """Pin a digest that answers both requests of the example."""
+    path = project / "meaning/acme.digest.json"
+    digest = json.loads(path.read_text(encoding="utf-8"))
+    digest["entities"].append(
+        {
+            "iri": ACME + "quantity-on-hand",
+            "kind": "term",
+            "name": {"en": "Quantity on hand"},
+            "definition": {"en": ON_HAND},
+            "status": "approved",
+            "page": "c/quantity-on-hand.html",
+        }
+    )
+    digest["requests"] = [
+        {
+            "source": "logistics",
+            "id": "InventorySnapshot.quantity_on_hand",
+            "asked": ON_HAND,
+            "status": "answered",
+            "iri": ACME + "quantity-on-hand",
+        },
+        {
+            "source": "logistics",
+            "id": "Party.country_code",
+            "asked": COUNTRY,
+            "status": "declined",
+            "why": "Use the ISO country codes.",
+        },
+    ]
+    path.write_text(json.dumps(digest), encoding="utf-8")
+    return project
+
+
+def notes(root: pathlib.Path) -> list[str]:
+    """Read what `varda check` says about answers."""
+    issues = api.check(api.load(root)).issues
+    return [f"{i.subject}: {i.message}" for i in issues if i.code == "V911"]
+
+
+def test_a_request_has_an_identifier(project: pathlib.Path) -> None:
+    text = api.generate(api.load(project)).artifacts["bindings.json"]
+    assert {w["id"]: w["description"] for w in json.loads(text)["wanted"]} == {
+        "Party.country_code": COUNTRY,
+        "InventorySnapshot.quantity_on_hand": ON_HAND,
+    }
+
+
+def test_an_answer_is_offered_where_it_was_asked_for(
+    answered: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """From an empty meaning to a filled-in one, with one command."""
+    country, stock = notes(answered)
+    assert "will not have the term asked for: Use the ISO country" in country
+    assert '"Quantity on hand" (acme:quantity-on-hand)' in stock
+    assert not said(answered), "an answer stops nobody"
+    where = "InventorySnapshot.quantity_on_hand"
+    suggest = ["bind", "suggest", str(answered)]
+    assert cli.main(suggest) == 0
+    out = capsys.readouterr().out
+    assert f"{where}: means: acme:quantity-on-hand" in out
+    assert f"the answer to what you asked for: {ON_HAND}" in out
+    assert "Party.country_code: Use the ISO country codes." in out
+    before = everything(answered)
+    assert cli.main([*suggest, "--accept", where]) == 0
+    after = everything(answered)
+    assert lines_changed(before[STOCK], after[STOCK]) == [
+        f"-     means: {{wanted: {ON_HAND}}}",
+        "+     means: acme:quantity-on-hand",
+    ]
+    assert [r for r in after if after[r] != before[r]] == [STOCK]
+    assert len(notes(answered)) == 1
+    assert not said(answered)
+
+
+def test_an_answer_to_other_words_is_no_answer(
+    answered: pathlib.Path,
+) -> None:
+    change(answered, STOCK, ON_HAND, "The stock at the end of a day")
+    assert [n for n in notes(answered) if "quantity" in n] == []
+    # Nor is one to another project, or with a term that is retired.
+    change(answered, STOCK, "The stock at the end of a day", ON_HAND)
+    assert len(notes(answered)) == 2
+    path = answered / "meaning/acme.digest.json"
+    text = path.read_text(encoding="utf-8")
+    retired = text.replace(
+        '"status": "approved", "page": "c/quan',
+        '"status": "deprecated", "page": "c/quan',
+    )
+    assert retired != text
+    path.write_text(retired, encoding="utf-8")
+    assert len(notes(answered)) == 1
+    path.write_text(text, encoding="utf-8")
+    change(answered, "varda.yaml", "name: logistics", "name: finance")
+    assert notes(answered) == []
+
+
+def test_a_table_is_answered_with_a_class(answered: pathlib.Path) -> None:
+    change(answered, PARTY, "means: acmeo:Party", "means: {wanted: A firm}")
+    path = answered / "meaning/acme.digest.json"
+    digest = json.loads(path.read_text(encoding="utf-8"))
+    digest["requests"].append(
+        {
+            "source": "logistics",
+            "id": "Party",
+            "asked": "A firm",
+            "status": "answered",
+            "iri": ACME + "ontology/Party",
+        }
+    )
+    path.write_text(json.dumps(digest), encoding="utf-8")
+    suggest = ["bind", "suggest", str(answered), "--accept", "Party"]
+    assert cli.main(suggest) == 0
+    text = (answered / PARTY).read_text(encoding="utf-8")
+    assert "means: acmeo:Party" in text
+
+
+def test_a_pull_lists_the_answers(
+    answered: pathlib.Path,
+    project: pathlib.Path,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    release = tmp_path / "next.json"
+    path = answered / "meaning/acme.digest.json"
+    release.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    shutil.copy(LOGISTICS / "meaning/acme.digest.json", path)
+    pull = ["bind", "pull", "acme", str(release), "--model", str(project)]
+    assert cli.main(pull) == 0
+    out = capsys.readouterr().out
+    assert "answers to what these files ask for:" in out
+    assert "Party.country_code: no: Use the ISO country codes." in out
+    assert "`varda bind suggest" in out
+
+
+def test_the_form_and_the_site_show_the_answers(
+    answered: pathlib.Path,
+) -> None:
+    edit = editor.Editor(answered)
+    stock = edit.preview(STOCK, edit.table(STOCK)["data"])["suggestions"]
+    assert stock["measures.quantity_on_hand.means"]["term"] == (
+        "acme:quantity-on-hand"
+    )
+    party = edit.preview(PARTY, edit.table(PARTY)["data"])
+    assert party["suggestions"]["attributes.country_code.means"] == {
+        "declined": "Use the ISO country codes."
+    }
+    page = site.build(api.load(answered))["vocabulary.html"]
+    assert "<b>The vocabulary has it now:</b>" in page
+    assert "<b>The vocabulary said no:</b> Use the ISO country codes." in page
