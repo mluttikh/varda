@@ -201,6 +201,43 @@ request. Neither stops a run.
 An answer is to the words of your request. If you change them, it is a new
 request. The digest needs termloom 0.14 or later.
 
+## Work beside the vocabulary's editor
+
+When you keep the tables and the vocabulary on one computer, run both editors:
+`varda edit` here, and [termloom](https://mluttikh.github.io/termloom/)'s
+`termloom edit` in the vocabulary's project. They find each other, without any
+settings:
+
+- **Start this term** beside a column that wants one opens a new term in the
+  vocabulary, with its name and definition filled in. It works before you
+  publish the request.
+- Once the term is saved there, the column offers it here, with *Use it
+  already*. The search finds every term that is newer than your release too,
+  marked as such.
+- **Open the term** beside a meaning opens it in the vocabulary's editor. There,
+  each term links back to the columns that use it.
+
+What you pinned remains what counts. A term that is newer than your release is
+still an error for `varda check`, until the vocabulary is released and you
+[move to that release](#move-to-a-new-release).
+
+varda looks for the editor at termloom's usual address,
+`http://127.0.0.1:8001/`. For another address, or to stop looking, write a file
+`varda.local.yaml` beside `varda.yaml`. It is for your computer only, so keep
+it out of Git; a new project's `.gitignore` has it:
+
+```yaml title="varda.local.yaml"
+vocabulary:
+  acme: http://127.0.0.1:9001/
+  finance: false
+```
+
+Another tool can join in: `varda edit` serves `bindings.json` as the files are
+now, and the `Link-Template` header
+([RFC 9652](https://www.rfc-editor.org/rfc/rfc9652)) of the answer says how to
+open a table or column. termloom describes
+[what an editor of a vocabulary serves](https://mluttikh.github.io/termloom/guides/engineers/data/#work-beside-the-datas-editor).
+
 ## Code lists
 
 A column that holds a code (`ROAD`, `RAIL`, `SEA`) holds one of a list somebody

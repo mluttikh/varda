@@ -9,15 +9,17 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
 import pathlib
 import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from varda import api, bind, suggest
-from varda.snapshot import Place, Table
+from varda.snapshot import Column, Place, Table, UnboundReason
 
 from . import (
+    beside,
     changes,
     columns,
     fields,
@@ -317,6 +319,46 @@ class Editor:
             "readable": not doc.problems,
         }
 
+    # --- the vocabulary's editor -------------------------------------------
+
+    def beside(self) -> dict[str, Any]:
+        """Describe the editors of the vocabularies that run now."""
+        try:
+            return {"beside": beside.look(reader.load(self.root))}
+        except beside.BesideError as exc:
+            return {"beside": [], "problem": str(exc)}
+
+    def manifest(self) -> str:
+        """Write the binding manifest of the files as they are now."""
+        made = api.generate(api.load(self.root), only=["bindings"], force=True)
+        return next(iter(made.artifacts.values()))
+
+    def place(self, name: str) -> dict[str, Any]:
+        """Find the file and the field of a table or column.
+
+        By its name in the database, as the manifest gives it to others, or
+        by the name people use, as in a request for a term.
+        """
+        project = reader.load(self.root)
+        for listed in json.loads(self.manifest())["tables"]:
+            table = project.model.table(listed["model"])
+            if table is None or table.name not in project.files:
+                continue
+            found = {
+                "file": project.files[table.name],
+                "path": [],
+            }
+            if name in {listed["name"], table.name}:
+                return found
+            for column in table.columns:
+                if name in {
+                    f"{listed['name']}.{column.physical}",
+                    str(column),
+                }:
+                    return {**found, "path": list(project.path_of(column))}
+        msg = f"there is no table or column {name} here"
+        raise EditError(msg)
+
     def _path(self, file: str) -> pathlib.Path:
         if FILE.fullmatch(file) is None:
             msg = f"{file} is not a file this editor changes"
@@ -381,6 +423,7 @@ class Editor:
             "html": site.preview(model, shown) if shown else "",
             "findings": findings,
             "suggestions": _suggestions(project, table) if table else {},
+            "asked": _requests(project, table) if table else {},
             "gaps": _gaps(project, folder.path) if folder else [],
         }
 
@@ -822,6 +865,34 @@ def _suggestions(
         if where in paths:
             out[".".join((*paths[where], "means"))] = {"declined": why}
     return out
+
+
+def _requests(
+    project: reader.Project, table: Table
+) -> dict[str, dict[str, str]]:
+    """Say what is asked of the vocabulary, by the path of its field.
+
+    As the manifest does, and ``near``: something the table means already,
+    so whoever starts the term starts it among its neighbours.
+    """
+    places: list[tuple[Table | Column, tuple[str, ...]]] = [(table, ())]
+    places += [(c, path) for c in table.columns if (path := project.path_of(c))]
+    known = [
+        said
+        for element, _ in places
+        for said in (element.uri, *(i for _, i in element.mappings.items()))
+        if said
+    ]
+    near = next((project.model.expand(k) or k for k in known), "")
+    return {
+        ".".join((*path, "means")): {
+            "id": str(element),
+            "asked": bind.request(element),
+            "near": near,
+        }
+        for element, path in places
+        if element.unbound == UnboundReason.PENDING
+    }
 
 
 def _columns(
