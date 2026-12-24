@@ -94,6 +94,25 @@ def serve(folder: pathlib.Path) -> Server:
     return made
 
 
+def asked(path: str, query: str, home: pathlib.Path, browser: str) -> str:
+    """Say what is wrong with a request, once Git has applied its lines."""
+    given = {k: v[0] for k, v in parse_qs(query).items()}
+    body = given["body"].replace("\r\n", "\n")
+    if path != "/acme/mart/issues/new" or "customs report" not in body:
+        return f"{browser}: this is not the request: {path} {given}"
+    patch = re.search(r"^```diff\n(.*?)^```$", body, re.MULTILINE | re.DOTALL)
+    if patch is None:
+        return f"{browser}: there are no lines in the request"
+    copy = home / browser
+    shutil.copytree(home / "repository", copy)
+    (copy / "change.diff").write_text(patch.group(1), encoding="utf-8")
+    git(copy, "apply", "change.diff")
+    text = (copy / "marts" / "logistics" / CARRIER).read_text(encoding="utf-8")
+    if COLUMN not in text:
+        return f"{browser}: the column is not in the file"
+    return ""
+
+
 def visit(browser: str, home: str, address: str, shots: str | None) -> str:
     """Do what a visitor does, and say how long the start took."""
     from playwright.sync_api import expect, sync_playwright  # noqa: PLC0415
@@ -141,6 +160,11 @@ def visit(browser: str, home: str, address: str, shots: str | None) -> str:
         page.locator("#changes").click()
         page.get_by_label("Why is it needed?").fill("For the customs report.")
         shot("changes")
+        page.set_viewport_size({"width": 390, "height": 780})
+        wide = page.evaluate("document.documentElement.scrollWidth")
+        if wide > 390:  # noqa: PLR2004 - a phone
+            wrong.append(f"{wide} wide on a phone")
+        shot("phone")
         with context.expect_page() as opened:
             page.get_by_role("button", name="Ask for these changes").click()
         opened.value.wait_for_url("https://github.com/**")
@@ -149,20 +173,8 @@ def visit(browser: str, home: str, address: str, shots: str | None) -> str:
     if wrong:
         return f"{browser}: errors on the page: {wrong}"
 
-    given = {k: v[0] for k, v in parse_qs(at.query).items()}
-    body = given["body"].replace("\r\n", "\n")
-    if at.path != "/acme/mart/issues/new" or "customs report" not in body:
-        return f"{browser}: this is not the request: {at.path} {given}"
-    patch = re.search(r"^```diff\n(.*?)^```$", body, re.MULTILINE | re.DOTALL)
-    if patch is None:
-        return f"{browser}: there are no lines in the request"
-    copy = pathlib.Path(home) / browser
-    shutil.copytree(pathlib.Path(home) / "repository", copy)
-    (copy / "change.diff").write_text(patch.group(1), encoding="utf-8")
-    git(copy, "apply", "change.diff")
-    text = (copy / "marts" / "logistics" / CARRIER).read_text(encoding="utf-8")
-    if COLUMN not in text:
-        return f"{browser}: the column is not in the file"
+    if said := asked(at.path, at.query, pathlib.Path(home), browser):
+        return said
     return f"ok {browser}: started in {first:.1f} s, then in {second:.1f} s"
 
 
@@ -181,11 +193,11 @@ def run() -> int:
         address = f"http://127.0.0.1:{made.server_address[1]}"
         which = [args.only] if args.only else BROWSERS
         with ProcessPoolExecutor() as pool:
-            asked = [
+            visits = [
                 pool.submit(visit, b, folder, address, args.shots)
                 for b in which
             ]
-            said = [one.result() for one in asked]
+            said = [one.result() for one in visits]
         made.shutdown()
     print("\n".join(said))
     return 0 if all(line.startswith("ok ") for line in said) else 1
