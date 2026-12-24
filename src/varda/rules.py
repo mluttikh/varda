@@ -92,8 +92,11 @@ def v204(model: Model) -> Iterator[Finding]:
             if column.role not in allowed:
                 yield Finding(
                     column,
-                    "a measure or an attribute cannot be part of the grain; "
-                    "use dimensions and degenerate dimensions",
+                    "a bridge's grain is the dimensions it links; make this "
+                    "a fact if another column tells its rows apart"
+                    if table.is_bridge
+                    else "a measure or an attribute cannot be part of the "
+                    "grain; use dimensions and degenerate dimensions",
                 )
 
 

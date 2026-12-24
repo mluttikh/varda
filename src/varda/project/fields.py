@@ -508,6 +508,9 @@ def check_table(
             wanted = _or(core()["table"][key].kinds)
             instead = COLUMNS[kind]
             use = f"; use {instead}" if key in COLUMNS.values() else ""
+            if kind == "bridge" and key == "degenerate_dimensions":
+                # Attributes describe a bridge's row and cannot identify it.
+                use += ", or make this a fact if it tells the rows apart"
             yield Problem((key,), f"{key} is for a {wanted}, not a {kind}{use}")
     rest = {k: v for k, v in data.items() if k not in others and k != kind}
     # Something else in the file says it already.

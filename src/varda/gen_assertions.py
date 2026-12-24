@@ -64,6 +64,13 @@ if TYPE_CHECKING:
 #: can be traced back to the model that stated it.
 LABEL = "-- "
 
+#: Ends a query that counts over a whole table. `count(*)` without a
+#: `GROUP BY` answers with a row even when it counted nothing, so without
+#: this a claim that holds would return a row saying 0. Standard SQL takes
+#: such a query as one group, and a group that fails `HAVING` is not
+#: returned.
+ANY = "HAVING count(*) > 0;"
+
 
 def _not_null(columns: tuple[Column, ...]) -> list[str]:
     """Render the predicate excluding rows SQL would never call duplicates.
@@ -102,7 +109,8 @@ def _populated(table: Table, schema: str, column: Column) -> str:
             f"{LABEL}{table.physical}: {column.physical} is populated",
             'SELECT count(*) AS "nulls"',
             f"FROM {qualified(schema, table.physical)}",
-            f"WHERE {quoted(column.physical)} IS NULL;",
+            f"WHERE {quoted(column.physical)} IS NULL",
+            ANY,
         ]
     )
 
@@ -133,7 +141,8 @@ def _orphans(
                 f'= "tgt".{quoted(key.physical)}'
             ),
             f'WHERE "src".{quoted(fk.physical)} IS NOT NULL',
-            f'  AND "tgt".{quoted(key.physical)} IS NULL;',
+            f'  AND "tgt".{quoted(key.physical)} IS NULL',
+            ANY,
         ]
     )
 
@@ -178,7 +187,8 @@ def _out_of_bounds(table: Table, schema: str, column: Column) -> str:
             'SELECT count(*) AS "outside"',
             f"FROM {qualified(schema, table.physical)}",
             f"WHERE {name} IS NOT NULL",
-            f"  AND NOT ({within(column, name)});",
+            f"  AND NOT ({within(column, name)})",
+            ANY,
         ]
     )
 

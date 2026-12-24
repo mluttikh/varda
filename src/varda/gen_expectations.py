@@ -76,7 +76,7 @@ from .claims import (
     Requires,
 )
 from .ext import ClaimError
-from .gen_assertions import LABEL
+from .gen_assertions import ANY, LABEL
 from .gen_sql import qualified, quoted
 from .snapshot import Column, Hierarchy, Table, UniqueKey, table_of
 
@@ -157,7 +157,8 @@ def _empty_periods(claim: PeriodNonEmpty, relation: str) -> list[str]:
     return [
         'SELECT count(*) AS "empty_versions"',
         f"FROM {relation}",
-        f"WHERE {end} <= {start};",
+        f"WHERE {end} <= {start}",
+        ANY,
     ]
 
 
@@ -208,7 +209,8 @@ def _latest(claim: FlaggedIsLatest, table: Table, schema: str) -> list[str]:
         f"    WHERE {join[0]}",
         *(f"      AND {line}" for line in join[1:]),
         f'      AND "later".{m} > "cur".{m}',
-        "  );",
+        "  )",
+        ANY,
     ]
 
 
@@ -239,9 +241,10 @@ def _missing(claim: Requires, relation: str) -> list[str]:
         'SELECT count(*) AS "missing"',
         f"FROM {relation}",
         *_present(claim.given),
-        f"  AND ({' OR '.join(lacking)});"
+        f"  AND ({' OR '.join(lacking)})"
         if len(lacking) > 1
-        else f"  AND {lacking[0]};",
+        else f"  AND {lacking[0]}",
+        ANY,
     ]
 
 
@@ -251,7 +254,8 @@ def _equal(claim: Differs, relation: str) -> list[str]:
     return [
         'SELECT count(*) AS "equal"',
         f"FROM {relation}",
-        f"WHERE {left} = {right};",
+        f"WHERE {left} = {right}",
+        ANY,
     ]
 
 
@@ -280,7 +284,8 @@ def _misplaced(claim: Distance, relation: str) -> list[str]:
         'SELECT count(*) AS "misplaced"',
         f"FROM {relation}",
         f"WHERE ({s} = {e} AND {d} <> 0)",
-        f"   OR ({s} <> {e} AND {d} <= 0);",
+        f"   OR ({s} <> {e} AND {d} <= 0)",
+        ANY,
     ]
 
 

@@ -4459,7 +4459,11 @@ def _seeded(model: Model) -> duckdb.DuckDBPyConnection:
 
 
 def _fired(con: duckdb.DuckDBPyConnection, sql: str) -> list[str]:
-    """Run every assertion and name the ones that found something."""
+    """Run every assertion and name the ones that returned a row.
+
+    Any row, one holding 0 included. The files promise that a claim that
+    holds returns nothing, and that is all a pipeline running them reads.
+    """
     out = []
     for block in sql.split("\n\n"):
         if "SELECT" not in block:
@@ -4467,7 +4471,7 @@ def _fired(con: duckdb.DuckDBPyConnection, sql: str) -> list[str]:
         label = block.splitlines()[0]
         query = block[block.index("SELECT") :].rstrip().rstrip(";")
         rows = con.execute(query).fetchall()
-        if rows and any(row[-1] for row in rows):
+        if rows:
             out.append(label)
     return out
 
@@ -4505,6 +4509,33 @@ def test_the_assertions_are_quiet_on_data_that_holds(
         "VALUES (1, 1, 5)"
     )
     assert _fired(con, generate_assertions(model)) == []
+
+
+def test_every_check_of_an_empty_mart_returns_no_row() -> None:
+    """No kind of query answers "nothing" with a row that says 0.
+
+    A `count(*)` over a whole table always answers, so each query that has
+    one must drop the answer 0 itself. The kinds are listed, so that this
+    can't pass by an example losing the table that asks for one.
+    """
+    counted = set()
+    for example in (RETAIL, SNOWFLAKE):
+        model = load(example)
+        con = duckdb.connect()
+        con.execute(generate_sql(model, "mart", "duckdb", "none"))
+        for sql in (generate_assertions(model), generate_expectations(model)):
+            assert _fired(con, sql) == []
+            counted |= set(re.findall(r'SELECT count\(\*\) AS "(\w+)"', sql))
+    assert counted == {
+        "empty_versions",
+        "equal",
+        "misplaced",
+        "missing",
+        "nulls",
+        "orphans",
+        "outside",
+        "superseded_current",
+    }
 
 
 def test_the_assertions_read_nulls_the_way_the_constraint_does(
@@ -5155,7 +5186,8 @@ def test_a_requires_claim_over_several_columns(tmp_path: pathlib.Path) -> None:
         'SELECT count(*) AS "missing"',
         'FROM "mart"."dim_product"',
         'WHERE "brand" IS NOT NULL',
-        '  AND ("category" IS NULL OR "d_id" IS NULL);',
+        '  AND ("category" IS NULL OR "d_id" IS NULL)',
+        "HAVING count(*) > 0;",
     ]
     assert isinstance(claim, ext_module.Requires)
     empty = ext_module.Requires(claim.subject, "nothing", claim.given, ())

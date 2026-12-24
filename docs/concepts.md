@@ -94,7 +94,8 @@ bare `NUMERIC` as 0.123, and says nothing.
 
 `minimum` and `maximum` say the lowest and the highest value a number may have.
 Under `--constraints enforced` they become a `CHECK`, so a load with a share of
-7 fails. `sql/assertions.sql` counts the rows outside the bounds at every level.
+7 fails. At every level, `sql/assertions.sql` counts the rows outside the
+bounds, and returns nothing when there are none.
 
 `--checks` decides the `CHECK` apart from the level, for bounds and code lists
 alike. `--constraints asserted --checks enforced` keeps each `CHECK` while the
