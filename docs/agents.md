@@ -13,11 +13,6 @@ understand. The assistant starts it on your own computer. It reads the
 project's files, so it never sees a row of data, makes no network calls and
 changes nothing.
 
-<!-- until 0.6.0 -->
-!!! note "Not on PyPI yet"
-    `varda mcp` comes with the next release. Until then, install varda from GitHub,
-    as [Getting started](getting-started.md#install) shows.
-
 ## Add it to an assistant
 
 **Claude Code**, for yourself:

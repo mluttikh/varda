@@ -85,7 +85,7 @@ def _add_project(
         default="",
         help=(
             "what the workflows install (default: this minor release, as in "
-            "varda~=0.5.0)"
+            "varda~=0.6.0)"
         ),
     )
     p_init.set_defaults(fn=cmd_init, apart=True)

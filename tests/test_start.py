@@ -398,7 +398,7 @@ def test_every_page_is_in_the_menu() -> None:
 
 
 def test_nothing_installs_from_github_after_the_release() -> None:
-    """The mark `until 0.6.0` says when a page goes back to PyPI."""
+    """The mark `until 0.7.0` says when a page goes back to PyPI."""
 
     def number(version: str) -> tuple[int, ...]:
         return tuple(int(n) for n in version.split(".")[:3])
