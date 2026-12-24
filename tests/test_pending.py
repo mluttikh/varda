@@ -294,8 +294,10 @@ def test_lines_that_end_as_on_windows_are_no_change(
     project: pathlib.Path,
 ) -> None:
     path = project / SHIPMENT
-    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
-    assert changed(project) == {}
+    unix = path.read_bytes().replace(b"\r\n", b"\n")
+    for text in (unix, unix.replace(b"\n", b"\r\n")):
+        path.write_bytes(text)
+        assert changed(project) == {}
 
 
 def test_every_column_can_be_found_and_gone_to(project: pathlib.Path) -> None:
