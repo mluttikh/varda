@@ -771,6 +771,9 @@ can be compared by it; a number says it is used in several roles.</p>
     def _column_meaning(self, column: Column) -> str:
         """Write what a column means, or what its codes are kinds of."""
         own = self._meaning(column)
+        joins = words.relationship(self.model, column)
+        if joins:
+            own += f'<span class="definition">{_e(joins)}</span>'
         if own or column.enum is None or column.enum.uri is None:
             return own
         term = words.meanings(self.model, _Bound(column.enum.uri))[0]

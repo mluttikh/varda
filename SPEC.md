@@ -65,7 +65,7 @@ table files*, has the reasoning.
 | `project/` | ~8190 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**22,363 lines of source**: 15,146 of code, 3,119 of docstrings, 1,069 of
+**22,384 lines of source**: 15,146 of code, 3,119 of docstrings, 1,069 of
 comment, 2,939 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -73,7 +73,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 827 tests in
-13,527 lines.
+13,553 lines.
 
 ### The five seams
 
@@ -224,6 +224,14 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — a join in the vocabulary's words.** The vocabulary knows how many
+each side of a relationship has, and the site showed only its name. A digest can
+now say it (`relationship`, optional in `ontology-digest/1`), and a table's page
+shows it with each foreign key that means a relationship: "Many-to-one: exactly
+one Shipper per Shipment; any number of Shipments per Shipper". The sentence is
+the digest's own, so both sites say the same.
+*`test_a_join_is_explained_in_the_words_of_the_vocabulary`*
 
 **After 0.5 — links from the vocabulary to a table.** The site linked each table
 to its terms, and nothing led back: `bindings.json` did not say where a table's

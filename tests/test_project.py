@@ -859,6 +859,32 @@ def test_every_link_in_the_site_leads_somewhere() -> None:
                 assert anchor in read[to].ids, f"{rel} links to {link}"
 
 
+def test_a_join_is_explained_in_the_words_of_the_vocabulary(
+    project: pathlib.Path,
+) -> None:
+    """How many each side has, from the digest; nothing when it can't say."""
+    said = "Many-to-one: exactly one Shipper per Shipment; any number of"
+    page = site.build(api.load(project))["tables/shipment.html"]
+    assert page.count(said) == 1
+    row = page.partition('id="shipper_key"')[2].partition("</tr>")[0]
+    assert said in row
+    # A date is no relationship, and a measure is about one without being it.
+    for other in ("shipped_date_key", "unit_count"):
+        row = page.partition(f'id="{other}"')[2].partition("</tr>")[0]
+        assert "to-one" not in row.partition("</li>")[0], other
+    path = project / "meaning" / "acme.digest.json"
+    digest = json.loads(path.read_text(encoding="utf-8"))
+    for entity in digest["entities"]:
+        if entity["iri"].endswith("hasShipper"):
+            entity["relationship"]["text"] = "one <b>Shipper</b>"
+        else:
+            entity.pop("relationship", None)  # as before termloom 0.14
+    path.write_text(json.dumps(digest), encoding="utf-8")
+    page = site.build(api.load(project))["tables/shipment.html"]
+    assert "Many-to-one: one &lt;b&gt;Shipper&lt;/b&gt;." in page
+    assert page.count("-to-") == 1
+
+
 def test_the_site_shows_what_an_extension_adds(project: pathlib.Path) -> None:
     pages = site.build(api.load(project))
     page = pages["tables/shipment.html"]
