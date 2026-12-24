@@ -376,6 +376,10 @@ class Digest:
     groups: Mapping[str, Mapping[str, Any]] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    #: The title of each of the ontology's modules, by its id.
+    modules: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     @classmethod
     def load(cls, name: str, path: pathlib.Path) -> Digest:
@@ -426,6 +430,13 @@ class Digest:
                 {k: tuple(sorted(v)) for k, v in below.items()}
             ),
             groups=MappingProxyType(groups),
+            modules=MappingProxyType(
+                {
+                    str(m["id"]): str(m.get("title") or m["id"])
+                    for m in ontology.get("modules") or []
+                    if isinstance(m, dict) and "id" in m
+                }
+            ),
         )
 
     def thing(self, iri: str) -> Mapping[str, Any] | None:

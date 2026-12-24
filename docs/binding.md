@@ -338,6 +338,18 @@ generators:
     owner: contact.team
 ```
 
+Your site shows the vocabulary beside the tables:
+
+- **Point at a term**, or move to it with the keyboard, to see its status, its
+  module and its definition. A term that is no longer in use says what to use
+  instead.
+- **Search finds the terms the model uses**, by all their names, and leads to
+  the vocabulary's website. A table is found by the other names of what it
+  means too: *consignment* finds the table of shipments.
+
+All of it comes from the pinned digest, so the site needs no connection to the
+vocabulary's website and opens from a folder.
+
 Where a foreign key means a relationship of the vocabulary, your site says how
 many each side has: "Many-to-one: exactly one Shipper per Shipment; any number
 of Shipments per Shipper". The words come from the digest, so they are the same

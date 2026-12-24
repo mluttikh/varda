@@ -118,6 +118,7 @@ section > h2 a { color: inherit; }
 .badge span { color: var(--muted); }
 .tag { display: inline-block; padding: 0 6px; border-radius: 4px; background: var(--soft); color: var(--muted); font-size: 0.75rem; font-weight: 400; white-space: nowrap; }
 .tag.key { background: var(--good-soft); color: var(--good); }
+.tag.old { background: var(--bad-soft); color: var(--bad); }
 .tag.wanted { background: var(--warn-soft); color: var(--warn); }
 
 /* What one row is */
@@ -126,6 +127,14 @@ section > h2 a { color: inherit; }
 .facts dd, .own dd { margin: 0; }
 .definition { display: block; color: var(--muted); max-width: 65ch; }
 .term { text-decoration: underline dotted; text-underline-offset: 3px; }
+.hovercard {
+  position: absolute; z-index: 4; width: max-content; max-width: min(340px, calc(100vw - 16px));
+  padding: 10px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 8px 24px oklch(0.25 0.02 85 / 0.14); font-size: 0.875rem; line-height: 1.45;
+}
+.hovercard[hidden] { display: none; }
+.hc-name { margin: 2px 0 4px; font-size: 1rem; font-weight: 600; }
+.hc-old { margin-bottom: 4px; color: var(--bad); }
 
 /* The overview */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(264px, 1fr)); gap: 12px; }

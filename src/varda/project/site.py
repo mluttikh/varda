@@ -498,9 +498,11 @@ can be compared by it; a number says it is used in several roles.</p>
                 name = f'<a class="term" href="{_e(term["page"])}">{name}</a>'
             else:
                 name = f'<span class="term">{name}</span>'
+            status = term["status"]
+            tone = "" if status == "draft" else " old"
             draft = (
-                ' <span class="tag">draft</span>'
-                if term["status"] == "draft"
+                f' <span class="tag{tone}">{_e(status)}</span>'
+                if status in words.MARKED
                 else ""
             )
             grade = f"{term['grade']} " if term["grade"] else ""
@@ -1002,13 +1004,17 @@ holds what each one means.</p></div></header>
     # --- for machines ------------------------------------------------------
 
     def _index(self) -> list[dict[str, str]]:
-        """List what search finds, with the other names it is found by."""
+        """List what search finds, with the other names it is found by.
+
+        The terms the model uses are in it too, and lead to the vocabulary's
+        website. A link to one shows a card made from the same entry.
+        """
         out: list[dict[str, str]] = []
         for table in self.model.tables:
             kind = words.KIND.get(str(table.role), "Table")
             at = self._at(table)
             also = [*table.aliases, table.physical]
-            also += [t["name"] for t in words.meanings(self.model, table)]
+            also += self._names(table)
             out.append(
                 {
                     "n": words.title(table),
@@ -1022,8 +1028,7 @@ holds what each one means.</p></div></header>
                 if words.is_machinery(column):
                     continue
                 also = [*column.aliases, column.physical]
-                found = words.meanings(self.model, column)
-                also += [t["name"] for t in found]
+                also += self._names(column)
                 out.append(
                     {
                         "n": words.title(column),
@@ -1043,6 +1048,67 @@ holds what each one means.</p></div></header>
             }
             for e in self.model.enums
         ]
+        return out + self._terms()
+
+    def _names(self, element: Table | Column) -> list[str]:
+        """List the names of what an element means."""
+        found = words.meanings(self.model, element)
+        # A term that no pinned digest holds has only the name it is
+        # written with.
+        return list(
+            dict.fromkeys(
+                [t["name"] for t in found]
+                + words.names_of(self.model, [t["iri"] for t in found])
+            )
+        )
+
+    def _terms(self) -> list[dict[str, str]]:
+        """List the terms the model uses that have a page to go to."""
+        model = self.model
+        pinned = model.registry.pinned
+        if pinned is None:
+            return []
+        used = [
+            term["iri"]
+            for table in model.tables
+            for element in (table, *table.columns)
+            for term in words.meanings(model, element)
+        ]
+        for enum in model.enums:
+            meant = [enum.uri, *(v.meaning for v in enum.values)]
+            used += [model.expand(m) or m for m in meant if m]
+        out = []
+        for iri in words.with_terms(model, used):
+            found = pinned.find(iri)
+            if found is None or not found[0].site or not found[1].get("page"):
+                continue
+            digest, entity = found
+            name = digest.text(entity.get("name"))
+            entry = {
+                "n": name,
+                "k": words.ENTITY.get(str(entity.get("kind")), "Property"),
+                "u": f"{digest.site}{entity['page']}",
+                "a": " ".join(
+                    n for n in words.names_of(model, [iri]) if n != name
+                ),
+                "d": _first(digest.text(entity.get("definition"))),
+                "s": str(entity.get("status") or ""),
+                "w": digest.modules.get(str(entity.get("module")), ""),
+            }
+            instead = [
+                pinned.label(i).partition(" (")[0].strip('"')
+                for i in entity.get("replacedBy") or []
+            ]
+            if instead:
+                entry["r"] = words.listed(instead, "or")
+            if any(
+                digest.text(term[1].get("name")) == name
+                for t in entity.get("terms") or []
+                if (term := pinned.find(t)) is not None
+            ):
+                # Its term of the same name is found instead; the card stays.
+                entry["c"] = "1"
+            out.append(entry)
         return out
 
     def data(self) -> dict[str, Any]:
