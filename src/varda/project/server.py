@@ -16,7 +16,7 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from varda import api
 
@@ -167,16 +167,55 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
 
+class Preview(Handler):
+    """Shows the site, made again from the files each time a page is asked."""
+
+    def do_GET(self) -> None:
+        """Serve one page, or what a page needs."""
+        rel = unquote(urlsplit(self.path).path).lstrip("/") or "index.html"
+        rel = f"{rel}index.html" if rel.endswith("/") else rel
+        if not self._allowed():
+            self._say(HTTPStatus.FORBIDDEN, "this address is not varda's")
+            return
+        try:
+            files = self.server.site(fresh=rel.endswith(".html"))
+        except Exception as exc:  # noqa: BLE001 - said on the page instead
+            text = f"The site can't be made: {exc}\nRun varda check."
+            status = HTTPStatus.INTERNAL_SERVER_ERROR
+            self._send(text.encode(), "text/plain; charset=utf-8", status)
+            return
+        if rel in files:
+            self._file(rel, files[rel].encode())
+        else:
+            self._say(HTTPStatus.NOT_FOUND, "there is no such page")
+
+    def do_POST(self) -> None:
+        """Refuse: there is nothing to change here."""
+        self._say(HTTPStatus.FORBIDDEN, "this only shows the site")
+
+
 class Server(ThreadingHTTPServer):
     """The editor's server, for one project."""
 
     daemon_threads = True
 
-    def __init__(self, root: pathlib.Path, port: int) -> None:
+    def __init__(
+        self,
+        root: pathlib.Path,
+        port: int,
+        handler: type[Handler] = Handler,
+    ) -> None:
         """Listen on this computer's own address."""
-        super().__init__((HOST, port), Handler)
+        super().__init__((HOST, port), handler)
         self.editor = Editor(root)
         self.token = secrets.token_urlsafe(24)
+        self._made: dict[str, str] = {}
+
+    def site(self, *, fresh: bool) -> dict[str, str]:
+        """Make the site from the files as they are, or give the last one."""
+        if fresh or not self._made:
+            self._made = dict(site.build(api.load(self.editor.root)))
+        return self._made
 
     @property
     def address(self) -> str:
@@ -186,8 +225,17 @@ class Server(ThreadingHTTPServer):
 
 def serve(root: pathlib.Path, *, port: int, browser: bool) -> None:
     """Serve the editor until somebody presses Ctrl-C."""
-    server = Server(root, port)
-    print(f"editing {root} at {server.address}  (Ctrl-C to stop)", flush=True)
+    _run(Server(root, port), f"editing {root}", browser=browser)
+
+
+def preview(root: pathlib.Path, *, port: int, browser: bool) -> None:
+    """Show the site until somebody presses Ctrl-C."""
+    server = Server(root, port, Preview)
+    _run(server, f"the website of {root} is", browser=browser)
+
+
+def _run(server: Server, what: str, *, browser: bool) -> None:
+    print(f"{what} at {server.address}  (Ctrl-C to stop)", flush=True)
     if browser:
         webbrowser.open(server.address)
     try:

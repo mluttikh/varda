@@ -127,7 +127,7 @@ version = { attr = "varda.__version__" }
 # Ships the type information, so an extension author's own type checker sees
 # what `varda.ext` promises.
 [tool.setuptools.package-data]
-varda = ["py.typed", "linkml/*.yaml", "project/*.yaml", "project/static/*", "project/static/kit/*"]
+varda = ["py.typed", "linkml/*.yaml", "project/*.yaml", "project/static/*", "project/static/kit/*", "project/start/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

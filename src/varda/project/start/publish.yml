@@ -1,0 +1,53 @@
+name: Publish data model
+
+# Checks the tables, and publishes their website and bindings.json with GitHub
+# Pages. A pull request only checks and builds. In the repository's settings,
+# under Pages, choose GitHub Actions as the source.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VARDA: __VARDA__
+  MODEL: __MODEL__
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "$VARDA"
+      - run: varda check "$MODEL" --strict
+      - run: varda site "$MODEL" --out public
+      - run: varda generate "$MODEL" --out public --only bindings --strict
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: public/
+
+  deploy:
+    # A pull request shows that everything still builds; main publishes it.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
