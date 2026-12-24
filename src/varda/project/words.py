@@ -10,6 +10,8 @@ from varda.snapshot import Additivity, Column, ColumnRole, Table
 from . import fields
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from varda.snapshot import Model
 
 _SPLIT = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
@@ -31,6 +33,15 @@ AGGREGATE = {
     "MAX": "take the maximum there",
     "AVERAGE": "take the average there",
 }
+ENTITY = {
+    "term": "Term",
+    "class": "Class",
+    "object": "Relationship",
+    "individual": "Individual",
+    "group": "Group of terms",
+}
+#: The statuses worth a mark beside a term: approved is the usual one.
+MARKED = frozenset({"draft", "deprecated", "withdrawn"})
 UNBOUND = {
     "TECHNICAL": "Technical: it has no meaning outside the database.",
     "PENDING": "Wanted: the vocabulary has no term for this yet.",
@@ -184,6 +195,39 @@ def meanings(model: Model, element: Any) -> list[dict[str, str]]:
                 entry["page"] = f"{digest.site}{page}"
         out.append(entry)
     return out
+
+
+def names_of(model: Model, iris: Iterable[str]) -> list[str]:
+    """List every name of some terms, and of the terms they stand beside.
+
+    A class has one name, and the term it models has the others: "Shipment"
+    and "consignment". Names in every language, and those that only a search
+    knows.
+    """
+    pinned = model.registry.pinned
+    out: dict[str, None] = {}
+    for iri in with_terms(model, iris):
+        found = pinned.find(iri) if pinned is not None else None
+        if found is None:
+            continue
+        entity = found[1]
+        out.update(dict.fromkeys((entity.get("name") or {}).values()))
+        for key in ("otherNames", "searchNames"):
+            for names in (entity.get(key) or {}).values():
+                out.update(dict.fromkeys(names))
+    return list(out)
+
+
+def with_terms(model: Model, iris: Iterable[str]) -> list[str]:
+    """Add the terms that classes and properties model, each once."""
+    pinned = model.registry.pinned
+    out: dict[str, None] = {}
+    for iri in iris:
+        out[iri] = None
+        found = pinned.find(iri) if pinned is not None else None
+        if found is not None:
+            out.update(dict.fromkeys(found[1].get("terms") or []))
+    return list(out)
 
 
 def relationship(model: Model, column: Column) -> str:

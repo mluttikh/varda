@@ -57,23 +57,23 @@ table files*, has the reasoning.
 | `gen_comments.py` | ~360 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned vocabulary. |
 | `gen_binding_assertions.py` | ~360 | `sql/binding_assertions.sql`: rows holding a code the vocabulary retired, and comments the database holds differently from `comments.sql`. |
 | `generators.py` | ~93 | Varda's generators, registered through the public interface. |
-| `bind.py` | ~880 | The pinned vocabulary: `vocabulary:` in `varda.yaml`, the `ontology-digest/1` files read as one (`Pinned`), what a term is, and the codes below it. |
+| `bind.py` | ~890 | The pinned vocabulary: `vocabulary:` in `varda.yaml`, the `ontology-digest/1` files read as one (`Pinned`), what a term is, and the codes below it. |
 | `pin.py` | ~270 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it, and saying what changed between two. |
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
 | `suggest.py` | ~770 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `cli.py` | ~740 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~8190 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
+| `project/` | ~8360 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), what an editor completes from (`schema`), the documentation site (`site`, `words`), and the form in the browser (`editor`, `server`, `static/`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**22,384 lines of source**: 15,146 of code, 3,119 of docstrings, 1,069 of
-comment, 2,939 blank. The prose share is deliberate and is house style —
+**22,505 lines of source**: 15,318 of code, 3,147 of docstrings, 1,077 of
+comment, 2,963 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 827 tests in
-13,553 lines.
+checks and the reference page are all made from it. And 837 tests in
+13,613 lines.
 
 ### The five seams
 
@@ -224,6 +224,17 @@ it promised. A version number is earned by a release, not assigned to a plan,
 so the plan does not carry one.
 
 ### Shipped
+
+**After 0.5 — the vocabulary in the site.** The site named a term and linked to
+it, and a reader had to follow the link to learn more. A term now has a card
+with its status, module and definition, and what replaces it when it is no
+longer in use. The search finds the terms the model uses, by all their names,
+and a table by the other names of what it means. Both come from one list,
+written with the site from the pinned digest, so nothing is fetched and the
+site still opens from a folder. The list holds the terms the model uses and not
+the whole vocabulary, which has a search of its own.
+*`test_the_search_finds_a_term_and_the_table_that_holds_it`,
+`test_a_term_no_longer_in_use_says_so_beside_the_column`*
 
 **After 0.5 — a join in the vocabulary's words.** The vocabulary knows how many
 each side of a relationship has, and the site showed only its name. A digest can

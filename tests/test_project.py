@@ -885,6 +885,66 @@ def test_a_join_is_explained_in_the_words_of_the_vocabulary(
     assert page.count("-to-") == 1
 
 
+def found_in(pages: dict[str, str]) -> list[dict[str, str]]:
+    """Read the search of a site."""
+    text = pages["assets/search.js"].removeprefix("window.VARDA_SEARCH = ")
+    out: list[dict[str, str]] = json.loads(text.rstrip().removesuffix(";"))
+    return out
+
+
+def test_the_search_finds_a_term_and_the_table_that_holds_it(
+    project: pathlib.Path,
+) -> None:
+    """By any name either has, also one the table's own file doesn't give."""
+    change(project, "tables/transport/shipment.yaml", "[consignment]", "[]")
+    pages = site.build(api.load(project))
+    found = [e for e in found_in(pages) if "consignment" in e["a"]]
+    shown = [(e["n"], e["k"], e["u"]) for e in found if "c" not in e]
+    at = "https://mluttikh.github.io/acme-logistics-demo/"
+    assert shown == [
+        ("Shipment", "Fact", "tables/shipment.html"),
+        ("Shipment", "Term", f"{at}c/shipment.html"),
+    ]
+    # Every term a page links to has an entry, for its card.
+    cards = {e["u"] for e in found_in(pages)}
+    for rel, text in pages.items():
+        for link in re.findall(r'class="term" href="([^"]+)"', text):
+            assert link in cards, f"{rel} links to {link}"
+    # Only the terms the model uses: the vocabulary has its own search.
+    assert f"{at}c/lead-time.html" not in cards
+    assert all(e["u"].startswith((at, "tables/", "codes/")) for e in found)
+
+
+def test_a_term_no_longer_in_use_says_so_beside_the_column(
+    project: pathlib.Path,
+) -> None:
+    path = project / "meaning" / "acme.digest.json"
+    digest = json.loads(path.read_text(encoding="utf-8"))
+    for entity in digest["entities"]:
+        if entity["iri"].endswith("trackingNumber"):
+            entity["status"] = "deprecated"
+            entity["replacedBy"] = [
+                e["iri"]
+                for e in digest["entities"]
+                if e["iri"].endswith("grossWeight")
+            ]
+    path.write_text(json.dumps(digest), encoding="utf-8")
+    pages = site.build(api.load(project))
+    row = pages["tables/shipment.html"].partition('id="tracking_number"')[2]
+    assert '<span class="tag old">deprecated</span>' in row.split("</tr>")[0]
+    [term] = [e for e in found_in(pages) if e["n"] == "tracking number"]
+    assert (term["s"], term["r"]) == ("deprecated", "gross weight")
+    assert term["w"] == "Shipping"
+
+
+def test_without_a_vocabulary_the_search_has_no_terms(
+    tmp_path: pathlib.Path,
+) -> None:
+    (tmp_path / "varda.yaml").write_text("name: plain\n", encoding="utf-8")
+    pages = site.build(api.load(tmp_path))
+    assert found_in(pages) == []
+
+
 def test_the_site_shows_what_an_extension_adds(project: pathlib.Path) -> None:
     pages = site.build(api.load(project))
     page = pages["tables/shipment.html"]
