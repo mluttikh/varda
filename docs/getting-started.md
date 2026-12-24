@@ -5,11 +5,14 @@ generates its SQL.
 
 ## Install
 
+<!-- until 0.6.0 -->
 ```console
-$ uv tool install varda
+$ uv tool install "varda @ git+https://github.com/mluttikh/varda"
 ```
 
-Or `pip install varda`. Python 3.11 or newer; the only dependency is PyYAML.
+This tutorial needs the newest version, which isn't on PyPI yet, so this
+installs it from GitHub. You need Python 3.11 or newer; the only dependency is
+PyYAML.
 
 ## Start a project
 
@@ -47,8 +50,9 @@ beside your files. Ctrl-C stops it.
 !!! note "Do you also describe terms?"
     [termloom](https://mluttikh.github.io/termloom/getting-started/tutorial/1-create/),
     for vocabularies, starts with the same commands: `termloom init`,
-    `termloom check` and `termloom serve`. Your tables can
-    [link to its terms](binding.md).
+    `termloom check` and `termloom serve`.
+    [Terms and data together](https://mluttikh.github.io/termloom/getting-started/with-data/)
+    makes one of each and links them.
 
 ## Describe two tables
 

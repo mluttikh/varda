@@ -1,0 +1,98 @@
+# varda's documentation site: https://mluttikh.github.io/varda/
+# Build:   zensical build --strict
+# Preview: zensical serve
+# The pages in docs/reference/ are generated and not in Git: run
+# `python scripts/gen_reference.py` first, and after changing the code.
+# The menu and the theme are those of termloom's site.
+
+[project]
+site_name = "varda"
+site_description = "Star schemas as short YAML files, checked, documented, linked to your vocabulary, and turned into SQL."
+site_url = "https://mluttikh.github.io/varda/"
+site_author = "varda"
+repo_url = "https://github.com/mluttikh/varda"
+repo_name = "mluttikh/varda"
+edit_uri = "edit/main/docs/"
+docs_dir = "docs"
+copyright = "varda is open source under the MIT licence."
+extra_css = ["stylesheets/varda.css"]
+
+# The addresses are from before the menu had these parts, so links keep working.
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = [
+    { "Tutorial" = "getting-started.md" },
+    { "Terms and data together" = "https://mluttikh.github.io/termloom/getting-started/with-data/" },
+  ] },
+  { "Guides" = [
+    { "Table files" = "table-files.md" },
+    { "Linking to a vocabulary" = "binding.md" },
+    { "Publish the site" = "publishing.md" },
+    { "Extending varda" = "extending.md" },
+    { "From 0.4 to 0.5" = "migrating.md" },
+  ] },
+  { "Concepts" = [
+    { "Concepts" = "concepts.md" },
+    { "Design notes" = "design.md" },
+  ] },
+  { "Reference" = [
+    { "Fields" = "reference/fields.md" },
+    { "Rules" = "reference/rules.md" },
+    { "Commands" = "reference/cli.md" },
+    { "SQLAlchemy info" = "sqlalchemy-info.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.annotate",
+  "content.code.copy",
+  "content.tabs.link",
+  "content.tooltips",
+  "content.action.edit",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.snippets.check_paths = true
+pymdownx.superfences = {}

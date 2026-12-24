@@ -93,17 +93,9 @@ dev = [
     "sqlalchemy>=2",
 ]
 docs = [
-    "mkdocs-material>=9.5",
-    # Pinned below 2.0 deliberately. MkDocs last shipped 1.6.1 in August
-    # 2024, and its maintainer has announced a 2.0 that will not support
-    # existing themes, plugins or config files. An unpinned `mkdocs` could
-    # therefore break the docs build without a change on our side.
-    #
-    # `properdocs`, a maintained continuation of 1.x, has been verified as a
-    # drop-in: `properdocs build --strict` produces an identical site from
-    # this same mkdocs.yml. If 2.0 lands and the pin becomes untenable, that
-    # is the migration, and it is a one-line change here.
-    "mkdocs>=1.6,<2",
+    # Pinned to one version, as termloom pins it: before 1.0 any of them may
+    # change what a page looks like. The two sites move together.
+    "zensical==0.1.5",
 ]
 
 [project.urls]
