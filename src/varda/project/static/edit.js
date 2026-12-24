@@ -131,11 +131,11 @@
         tableLink(t),
         h("p", {}, t.description),
         h("ul", { class: "badges" },
-          t.kind && way !== "kind" ? h("li", {}, h("span", { class: `chip ${t.kind}` }, KIND_NAMES[t.kind])) : null,
+          t.kind && way !== "kind" ? h("li", {}, h("span", { class: `badge ${t.kind}` }, KIND_NAMES[t.kind])) : null,
           P.shown.filter((f) => t.shown?.[f.key] && f.key !== way).map((f) =>
-            h("li", {}, h("span", { class: "badge" }, h("span", {}, f.title), ` ${t.shown[f.key].join(", ")}`))),
-          t.draft ? h("li", {}, h("span", { class: "tag wanted" }, "Draft")) : null,
-          t.open ? h("li", {}, h("span", { class: `tag ${t.draft ? "" : "wanted"}` }, `${t.open} to do`)) : null));
+            h("li", {}, h("span", { class: "chip" }, h("span", {}, f.title), ` ${t.shown[f.key].join(", ")}`))),
+          t.draft ? h("li", {}, h("span", { class: "badge wanted" }, "Draft")) : null,
+          t.open ? h("li", {}, h("span", { class: `badge ${t.draft ? "" : "wanted"}` }, `${t.open} to do`)) : null));
     const section = ({ title, folder, about, tables }) =>
       tables.length || folder ? h("section", {},
         h("div", { class: "head" }, h("h2", {}, title),
@@ -314,10 +314,10 @@
   // What asking for a field does to the tables there are already.
   const gaps = () => {
     const say = (g) => [
-      g.draft ? h("p", {}, h("span", { class: "tag" }, "Draft"), " Nothing is generated for it yet.") : null,
-      g.required.length ? h("p", {}, h("span", { class: "tag wanted" }, `${g.required.length} required`), " ",
+      g.draft ? h("p", {}, h("span", { class: "badge" }, "Draft"), " Nothing is generated for it yet.") : null,
+      g.required.length ? h("p", {}, h("span", { class: "badge wanted" }, `${g.required.length} required`), " ",
         [...new Set(g.required.map((p) => p.split(".").pop().replace(/_/g, " ")))].join(", ")) : null,
-      g.recommended ? h("p", {}, h("span", { class: "tag" }, `${g.recommended} recommended`)) : null];
+      g.recommended ? h("p", {}, h("span", { class: "badge" }, `${g.recommended} recommended`)) : null];
     if (!S.gaps.length) return h("p", { class: "muted" }, "Nothing is missing: every table has what is asked.");
     return h("div", {},
       h("p", { class: "muted" }, "With these settings, this is still to fill in. Nothing is generated while a required field is empty, except in a draft."),
@@ -617,7 +617,7 @@
     if (empty(now)) return picker(redo, path);
     if (typeof now === "object" && "wanted" in now) {
       return h("div", { class: "chosen" },
-        h("div", { class: "pair" }, h("span", { class: "tag wanted" }, "wanted"), clear),
+        h("div", { class: "pair" }, h("span", { class: "badge wanted" }, "wanted"), clear),
         h("p", { class: "help" }, "What should the term mean? It goes on the list for whoever keeps the vocabulary."),
         input({ get: () => now.wanted, set: (v) => { now.wanted = v; touch(); } }));
     }
@@ -1227,8 +1227,8 @@
     const nth = row ? [...at.querySelectorAll(".entry")].indexOf(row) : -1;
     const focus = at ? [...(row || at).querySelectorAll(CONTROLS)].indexOf(active) : -1;
     const form = h("div", { class: `form ${S.kind}` },
-      h("p", { class: "kind" }, S.kind !== "requirements" && h("span", { class: `chip ${S.kind}` }, KIND_NAMES[S.kind]),
-        S.data.draft && h("span", { class: "tag wanted" }, "Draft"),
+      h("p", { class: "kind" }, S.kind !== "requirements" && h("span", { class: `badge ${S.kind}` }, KIND_NAMES[S.kind]),
+        S.data.draft && h("span", { class: "badge wanted" }, "Draft"),
         S.file && h("code", {}, S.file), actions()),
       { rename: renaming, delete: deleting }[S.asking]?.() || null,
       { folder, requirements: policy }[S.kind]?.() || table());

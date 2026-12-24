@@ -9,6 +9,7 @@ a reader learns the word a modeler uses. The physical names come last.
 
 from __future__ import annotations
 
+import functools
 import html
 import json
 import pathlib
@@ -36,7 +37,35 @@ if TYPE_CHECKING:
     from .reader import Folder
 
 STATIC = pathlib.Path(__file__).parent / "static"
-ASSETS = ("site.css", "site.js")
+#: A copy of termloom's design kit: its colours, shared parts and icons.
+#: ``scripts/design_kit.py`` brings a newer one.
+KIT = STATIC / "kit"
+
+
+@functools.cache
+def styles() -> str:
+    """Give the one stylesheet of every page: the kit, then varda's own."""
+    files = (KIT / "tokens.css", KIT / "parts.css", STATIC / "site.css")
+    return "\n".join(f.read_text(encoding="utf-8") for f in files)
+
+
+@functools.cache
+def _icons() -> dict[str, Any]:
+    text = (KIT / "icons.json").read_text(encoding="utf-8")
+    found: dict[str, Any] = json.loads(text)
+    return found
+
+
+def _status(status: str) -> str:
+    """Mark a term's status as its own page does, with the same icon."""
+    kit = _icons()
+    return (
+        f'<span class="badge s-{status}"><svg class="icon" '
+        'viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" '
+        f'aria-hidden="true">{kit["icons"][kit["statuses"][status]]}</svg>'
+        f"{status.capitalize()}</span>"
+    )
 
 
 def build(model: Model) -> dict[str, str]:
@@ -128,9 +157,9 @@ class Site:
                 self._by_field(group, field),
                 name,
             )
-        for asset in ASSETS:
-            text = (STATIC / asset).read_text(encoding="utf-8")
-            out[f"assets/{asset}"] = text
+        out["assets/site.css"] = styles()
+        script = (STATIC / "site.js").read_text(encoding="utf-8")
+        out["assets/site.js"] = script
         return out
 
     # --- the frame ---------------------------------------------------------
@@ -343,7 +372,7 @@ class Site:
         cards = self._cards(found, up="../")
         tables = f"<section><h2>Tables</h2>{cards}</section>" if found else ""
         return f"""<header class="top">
-<p class="kind"><span class="chip">Folder</span>
+<p class="kind"><span class="badge">Folder</span>
 <code>tables/{_e(folder.path)}</code></p>
 <h1>{_e(folder.title)}</h1>
 <div class="lead">{_prose(folder.description)}</div>
@@ -430,12 +459,12 @@ can be compared by it; a number says it is used in several roles.</p>
         """Show the fields a project wants seen first."""
         out = []
         if self._is_draft(table):
-            out.append('<li><span class="tag wanted">Draft</span></li>')
+            out.append('<li><span class="badge wanted">Draft</span></li>')
         for group, field in self._indexed():
             value = table.annotations.get(f"{group.name}:{field.name}")
             at = f"{up}fields/{group.name}-{field.name}.html"
             out += [
-                f'<li><a class="badge" href="{at}#{_slug(str(one))}">'
+                f'<li><a class="chip" href="{at}#{_slug(str(one))}">'
                 f"<span>{_e(field.title)}</span> {_e(_named(field, one))}"
                 "</a></li>"
                 for one in field.values(value)
@@ -499,12 +528,7 @@ can be compared by it; a number says it is used in several roles.</p>
             else:
                 name = f'<span class="term">{name}</span>'
             status = term["status"]
-            tone = "" if status == "draft" else " old"
-            draft = (
-                f' <span class="tag{tone}">{_e(status)}</span>'
-                if status in words.MARKED
-                else ""
-            )
+            draft = f" {_status(status)}" if status in words.MARKED else ""
             grade = f"{term['grade']} " if term["grade"] else ""
             said = term["definition"]
             tip = f' title="{_e(said)}"' if said and not long else ""
@@ -518,7 +542,7 @@ can be compared by it; a number says it is used in several roles.</p>
         if reason is None:
             return ""
         if reason == UnboundReason.PENDING and not long:
-            return '<span class="tag wanted">wanted</span>'
+            return '<span class="badge wanted">wanted</span>'
         if long:
             return f'<span class="muted">{_e(words.UNBOUND[reason])}</span>'
         return ""
@@ -740,12 +764,12 @@ can be compared by it; a number says it is used in several roles.</p>
                 limits = words.limits(column)
                 holds += f", {_e(limits)}" if limits else ""
             marks = (
-                "" if column.required else '<span class="tag">optional</span>'
+                "" if column.required else '<span class="badge">optional</span>'
             )
             if column in table.natural_keys:
-                marks = '<span class="tag key">natural key</span>'
+                marks = '<span class="badge key">natural key</span>'
             elif column in table.grain_columns:
-                marks = '<span class="tag key">grain</span>'
+                marks = '<span class="badge key">grain</span>'
             said = " ".join(column.description.split())
             own = _join(
                 f'<td data-label="{_e(f.title)}">'
@@ -904,7 +928,7 @@ can be compared by it; a number says it is used in several roles.</p>
             f"<li>{self._link(t)}, {_e(words.within(c))}</li>" for t, c in used
         )
         return f"""<header class="top">
-<p class="kind"><span class="chip">Code list</span></p>
+<p class="kind"><span class="badge">Code list</span></p>
 <h1>{_e(_short(enum))}</h1>
 <div class="lead">{_prose(enum.description)}</div>
 </header>
@@ -1189,7 +1213,6 @@ def place_of(column: Column) -> str | None:
 
 def preview(model: Model, shown: Table | Enumeration | Folder) -> str:
     """Write one page on its own, styles included, for the editor."""
-    css = (STATIC / "site.css").read_text(encoding="utf-8")
     pages = Site(model)
     if isinstance(shown, Table):
         body = pages.table(shown)
@@ -1199,7 +1222,7 @@ def preview(model: Model, shown: Table | Enumeration | Folder) -> str:
         body = pages.folder(shown)
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        f"<style>{css}</style></head>"
+        f"<style>{styles()}</style></head>"
         f'<body class="preview"><main id="main">{body}</main></body></html>'
     )
 
@@ -1228,7 +1251,7 @@ def _folder_page(folder: Folder) -> str:
 def _chip(table: Table) -> str:
     role = str(table.role or "")
     return (
-        f'<span class="chip {role.lower()}">'
+        f'<span class="badge {role.lower()}">'
         f"{words.KIND.get(role, 'Table')}</span>"
     )
 

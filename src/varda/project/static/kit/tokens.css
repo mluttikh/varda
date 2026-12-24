@@ -1,0 +1,137 @@
+/* termloom's design tokens. Made by scripts/tokens.py from src/termloom/design/tokens.tokens.json:
+   change them there, then run `python scripts/tokens.py`. */
+:root {
+  --ink: #1c1a18; /* Body text */
+  --muted: #595855; /* Hints, labels, secondary text */
+  --line: #dad9d5; /* Borders and separators */
+  --control-line: #878683; /* The edge of inputs and selects: at least 3:1 against what is around them */
+  --bg: #f8f7f3; /* The page (and the editor's sidebar) */
+  --card: #fffdfa; /* Cards, menus, dialogs: what sits on the page (lighter as it rises, in dark too) */
+  --soft: #f2f0ec; /* A neutral background, for notes that are neither good nor bad */
+  --accent: #285cc2; /* Links, the primary button, the current item */
+  --accent-soft: #dce9ff; /* Chips, the selected row */
+  --on-accent: #ffffff; /* Text on the accent colour */
+  --good: #09672e; /* Approved, holds, added */
+  --good-soft: #dff6e2; /* Background for good news */
+  --warn: #7e5403; /* Warnings, drafts, changes */
+  --warn-soft: #fdecd5; /* Background for warnings */
+  --bad: #9e2d28; /* Errors, removed, danger */
+  --bad-soft: #ffe8e6; /* Background for errors */
+  --individual: #7750b1; /* Individuals in the Connections picture */
+  --bridge: #60438d; /* A bridge table, in varda */
+  --bridge-soft: #f1ebff; /* Background of a bridge table's badge */
+  --preview-ink: #5b3b00; /* Text of the bar over a preview of proposed changes */
+  --preview-line: #e6c99a; /* Borders of the preview bar and What changed */
+  --preview-soft: #fff9ef; /* Background of What changed, in a preview */
+  --added-ink: #09672e; /* Inserted text in a change */
+  --added-soft: #dff6e2; /* Background of inserted text */
+  --removed-ink: #9e2d28; /* Deleted text in a change */
+  --removed-soft: #ffe8e6; /* Background of deleted text */
+  --diff-added-ink: #09672e; /* Inserted lines in an article's changes */
+  --diff-added-soft: #dff6e2; /* Background of inserted lines */
+  --diff-removed-ink: #9e2d28; /* Deleted lines in an article's changes */
+  --diff-removed-soft: #ffe8e6; /* Background of deleted lines */
+  --review: #6e3ead; /* The count of open reviews in the menu: proposed and in review, apart from the accent */
+  --on-review: #ffffff; /* Text on the review colour */
+  --review-ink: #60438d; /* Headings of review banners */
+  --review-soft: #f1ebff; /* Background of review banners */
+  --review-line: #d7c9f3; /* Borders of review banners */
+  --ai-ink: #60438d; /* Text of the AI tag */
+  --ai-soft: #f1ebff; /* Background of the AI tag */
+  --ai-line: #d7c9f3; /* Border of the AI tag */
+  --attention-ink: #824103; /* Text of counts that ask for attention (feedback, overdue reviews) */
+  --attention-soft: #fedec4; /* Background of those counts */
+  --attention-line: #ea9952; /* The bar beside open feedback */
+  --backdrop: rgba(16, 15, 13, 0.45); /* Behind a dialog */
+  --backdrop-light: rgba(16, 15, 13, 0.3); /* Behind a side panel */
+  --radius: 10px; /* Cards, dialogs, menus' outer edge */
+  --radius-sm: 4px; /* Small things inside others: keys, tags, the tree's rows */
+  --radius-md: 6px; /* Buttons, inputs, menu items, code blocks */
+  --radius-pill: 999px; /* Chips, counts, badges */
+  --shadow-menu: 0 1px 2px rgba(38, 33, 23, 0.06), 0 6px 20px rgba(38, 33, 23, 0.12); /* Menus, search results, toasts */
+  --shadow-dialog: 0 2px 6px rgba(38, 33, 23, 0.08), 0 20px 60px rgba(38, 33, 23, 0.22); /* Dialogs */
+  --shadow-panel: 0 2px 6px rgba(38, 33, 23, 0.06), -12px 0 40px rgba(38, 33, 23, 0.16); /* The side panel */
+  --shadow-node: 0 1px 2px rgba(38, 33, 23, 0.15); /* A box in a picture, under the pointer (a drop-shadow filter: one layer) */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; /* Identifiers, Turtle, keys */
+  --font-keys: ui-monospace, monospace; /* Keyboard keys (kbd): ⌘ from the system's own monospace font */
+  --text-xs: 0.75rem; /* 12px. Counts, keys, the smallest tags */
+  --text-sm: 0.8125rem; /* 13px. Small print: hints, labels, meta lines, captions */
+  --text-base: 0.875rem; /* 14px. Controls and dense text: buttons, inputs, tables, menus */
+  --text-md: 1rem; /* 16px. Body text and section headings in the editor */
+  --text-lg: 1.125rem; /* 18px. Sub-headings, a lead paragraph */
+  --text-xl: 1.25rem; /* 20px. A definition, dialog headings */
+  --text-2xl: 1.5rem; /* 24px. Page headings in the editor */
+  --text-3xl: 2rem; /* 32px. Page headings on the website */
+  --text-graph: 12.5px; /* Names in the Connections picture */
+  --text-graph-small: 12px; /* Relation names in the Connections picture */
+  --text-diagram: 13px; /* The class map */
+  --text-diagram-small: 11.5px; /* Column headings in the class map */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 20px;
+  --space-7: 24px;
+  --space-8: 32px;
+  --space-9: 48px;
+  --duration-fast: 120ms; /* Hover and press */
+  --duration-popover: 200ms; /* Popovers and dialogs */
+  --duration-panel: 300ms; /* Panels and view changes */
+  --ease: cubic-bezier(0.2, 0, 0, 1); /* Quick to start, gentle to stop */
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #f0eeeb;
+    --muted: #bcbab7;
+    --line: #363532;
+    --control-line: #6a6966;
+    --bg: #100f0d;
+    --card: #1a1917;
+    --soft: #252421;
+    --accent: #77a4f6;
+    --accent-soft: #1c2f53;
+    --on-accent: #100f0d;
+    --good: #95d7a2;
+    --good-soft: #152d1a;
+    --warn: #eabb79;
+    --warn-soft: #33230a;
+    --bad: #fda19a;
+    --bad-soft: #3a1d1b;
+    --individual: #b093e5;
+    --bridge: #ceb6fc;
+    --bridge-soft: #2a2139;
+    --preview-ink: #f0d3a3;
+    --preview-line: #564527;
+    --preview-soft: #201a10;
+    --added-ink: #95d7a2;
+    --added-soft: #152d1a;
+    --removed-ink: #fda19a;
+    --removed-soft: #3a1d1b;
+    --diff-added-ink: #95d7a2;
+    --diff-added-soft: #152d1a;
+    --diff-removed-ink: #fda19a;
+    --diff-removed-soft: #3a1d1b;
+    --review: #6e3ead;
+    --on-review: #ffffff;
+    --review-ink: #ceb6fc;
+    --review-soft: #2a2139;
+    --review-line: #4e3f68;
+    --ai-ink: #ceb6fc;
+    --ai-soft: #2a2139;
+    --ai-line: #4e3f68;
+    --attention-ink: #f9c59c;
+    --attention-soft: #4a2a12;
+    --attention-line: #d58b4b;
+    --backdrop: rgba(1, 0, 0, 0.6);
+    --backdrop-light: rgba(1, 0, 0, 0.45);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-popover: 0ms;
+    --duration-panel: 0ms;
+  }
+}

@@ -1,0 +1,9 @@
+{
+ "name": "termloom design kit",
+ "version": "c3cbd6ef3251",
+ "files": {
+  "icons.json": "a05d9242d1f8fe5cebb5506c217fc47534903a6f5a9689c0348c8447c053bfaf",
+  "parts.css": "be08d0940369e7041ef4fda6a0f7605c0e23e3be33144bcc4f6131602c781751",
+  "tokens.css": "9617db11cdaad8938526c35217c717dc7afc248e7889c409c771e76c4262df05"
+ }
+}

@@ -144,10 +144,10 @@
     const term = terms.get(link.getAttribute("href"));
     const old = term.s === "deprecated" || term.s === "withdrawn";
     const name = part("p", "hc-name", `${term.n} `);
-    if (term.s) name.append(part("span", `tag${old ? " old" : term.s === "approved" ? " key" : ""}`, term.s));
-    const lines = [part("p", "muted", [term.w, term.k].filter(Boolean).join(" \u203a ")), name];
-    if (old) lines.push(part("p", "hc-old", term.r ? `Use ${term.r} instead.` : "No longer in use."));
-    lines.push(part("p", term.d ? "" : "muted", term.d || "No definition yet."));
+    if (term.s) name.append(part("span", `badge s-${term.s}`, term.s));
+    const lines = [part("p", "hc-where", [term.w, term.k].filter(Boolean).join(" \u203a ")), name];
+    if (old) lines.push(part("p", "hc-note", term.r ? `Use ${term.r} instead.` : "No longer in use."));
+    lines.push(part("p", term.d ? "hc-def" : "muted", term.d || "No definition yet."));
     card.replaceChildren(...lines);
     card.hidden = false;
     on = link;
