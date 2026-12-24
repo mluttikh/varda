@@ -178,11 +178,13 @@ def entry(model: Model, term: str) -> dict[str, str]:
     """Read one term the pinned vocabulary may have, with its definition."""
     pinned = model.registry.pinned
     iri = model.expand(term) or term
+    # A whole address has no short name in it: `//example.org/x` is none.
+    short = "" if "://" in term else term.partition(":")[2]
     out = {
         "grade": "",
         "curie": term,
         "iri": iri,
-        "name": term.partition(":")[2] or term,
+        "name": short or term,
         "definition": "",
         "page": "",
         "status": "",

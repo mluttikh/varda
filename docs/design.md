@@ -499,6 +499,28 @@ The queries join and choose the last version themselves, rather than leaving
 that to R2RML's own joins. An engine then needs only the simplest part of the
 standard, and what comes out can be read, and run, as plain SQL.
 
+## Why assistants get a server, and only two tools
+
+`docs/model.md` is a file per model that an assistant can read, and in a small
+mart that is enough. In a large one it is a lot of text about tables nobody
+asked about. A tool gives the one table, and finds it by the word the user
+used, which may be in no file at all: *Zending* is in the vocabulary.
+
+The tools have the names, the arguments and the words of termloom's. Two
+servers that described one table differently would leave an assistant to work
+out which is right. So the answers start from the binding manifest, which is
+all termloom has, and a test holds them against what termloom said of the same
+one. What varda adds, only the model knows.
+
+There is no tool that runs SQL. That would need a connection, with rights on
+the data, and an assistant that has one doesn't need varda's.
+
+An answer about a project with mistakes comes with a warning rather than not at
+all. Somebody is often halfway a change, and the other tables are fine.
+
+The protocol is written out in the module, about a hundred lines, because the
+library for it would be the second dependency of a package that has one.
+
 ## Why there is a dialect, and why its default is named
 
 There is no neutral SQL to emit, and saying there was is how the wrong thing

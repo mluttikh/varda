@@ -62,19 +62,20 @@ table files*, has the reasoning.
 | `pin.py` | ~270 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it, and saying what changed between two. |
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
 | `suggest.py` | ~800 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
+| `mcp.py` | ~766 | `varda mcp`: the tables for AI assistants, over the Model Context Protocol. The two tools (`Answers`), the files read again when they change (`Server`), and the protocol. |
 | `cli.py` | ~740 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
 | `project/` | ~11240 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**26,247 lines of source**: 18,067 of code, 3,495 of docstrings, 1,182 of
-comment, 3,503 blank. The prose share is deliberate and is house style —
+**27,041 lines of source**: 18,660 of code, 3,577 of docstrings, 1,205 of
+comment, 3,599 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 970 tests in
-15,986 lines.
+checks and the reference page are all made from it. And 1,138 tests in
+16,757 lines.
 
 ### The five seams
 
@@ -393,6 +394,18 @@ site still opens from a folder. The list holds the terms the model uses and not
 the whole vocabulary, which has a search of its own.
 *`test_the_search_finds_a_term_and_the_table_that_holds_it`,
 `test_a_term_no_longer_in_use_says_so_beside_the_column`*
+
+**After 0.5 — answers for AI assistants.** An assistant with a connection to the
+database had its names, and guessed the rest. `varda mcp` serves the tables over
+the Model Context Protocol with two tools, `list_tables` and `get_table`, which
+have the names and answers of termloom's. Varda's say more, since there may be
+no vocabulary server beside it: definitions, usage rules, what a type 2 history
+asks of a query, which code is a kind of which, hierarchies and example rows.
+It reads the files and nothing else. `bench/` holds 31 questions to measure
+whether it helps, each with the right SQL and a likely mistake.
+*`test_it_says_all_that_termloom_says_of_the_same_tables`,
+`test_it_finds_a_table_by_the_words_people_use`,
+`test_the_rows_tell_a_mistake_apart`*
 
 **After 0.5 — a join in the vocabulary's words.** The vocabulary knows how many
 each side of a relationship has, and the site showed only its name. A digest can

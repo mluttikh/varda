@@ -10,7 +10,7 @@ import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from varda import api, linkml, pin, suggest
+from varda import api, linkml, mcp, pin, suggest
 from varda.bind import BindError
 
 from . import (
@@ -106,6 +106,18 @@ def _add_project(
             help="print the address and leave the browser alone",
         )
         p_open.set_defaults(fn=fn)
+
+    p_mcp = sub.add_parser(
+        "mcp",
+        help="let an AI assistant ask what the tables mean",
+        description=(
+            "Serve the tables to an AI assistant, over the Model Context "
+            "Protocol. The assistant starts this command itself; it reads "
+            "the project's files, and no database."
+        ),
+    )
+    p_mcp.add_argument("project", nargs="?", help=FOLDER)
+    p_mcp.set_defaults(fn=cmd_mcp)
 
     p_doctor = sub.add_parser(
         "doctor",
@@ -407,6 +419,20 @@ def cmd_edit(args: argparse.Namespace) -> int:
 def cmd_serve(args: argparse.Namespace) -> int:
     """Show the website until it is stopped."""
     return _open(args, server.preview)
+
+
+def cmd_mcp(args: argparse.Namespace) -> int:
+    """Answer an assistant until it is done."""
+    if not reader.is_project(args.project):
+        print(
+            f"{args.project} is not a project: it has no {reader.PROJECT}",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    root = pathlib.Path(args.project)
+    root = root.parent if root.name == reader.PROJECT else root
+    mcp.main(root, args.extensions)
+    return EXIT_OK
 
 
 def _open(args: argparse.Namespace, run: Callable[..., None]) -> int:

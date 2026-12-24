@@ -83,6 +83,10 @@ for, in an RDF vocabulary whose release you pin. Varda checks each term, takes
 code lists from it, and says what a new release changes. See
 [Linking to a vocabulary](binding.md).
 
+**Answers for AI assistants.** `varda mcp` serves the tables to an assistant
+that writes SQL: the grain, the joins, what each code stands for, and whether a
+measure may be summed. See [Give AI assistants the tables](agents.md).
+
 ## Fifty-two rules
 
 A code says where to look:

@@ -132,7 +132,7 @@ testpaths = ["tests"]
 
 [tool.mypy]
 python_version = "3.11"
-files = ["src/varda", "tests", "scripts"]
+files = ["src/varda", "tests", "scripts", "bench"]
 strict = true
 
 # LinkML ships no `py.typed`, so every object out of `SchemaView` is `Any`.
@@ -204,6 +204,7 @@ select = [
 convention = "pep257"
 
 [tool.ruff.lint.per-file-ignores]
+"bench/**" = ["INP001"]  # a script, and no package
 "__init__.py" = ["F401"]
 "tests/**" = [
     "D103",    # undocumented-public-function

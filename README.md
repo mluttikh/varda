@@ -98,6 +98,11 @@ column stands for, in an RDF vocabulary whose release you pin. Varda checks
 each term, brings code lists up to date, and says what a new release changes.
 See [Linking to a vocabulary](https://mluttikh.github.io/varda/binding/).
 
+**Answers for AI assistants.** `varda mcp` serves the tables to an assistant
+that writes SQL: the grain, the joins, what each code stands for, and whether a
+measure may be summed.
+See [Give AI assistants the tables](https://mluttikh.github.io/varda/agents/).
+
 **Conformed dimensions, shared.** A mart names another project's folder under
 `shared:` and uses its dimensions as if they were its own.
 
