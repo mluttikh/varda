@@ -432,13 +432,16 @@
     view.querySelectorAll(".finding, .count").forEach((node) => node.remove());
     view.querySelectorAll(".level.missing").forEach((node) => node.classList.remove("missing"));
     const places = new Map([...view.querySelectorAll("[data-path]")].map((n) => [n.dataset.path, n]));
+    // Where the documentation explains the rule, after what it found.
+    const saying = (finding, look) => h("p", { class: `finding ${look}` }, finding.message,
+      finding.page && " ", finding.page && h("a", { href: finding.page, target: "_blank", rel: "noopener" }, "Why?"));
     for (const finding of S.findings) {
       const path = [...finding.path];
       while (path.length && !places.has(path.join("."))) path.pop(); // to what is around it
       const place = places.get(path.join("."));
       if (!place) {
         // About the table as a whole, so before everything else.
-        view.querySelector(".form > .kind").after(h("p", { class: `finding ${finding.severity}` }, finding.message));
+        view.querySelector(".form > .kind").after(saying(finding, finding.severity));
         continue;
       }
       const look = finding.missing ? "" : finding.severity;
@@ -449,7 +452,7 @@
       else {
         // Above the help, so that it stays beside the field it is about.
         const words = place.matches(".field") && place.querySelector(":scope > .about");
-        const said = h("p", { class: `finding ${look}` }, finding.message);
+        const said = saying(finding, look);
         if (words) words.before(said);
         else place.append(said);
       }
@@ -522,12 +525,12 @@
   // and stays open for whoever wants to read along.
   const DOCS = "https://mluttikh.github.io/varda/";
   const explained = new Set(recall("help", []));
-  const about = (key, { title, help, like, but, read }) => {
+  const about = (key, { title, help, formal, read }) => {
     if (!help) return [null, null];
     const shown = explained.has(key);
     const words = h("div", { class: "help about", id: `h${++ids}`, hidden: !shown, "data-help": key }, h("p", {}, help),
-      like ? h("dl", {}, h("dt", {}, "You may know it as"), h("dd", {}, like), h("dt", {}, "The difference"), h("dd", {}, but)) : null,
-      read ? h("a", { href: DOCS + read.replace(/\.md\b/, "/"), target: "_blank", rel: "noopener" }, "Read more") : null);
+      read ? h("p", {}, formal ? `${formal} · ` : "",
+        h("a", { href: DOCS + read.replace(/\.md\b/, "/"), target: "_blank", rel: "noopener" }, "Read more")) : null);
     // Tab goes from field to field; F1 in a field does what the button does.
     const ask = h("button", { type: "button", class: "ask", tabindex: -1, title: "Explain (F1)", "aria-label": `What is ${title}?`, "aria-controls": words.id,
       "aria-expanded": String(shown), onclick: () => {

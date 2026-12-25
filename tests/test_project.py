@@ -44,7 +44,7 @@ from varda.project.editor import EditError, Editor
 from varda.snapshot import ColumnRole, Place, UnboundReason
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterator
 
     from varda.snapshot import Model
 
@@ -3148,47 +3148,13 @@ def test_every_field_type_has_a_check_or_is_free_text() -> None:
         assert known or name in {"keys", "values"}, name
 
 
-def _told() -> Iterator[tuple[str, Mapping[str, Any]]]:
-    """List every text of the form, with those for one kind of table."""
-    for part, declared in {"kind": fields.kinds(), **fields.core()}.items():
-        for name, one in declared.items():
-            told = dataclasses.asdict(one)
-            yield f"{part}.{name}", told
-            for kind, other in one.on.items():
-                yield f"{part}.{name} on a {kind}", {**told, **other}
-
-
-def _heading(line: str) -> str:
-    """Make the anchor the documentation gives a heading."""
-    text = re.sub(r"[^\w\s-]", "", line.lstrip("#").strip().lower())
-    return re.sub(r"[\s-]+", "-", text)
-
-
-def test_a_likeness_never_comes_without_its_difference() -> None:
-    """Half of it would teach the mistake it is there to prevent."""
-    docs = pathlib.Path(__file__).parents[1] / "docs"
-    found = [(name, one) for name, one in _told() if one["like"] or one["but"]]
-    assert {name for name, _ in found} >= {f"kind.{k}" for k in fields.KINDS}
-    for name, one in found:
-        assert all(one[key] for key in ("help", "like", "but")), name
-        assert max(len(one["like"]), len(one["but"])) <= 110, name
-        page, _, at = one["read"].partition("#")
-        if page == "reference/fields.md":  # written by gen_reference.py
-            assert at in fields.core()["table"], name
-            continue
-        text = (docs / page).read_text(encoding="utf-8")
-        assert at in {
-            _heading(line) for line in text.splitlines() if line[:1] == "#"
-        }, name
-
-
-def test_the_schema_says_the_likeness_too(project: pathlib.Path) -> None:
-    """Whoever writes the file by hand reads the same as in the form."""
-    made = schema.build(reader.load(project))
-    said = json.dumps(made)
+def test_the_schema_says_what_the_form_does(project: pathlib.Path) -> None:
+    """Whoever writes the file by hand reads the same, and where more is."""
+    said = json.dumps(schema.build(reader.load(project)))
     for one in (fields.kinds()["fact"], fields.core()["table"]["grain"]):
         assert json.dumps(one.explained())[1:-1] in said
-        assert f"The difference: {one.but}" in one.explained()
+        assert one.explained().startswith(one.help)
+        assert f"\n\n{one.formal}.\n\nRead more: " in one.explained()
 
 
 def test_the_form_gets_what_each_kind_of_table_is(
@@ -3197,7 +3163,7 @@ def test_the_form_gets_what_each_kind_of_table_is(
     """The kinds are explained beside the fields, and are no field."""
     given = Editor(project).project()
     assert set(given["kinds"]) == set(fields.KINDS)
-    assert given["kinds"]["bridge"]["but"].startswith("It often needs")
+    assert "It often needs" in given["kinds"]["bridge"]["help"]
     assert "kind" not in given["fields"]
 
 

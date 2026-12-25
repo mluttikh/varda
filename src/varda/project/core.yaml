@@ -7,29 +7,26 @@
 #   level   required, recommended or optional, until a project says otherwise
 #   locked  varda cannot build the table without it, so nobody can relax it
 #   on      another title or help for one kind of table
-#   like    what somebody who knows databases may know it as
-#   but     where that likeness ends; never one without the other
-#   read    where the documentation says more
+#   formal  whose word it is and what they call it, for who knows the subject
+#   read    where the documentation explains it in full. That section starts
+#           with the same help, which is at most 160 characters then
 
 kind:
   fact:
     title: Fact
-    help: The measurements or events of a business process.
-    like: "A table of transactions or measurements."
-    but: "It holds numbers and links. What describes them goes into dimensions."
-    read: concepts.md#kinds-of-table
+    help: "Something that happened or was measured, one row each time. It holds numbers, and links to what describes them."
+    formal: "Kimball: fact table"
+    read: building-blocks.md#fact
   dimension:
     title: Dimension
-    help: "The context of a fact: who, what, where, when."
-    like: "A lookup table or master data table."
-    but: "It is wide on purpose. Category and brand stay in the product table, even if they repeat."
-    read: concepts.md#kinds-of-table
+    help: "What describes a fact: who, what, where, when. It has a row for each thing, with every column you want to filter or group by."
+    formal: "Kimball: dimension table"
+    read: building-blocks.md#dimension
   bridge:
     title: Bridge
-    help: A many-to-many relation between dimensions.
-    like: "A junction table for a many-to-many relation."
-    but: "It often needs a weight in each row. Without one, sums count the same thing twice."
-    read: concepts.md#kinds-of-table
+    help: "Links two dimensions when one member can have several of the other. It often needs a weight, or sums count the same thing twice."
+    formal: "Kimball: bridge table"
+    read: building-blocks.md#bridge
 
 table:
   draft:
@@ -51,10 +48,9 @@ table:
     for: fact
     level: required
     essential: true
-    help: When a row is written. It decides how the table is loaded, and what its measures can be summed over.
-    like: "A log of events, a daily count, or an order that moves through its stages."
-    but: "It is about when rows are written, not about the subject. One subject can have a table of each type."
-    read: reference/fields.md#fact_type
+    help: "When a row is written: once per event, once per period, or once per process and then updated. It is not about the subject."
+    formal: "Kimball: types of fact table"
+    read: building-blocks.md#fact-type
     choices:
       transaction: {title: Transaction, help: "One row per event, written once."}
       periodic_snapshot: {title: Periodic snapshot, help: "One row per period, such as the stock at the end of each day."}
@@ -65,10 +61,9 @@ table:
     for: dimension
     level: required
     essential: true
-    help: Slowly changing dimension. What a changed attribute does to the row. Type 3 is set per attribute, with previous_of.
-    like: "Type 1 is an UPDATE. Type 2 is a history table with a start and an end date."
-    but: "With type 2, a fact keeps pointing to the version that was valid at its time."
-    read: concepts.md#history-what-happens-when-a-value-changes
+    help: "What happens to the old value when something changes: keep it, overwrite it, or add a row. What is overwritten is gone."
+    formal: "Kimball: slowly changing dimension"
+    read: building-blocks.md#scd-type
     choices:
       0: {title: "Type 0: retain original", help: Attributes never change.}
       1: {title: "Type 1: overwrite", help: Only the latest value is kept.}
@@ -79,63 +74,56 @@ table:
     type: text
     level: required
     essential: true
-    help: What one row is, as a sentence that starts with "one row per".
+    help: "What one row is, in a sentence. Everything else in the table has to fit it: a number about something bigger is counted twice."
     example: one row per product per line of a receipt
-    like: "The primary key of a table."
-    but: "You choose it first, in words. The key columns follow from the sentence."
-    read: concepts.md#grain-what-one-row-is
+    formal: "Kimball: grain"
+    read: building-blocks.md#grain
   grain_columns:
     title: Grain columns
     for: [fact, bridge]
     type: columns
     level: required
     essential: true
-    help: The same grain as columns. The dimensions and degenerate dimensions that together identify a row.
-    like: "A primary key of several columns."
-    but: "Made of dimensions and numbers such as an order number. Never of something you measure."
-    read: concepts.md#grain-what-one-row-is
+    help: "The same grain as columns. The dimensions and numbers, such as an order number, that together identify a row. Never a measure."
+    formal: "Relational theory: key"
+    read: building-blocks.md#grain-columns
   natural_key:
     title: Natural key
     for: dimension
     type: columns
     level: required
     essential: true
-    help: The business key. The attributes by which the source identifies a member, such as a customer number.
-    like: "The key the source system uses."
-    but: "Facts don't join on it. Varda adds a number of its own, so that one member can have several versions."
-    read: concepts.md#kinds-of-column
+    help: "How the source recognizes a member, such as a customer number. Facts don't join on it: Varda adds a key of its own for that."
+    formal: "Kimball: natural key"
+    read: building-blocks.md#natural-key
   means:
     title: Meaning
     type: meaning
     essential: true
-    help: What a row is, in the vocabulary. If each row links two things, the relation between them.
-    like: "The entry in a data dictionary."
-    but: "It is a link, not a text. Two tables that link to the same term are about the same thing."
-    read: binding.md#what-means-can-say
+    help: "What a row stands for, as a link to your vocabulary. Two tables that link to the same term are about the same thing."
+    formal: "RDF: class or property"
+    read: building-blocks.md#meaning
   dimensions:
     title: Dimensions
     type: links
     essential: true
-    help: The dimension tables it references. One that is used twice gets a role each time, such as order date and ship date.
-    like: "Foreign keys."
-    but: "Each has a role. The same date table can be the order date and the ship date."
-    read: concepts.md#kinds-of-column
+    help: "The dimension tables it links to, each in a role. The same date table can be the order date and the ship date."
+    formal: "Kimball: role-playing dimension"
+    read: building-blocks.md#dimensions
     on:
       dimension:
         title: Referenced dimensions
-        help: An outrigger, or the next level of a snowflaked hierarchy.
-        like: "A normalised lookup table."
-        but: "In a star schema you usually leave it out and keep the columns in one table. It costs a join each time."
-        read: concepts.md#hierarchies-how-a-dimension-is-drilled
+        help: "Another dimension that this one links to. In a star schema you usually leave it out, and keep its columns in this table."
+        formal: "Kimball: outrigger or snowflaked dimension"
+        read: building-blocks.md#referenced-dimensions
   degenerate_dimensions:
     title: Degenerate dimensions
     for: fact
     type: entries
     essential: true
-    help: Dimension values without a dimension table, such as an order number.
-    like: "The order number in a table of order lines."
-    but: "It stays in the fact. It gets no table of its own, because there is nothing more to say about it."
-    read: concepts.md#kinds-of-column
+    help: "A number that rows share, such as an order number, with nothing more to say about it. It stays in the fact, without a table."
+    formal: "Kimball: degenerate dimension"
+    read: building-blocks.md#degenerate-dimensions
   attributes:
     title: Attributes
     for: [dimension, bridge]
@@ -149,10 +137,9 @@ table:
     for: [fact, bridge]
     type: entries
     essential: true
-    help: The numeric facts, each with its unit and its additivity.
-    like: "The numeric columns."
-    but: "Only numbers you want to sum, average or compare. A house number is not a measure."
-    read: concepts.md#kinds-of-column
+    help: "The numbers you want to add up, average or compare, each with its unit. A house number is a number, but not a measure."
+    formal: "Kimball: facts"
+    read: building-blocks.md#measures
     on:
       bridge: {help: A weighting factor, for instance.}
   hierarchies:
@@ -217,16 +204,14 @@ link:
   required:
     title: Required
     type: boolean
-    help: Yes, unless you say no. It is better to link such a row to an "unknown" member than to nothing.
-    like: "NOT NULL on a foreign key."
-    but: "For a missing customer you link to a row called 'unknown'. An inner join then still finds the fact."
-    read: concepts.md#kinds-of-column
+    help: 'Yes, unless you say no. Link a missing customer to a row called "unknown". A report that joins the tables then keeps the row.'
+    formal: "SQL: NOT NULL"
+    read: building-blocks.md#required
   joins_on:
     title: Joins on
-    help: The surrogate key, which is the version of the member at the time, unless you choose otherwise.
-    like: "A join to the current record, or to the one of that day."
-    but: "You choose it in the model: the customer as they were, or as they are now."
-    read: concepts.md#reporting-as-it-was-and-as-it-is-now
+    help: "Which version of the member a row leads to: as it was at the time, unless you choose otherwise, or as it is now."
+    formal: "Kimball: type 7"
+    read: building-blocks.md#joins-on
     choices:
       durable_key: {title: Durable key, help: "The member, across all its versions."}
   means: {title: Meaning, type: meaning, help: "The relation it stands for, in the vocabulary."}
@@ -264,10 +249,9 @@ column:
     title: Goes with it
     for: fact
     type: columns
-    help: What is the same in every row with this number, such as the customer and the date of an order. Varda makes a check of it.
-    like: "A column that depends on another one, such as the customer on the order number."
-    but: "Varda doesn't move it to another table. It writes a query that finds the exceptions."
-    read: concepts.md#what-goes-with-a-number
+    help: "What is the same in every row with this number, such as the customer of an order. Varda writes a query that finds exceptions."
+    formal: "Relational theory: functional dependency"
+    read: building-blocks.md#goes-with-it
   also_called: {title: Also called, type: list}
   physical_name: {title: Physical name, type: text}
 
@@ -289,10 +273,9 @@ measure:
     title: Additivity
     level: required
     essential: true
-    help: Over which dimensions the measure can be summed.
-    like: "Whether SUM gives a number that means something."
-    but: "A wrong sum gives no error. That is why the model has to say it."
-    read: concepts.md#additivity-is-the-expensive-one
+    help: "Over which dimensions you may add the numbers up. A wrong sum gives no error, only a wrong number. So the model has to say it."
+    formal: "Kimball: additive, semi-additive and non-additive facts"
+    read: building-blocks.md#additivity
     choices:
       additive: {title: Additive, help: Over every dimension.}
       semi_additive: {title: Semi-additive, help: "Over some, such as a stock level that is not summed over time."}

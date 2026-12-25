@@ -366,6 +366,12 @@ def v309(model: Model) -> Iterator[Finding]:
 
 @RULES.rule("V401", "error", "Every fact has at least one foreign key")
 def v401(model: Model) -> Iterator[Finding]:
+    """Flag a fact that references no dimension.
+
+    Its numbers can be added up, and that is all: there is nothing to group
+    or filter them by. A number such as a store's, kept in the fact itself,
+    is not enough, because its name and region are then nowhere.
+    """
     for table in model.facts:
         if not table.foreign_keys:
             yield Finding(
@@ -984,6 +990,12 @@ def v704(model: Model) -> Iterator[Finding]:
 
 @RULES.rule("V706", "warning", "A fact carries measures, or says it does not")
 def v706(model: Model) -> Iterator[Finding]:
+    """Flag a fact without measures that does not call itself factless.
+
+    Both exist: a table whose rows are the information, such as who came on
+    which day, and one whose numbers somebody still has to add. They look the
+    same, so the model says which it is.
+    """
     for table in model.facts:
         if table.measures or table.fact_type == "FACTLESS":
             continue

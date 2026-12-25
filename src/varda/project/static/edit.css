@@ -87,9 +87,7 @@ ul.changed { margin: 12px 0; }
 .help { color: var(--muted); font-size: var(--text-sm); margin-bottom: 6px; max-width: 65ch; }
 .about { margin: 6px 0 0; }
 .about > p { margin: 0; }
-.about dl { margin: 6px 0 0; }
-.about dt { font-weight: 600; color: var(--ink); }
-.about dd { margin: 0 0 4px; }
+.about > p + p { margin-top: 4px; }
 .head + .about, .kind + .about { margin: 0 0 12px; }
 .tried { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--card); color: var(--ink); }
 .tried p, .tried ul { margin: 0 0 8px; }

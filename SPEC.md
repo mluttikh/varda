@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~11700 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**28,710 lines of source**: 19,880 of code, 3,774 of docstrings, 1,252 of
-comment, 3,804 blank. The prose share is deliberate and is house style —
+**28,758 lines of source**: 19,900 of code, 3,789 of docstrings, 1,255 of
+comment, 3,814 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,206 tests in
-18,142 lines.
+checks and the reference page are all made from it. And 1,220 tests in
+18,312 lines.
 
 ### The five seams
 
@@ -259,6 +259,16 @@ is which; where both could be first, the grain's order does. V913 says why the
 ends aren't clear. The mapping writes one statement for each row and no thing.
 In the manifest the relation is under `about`, as `exact`: `is` is a class.
 *`test_a_table_can_mean_a_relation`*
+
+**0.8 — explained in full.** The question marks said a word's likeness to a
+database and where it ends. That helps one kind of reader. Now each gives the
+meaning, what people miss, and whose word it is (`formal`), and *Read more* leads
+to `docs/building-blocks.md`: one section per word, from an example to the exact
+statement and the SQL, with the database folded at the end. One page for every
+reader, as nobody has to say first which reader they are. A test puts each piece
+of YAML in an example project, and looks up each line of SQL in what comes out.
+A finding leads to its rule, and ten rules show a mistake and its repair, which
+are checked the same way.
 
 **0.8 — what goes with a number.** In that project a stop has the number of its
 train service, and also the service's operator and type of train. V903 rightly
