@@ -1,6 +1,6 @@
 # Varda — implementation specification
 
-**Version 0.6.2 · status: experimental. The format is new and may still
+**Version 0.7.0 · status: experimental. The format is new and may still
 change; 1.0 is where that stops.**
 
 This document is the brief for whoever takes Varda forward. It says what

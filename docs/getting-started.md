@@ -37,7 +37,7 @@ request and [publishes the website](publishing.md).
 ```console
 $ varda check
 
-0 tables checked against 53 rules (varda 0.6.2): 0 errors, 0 warnings
+0 tables checked against 53 rules (varda 0.7.0): 0 errors, 0 warnings
 $ varda serve
 ```
 
@@ -133,7 +133,7 @@ a type or a field of your own.
 
 ```console
 $ varda check
-2 tables checked against 53 rules (varda 0.6.2): 0 errors, 0 warnings
+2 tables checked against 53 rules (varda 0.7.0): 0 errors, 0 warnings
 ```
 
 Make a mistake, such as `addditive` for the additivity of `quantity` and
@@ -147,7 +147,7 @@ ERROR P001  tables/order_line.yaml:5 grain_columns
 ERROR P001  tables/order_line.yaml:15 quantity.additivity
         addditive is not a choice here; did you mean additive?
 
-2 tables checked against 53 rules (varda 0.6.2): 2 errors, 0 warnings
+2 tables checked against 53 rules (varda 0.7.0): 2 errors, 0 warnings
 ```
 
 `--strict` also fails on warnings. `varda rules -v` lists every rule with the
@@ -195,6 +195,12 @@ generates anyway, for when you want to see the output halfway a change.
 
 The output is deterministic. Nothing in it depends on the time or the machine,
 so you can commit it and compare it like any other source.
+
+varda stops there: it defines the tables, and your own pipeline fills them. For
+an example of one, see
+[dutch-rail-mart](https://github.com/mluttikh/dutch-rail-mart), which loads two
+years of train data into DuckDB. Its `load.py` reads what it needs, such as the
+keys and the code lists, from the table definitions.
 
 `--dialect` says which database the SQL is for: `postgres` (the default),
 `duckdb`, `snowflake` or `sqlserver`. SQL Server, for one, has no `BOOLEAN`,
