@@ -613,6 +613,11 @@ class UniqueKey:
         """The columns the key names, skipping what does not resolve."""
         return tuple(r.target for r in self.declared if r.target is not None)
 
+    @property
+    def business(self) -> tuple[Column, ...]:
+        """The columns less the version, which varda adds for type 2."""
+        return tuple(c for c in self.columns if c.role not in VERSIONING_ROLES)
+
     def __str__(self) -> str:
         """Render as ``Table.key``, which is how findings name one."""
         return f"{self.table.name}.{self.name}"

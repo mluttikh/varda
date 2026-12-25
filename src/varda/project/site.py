@@ -705,14 +705,21 @@ can be compared by it; a number says it is used in several roles.</p>
         """Say the grain, the type and the keys, each with what it means."""
         out: list[tuple[str, str, str]] = []
         if table.is_dimension:
-            keys = [words.title(c) for c in table.natural_keys]
-            out.append(("Natural key", ", ".join(keys), ""))
+            keys = [
+                (words.titles(k.business), k.description)
+                for k in table.unique_keys
+            ] or [(words.titles(table.natural_keys), "")]
+            out += [("Natural key", *key) for key in keys]
             if table.scd:
                 out.append(("SCD type", *words.choice("scd_type", table.scd)))
         else:
             columns = [words.title(c) for c in table.grain_columns]
             said = words.sentence(table.grain_statement or "")
             out.append(("Grain", said, ", ".join(columns)))
+            out += [
+                ("Also unique", words.titles(k.columns), k.description)
+                for k in table.unique_keys
+            ]
             if table.fact_type:
                 found = words.choice("fact_type", table.fact_type)
                 out.append(("Fact type", *found))

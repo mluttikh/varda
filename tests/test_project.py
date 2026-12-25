@@ -7,6 +7,7 @@ these tests hold is what somebody trying the format sees.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import difflib
 import html.parser
 import http.client
@@ -652,6 +653,103 @@ def test_example_rows_are_checked_against_the_grain(
     (found,) = said(project)
     assert found.startswith(f"warning P101 {SHIPMENT}:52 examples.1")
     assert "what else tells them apart?" in found
+
+
+TRACKED = """alternate_keys:
+  by_carrier:
+    columns: [carrier, tracking_number]
+    description: A carrier uses a number once.
+"""
+
+
+def test_a_fact_can_have_a_second_key(project: pathlib.Path) -> None:
+    """The source numbers its rows, and something else tells them apart too.
+
+    It names dimensions as the grain does, and is a constraint, a check and a
+    line on the page. A key of measures, one that has all of the grain, and
+    one of nothing each get a message of their own.
+    """
+    change(project, SHIPMENT, "dimensions:\n", TRACKED + "dimensions:\n")
+    assert not said(project)
+    model = api.load(project)
+    fact = model.table("Shipment")
+    assert fact is not None
+    [key] = fact.unique_keys
+    assert [c.name for c in key.columns] == ["carrier_key", "tracking_number"]
+    options = dataclasses.replace(
+        model.registry.options, constraints="enforced"
+    )
+    made = api.generate(model, options).artifacts
+    pair = '("carrier_key", "tracking_number")'
+    assert f"UNIQUE {pair}" in made["sql/mart.sql"]
+    asserted = dataclasses.replace(options, constraints="asserted")
+    checks = api.generate(model, asserted).artifacts["sql/assertions.sql"]
+    assert f"fct_shipment: UNIQUE {pair}" in checks
+    page = site.build(model)["tables/shipment.html"]
+    assert "<dt>Also unique</dt><dd>Carrier, Tracking number<" in page
+    reference = next(t for r, t in made.items() if r.endswith("model.md"))
+    assert (
+        "**Also unique on:** `carrier_key`, `tracking_number` — A carrier"
+        in reference
+    )
+
+    named = "columns: [carrier, tracking_number]"
+    for columns, wrong in {
+        "[carrier, unit_count]": "unit_count is not a dimension or "
+        "degenerate dimension of this table",
+        "[shipment_number, carrier]": "holds every column of the grain",
+        "[]": "list the columns that tell the rows apart",
+    }.items():
+        change(project, SHIPMENT, named, f"columns: {columns}")
+        assert any(wrong in line for line in said(project)), columns
+        named = f"columns: {columns}"
+
+
+def test_example_rows_are_checked_against_every_key(
+    project: pathlib.Path,
+) -> None:
+    """Of a fact, and of a dimension that several sources identify."""
+    change(project, SHIPMENT, "dimensions:\n", TRACKED + "dimensions:\n")
+    doc = files.read(project / SHIPMENT).data
+    one, two, *_ = [
+        {k: r.get(k) for k in ("carrier", "tracking_number")}
+        for r in doc["examples"]
+    ]
+    assert not said(project)
+    text = (project / SHIPMENT).read_text(encoding="utf-8")
+    for key in one:
+        text = text.replace(f"{key}: {two[key]}", f"{key}: {one[key]}")
+    (project / SHIPMENT).write_text(text, encoding="utf-8")
+    (found,) = said(project)
+    assert "the same carrier and tracking_number, which is the alternate" in (
+        found
+    )
+
+
+def test_a_new_name_reaches_the_keys_of_a_fact(project: pathlib.Path) -> None:
+    """A dimension's role, and a column, in the key as in the grain."""
+    change(project, SHIPMENT, "dimensions:\n", TRACKED + "dimensions:\n")
+    rename_column(project, (SHIPMENT, "dimensions", "carrier"), "haulier")
+    text = (project / SHIPMENT).read_text(encoding="utf-8")
+    assert "columns: [haulier, tracking_number]" in text
+    assert not said(project)
+
+
+def test_a_second_key_of_a_linkml_fact_is_kept(tmp_path: pathlib.Path) -> None:
+    """It was left behind, as only a dimension could have one."""
+    schema = (LINKML / "retail.yaml").read_text(encoding="utf-8")
+    assert "  FctSale:\n" in schema
+    schema = schema.replace(
+        "  FctSale:\n",
+        "  FctSale:\n    unique_keys:\n      by_line:\n"
+        "        unique_key_slots: [order_number, date_key]\n",
+    )
+    model = tmp_path / "retail.yaml"
+    model.write_text(schema, encoding="utf-8")
+    out = tmp_path / "mart"
+    assert cli.main(["convert", str(model), "--out", str(out)]) == 0
+    sale = (out / "tables" / "sale.yaml").read_text(encoding="utf-8")
+    assert "by_line: [order_number, date]" in sale
 
 
 def test_an_example_value_has_to_fit(project: pathlib.Path) -> None:

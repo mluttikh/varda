@@ -278,6 +278,10 @@ def _table(table: Table, vocabulary: Vocabulary) -> str:
     if table.grain:
         cols = ", ".join(f"`{c}`" for c in table.grain)
         facts.append(f"**Unique on:** {cols}")
+    for key in () if table.is_dimension else table.unique_keys:
+        cols = ", ".join(f"`{c.name}`" for c in key.columns)
+        said = f" — {key.description}" if key.description else ""
+        facts.append(f"**Also unique on:** {cols}{said}")
     if table.fact_type:
         facts.append(f"**Fact type:** {table.fact_type}")
     if table.scd:

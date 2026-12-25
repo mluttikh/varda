@@ -59,6 +59,11 @@ def spoken(name: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+def titles(columns: Iterable[Column]) -> str:
+    """Say what people call each of several columns, in one line."""
+    return ", ".join(map(title, columns))
+
+
 def title(element: Table | Column) -> str:
     """Say what people call a table or a column."""
     if element.title:
