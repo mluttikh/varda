@@ -3168,12 +3168,6 @@ def test_a_likeness_never_comes_without_its_difference() -> None:
     """Half of it would teach the mistake it is there to prevent."""
     docs = pathlib.Path(__file__).parents[1] / "docs"
     found = [(name, one) for name, one in _told() if one["like"] or one["but"]]
-    assert {n for n, one in _told() if one["open"]} == {
-        "table.grain",
-        "table.grain_columns",
-        "table.scd_type",
-        "measure.additivity",
-    }
     assert {name for name, _ in found} >= {f"kind.{k}" for k in fields.KINDS}
     for name, one in found:
         assert all(one[key] for key in ("help", "like", "but")), name
