@@ -431,6 +431,7 @@ class Editor:
                 "message": i.message,
                 "severity": str(i.severity),
                 "missing": False,
+                "page": i.rule.page,
             }
             for i in api.check(model).issues
             if isinstance(i.subject, Place)

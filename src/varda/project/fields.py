@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from varda.analysis import number
-from varda.ext import Extension, ExtensionError
+from varda.ext import DOCS, Extension, ExtensionError
 
 from . import source
 from .source import Path, Problem
@@ -137,6 +137,11 @@ UNIT_KEYS = (
 )
 
 
+def docs(page: str) -> str:
+    """Make the address of a page of the documentation from its file."""
+    return DOCS + page.replace(".md", "/", 1)
+
+
 @dataclass(frozen=True)
 class Field:
     """One field: what it is called, what it may hold, where it shows."""
@@ -162,10 +167,9 @@ class Field:
     show: str = ""
     #: Whether it may hold several values.
     many: bool = False
-    #: What somebody who knows databases may know it as, where that likeness
-    #: ends, and the page of the documentation that says more.
-    like: str = ""
-    but: str = ""
+    #: Whose word it is and what they call it, and where the documentation
+    #: explains it in full.
+    formal: str = ""
     read: str = ""
 
     def explained(self) -> str:
@@ -173,11 +177,10 @@ class Field:
         said = self.help or self.title
         if self.example:
             said = f"{said} For example: {self.example}"
-        if self.like:
-            said = (
-                f"{said}\n\nYou may know it as: {self.like}"
-                f"\n\nThe difference: {self.but}"
-            )
+        if self.formal:
+            said = f"{said}\n\n{self.formal}."
+        if self.read:
+            said = f"{said}\n\nRead more: {docs(self.read)}"
         return said
 
     def values(self, raw: Any) -> list[Any]:
@@ -233,8 +236,7 @@ def _field(name: str, raw: Mapping[str, Any]) -> Field:
         on=raw.get("on") or {},
         show=str(raw.get("show") or ""),
         many=raw.get("many") is True,
-        like=str(raw.get("like") or ""),
-        but=str(raw.get("but") or ""),
+        formal=str(raw.get("formal") or ""),
         read=str(raw.get("read") or ""),
     )
 

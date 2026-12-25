@@ -2,8 +2,9 @@
 
 Varda uses the words of dimensional modeling as Kimball does. This page says
 what each one means *to Varda*: what it checks, what it generates, and what it
-leaves to you. Every word a file can say is on the page
-[Fields](reference/fields.md).
+leaves to you. For what a word means, with an example, start at
+[The building blocks](building-blocks.md). Every word a file can say is on the
+page [Fields](reference/fields.md).
 
 Three ideas carry most of the weight: what one row of a fact *is*, how a
 measure may be aggregated, and what happens when a dimension value changes.

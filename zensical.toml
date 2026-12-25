@@ -22,7 +22,6 @@ nav = [
   { "Home" = "index.md" },
   { "Getting started" = [
     { "Tutorial" = "getting-started.md" },
-    { "If you know databases" = "reference/if-you-know-databases.md" },
     { "Terms and data together" = "https://mluttikh.github.io/termloom/getting-started/with-data/" },
   ] },
   { "Guides" = [
@@ -34,6 +33,7 @@ nav = [
     { "From 0.4 to 0.5" = "migrating.md" },
   ] },
   { "Concepts" = [
+    { "The building blocks" = "building-blocks.md" },
     { "Concepts" = "concepts.md" },
     { "Design notes" = "design.md" },
   ] },

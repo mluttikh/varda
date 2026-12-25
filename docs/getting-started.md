@@ -112,8 +112,9 @@ $ varda edit
 ```
 
 This opens the project in the browser, with a form for each table. The question
-mark beside a word, or F1 in its field, explains it: what it means, what you
-[may know it as](reference/if-you-know-databases.md), and where that differs.
+mark beside a word, or F1 in its field, says in short what it means. *Read more*
+leads to [the building blocks](building-blocks.md), where each word is explained
+in full.
 For the grain, the SCD type and the additivity it also shows what your choice
 does, with your own columns and example rows.
 
@@ -338,8 +339,8 @@ failed, `2` the invocation was wrong.
 
 ## Next
 
-- [If you know databases](reference/if-you-know-databases.md) — each word beside
-  the one you know for it
+- [The building blocks of a star schema](building-blocks.md) — each word with an
+  example, the mistake to watch for and its formal definition
 - [Concepts](concepts.md) — what Varda means by grain, additivity, history and
   hierarchies
 - [Table files](table-files.md) — folders, required fields, your own metadata,

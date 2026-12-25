@@ -231,7 +231,14 @@ python scripts/gen_reference.py
 zensical serve
 ```
 
-Then open <http://localhost:8000>.
+Then open <http://localhost:8000>. With `uv`, nothing needs installing first:
+
+```console
+uv run python scripts/gen_reference.py
+uv run --extra docs zensical serve --open
+```
+
+If port 8000 is taken, add `-a localhost:8010`.
 
 The fields, rules and command-line pages are generated from the package into a
 git-ignored `docs/reference/`, so they can't drift from the code. Run the script

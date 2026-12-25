@@ -206,6 +206,13 @@ class Finding:
     message: str
 
 
+#: Where the documentation is, for whatever links to it.
+DOCS = "https://mluttikh.github.io/varda/"
+#: What the codes of Varda's own rules begin with: the engine's, and those
+#: about the files. An extension's begin with its name.
+OWN_TAGS = ("V", "P")
+
+
 @dataclass(frozen=True)
 class Rule:
     """One conformance rule, under a stable code."""
@@ -219,6 +226,13 @@ class Rule:
     def doc(self) -> str | None:
         """The rule's reasoning, where its title does not say enough."""
         return self.check.__doc__
+
+    @property
+    def page(self) -> str:
+        """Where the documentation explains the rule, if it is Varda's own."""
+        if self.code[0] not in OWN_TAGS or not self.code[1:].isdigit():
+            return ""
+        return f"{DOCS}reference/rules/#{self.code.lower()}"
 
 
 class RuleSet:

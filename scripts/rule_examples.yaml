@@ -1,0 +1,170 @@
+# A mistake and its repair, for the rules people meet most. The page of the
+# rules shows them, and tests/test_building_blocks.py checks that `wrong` gets
+# the rule's finding and `right` doesn't.
+#
+# Each is a part of a table of examples/<in>, or a table that isn't there yet.
+
+P101:
+  in: logistics
+  say: >-
+    Both rows are about the same product, place and day, so by the grain they are
+    one row. Here the day of the second was wrong.
+  wrong: |
+    fact: InventorySnapshot
+    grain_columns: [snapshot_date, warehouse, storage_location, sku]
+    examples:
+      - {snapshot_date: 2026-03-30, warehouse: AMS1, storage_location: AMS1-A12-032, sku: TUL-RED-50, quantity_on_hand: 480}
+      - {snapshot_date: 2026-03-30, warehouse: AMS1, storage_location: AMS1-A12-032, sku: TUL-RED-50, quantity_on_hand: 455}
+  right: |
+    fact: InventorySnapshot
+    grain_columns: [snapshot_date, warehouse, storage_location, sku]
+    examples:
+      - {snapshot_date: 2026-03-30, warehouse: AMS1, storage_location: AMS1-A12-032, sku: TUL-RED-50, quantity_on_hand: 480}
+      - {snapshot_date: 2026-03-31, warehouse: AMS1, storage_location: AMS1-A12-032, sku: TUL-RED-50, quantity_on_hand: 455}
+
+P102:
+  in: logistics
+  say: The code has at most 4 characters.
+  wrong: |
+    dimension: Carrier
+    attributes:
+      scac: {type: text(4)}
+    examples:
+      - {scac: RHINEROAD, carrier_name: Rhine Road Freight}
+  right: |
+    dimension: Carrier
+    attributes:
+      scac: {type: text(4)}
+    examples:
+      - {scac: ACMR, carrier_name: Rhine Road Freight}
+
+V204:
+  in: retail
+  say: How many were sold doesn't tell which row it is. The product does.
+  wrong: |
+    fact: Sale
+    grain_columns: [order_number, quantity]
+  right: |
+    fact: Sale
+    grain_columns: [order_number, product]
+
+V401:
+  in: retail
+  say: Without a dimension there is nothing to group or filter the numbers by.
+  wrong: |
+    fact: StoreVisitors
+    description: How many people came in.
+    fact_type: periodic_snapshot
+    grain: one row per counter per day
+    grain_columns: [counter_number]
+    degenerate_dimensions:
+      counter_number: text(10)
+    measures:
+      visitors: {type: integer, unit: count, additivity: additive}
+  right: |
+    fact: StoreVisitors
+    description: How many people came in.
+    fact_type: periodic_snapshot
+    grain: one row per store per day
+    grain_columns: [store, date]
+    dimensions:
+      store: Store
+      date: Date
+    measures:
+      visitors: {type: integer, unit: count, additivity: additive}
+
+V408:
+  in: retail
+  say: >-
+    The load links a sale without a customer to a row "Unknown" of Customer, so a
+    report by customer keeps the sale.
+  wrong: |
+    fact: Sale
+    dimensions:
+      customer: {to: Customer, required: false}
+  right: |
+    fact: Sale
+    dimensions:
+      customer: {to: Customer, required: true}
+
+V603:
+  in: retail
+  say: With one level there is nothing to drill down to.
+  wrong: |
+    dimension: Store
+    hierarchies:
+      geography: region
+  right: |
+    dimension: Store
+    hierarchies:
+      geography: country > region > store_code
+
+V706:
+  in: retail
+  say: >-
+    That the customer came is the information, and you count the rows. If a number
+    was forgotten, add it under `measures:` instead.
+  wrong: |
+    fact: StoreVisit
+    description: A day on which a customer came to a store.
+    fact_type: transaction
+    grain: one row per customer per store per day they came
+    grain_columns: [customer, store, date]
+    dimensions:
+      customer: Customer
+      store: Store
+      date: Date
+  right: |
+    fact: StoreVisit
+    description: A day on which a customer came to a store.
+    fact_type: factless
+    grain: one row per customer per store per day they came
+    grain_columns: [customer, store, date]
+    dimensions:
+      customer: Customer
+      store: Store
+      date: Date
+
+V707:
+  in: retail
+  say: 18 digits, of which 2 after the point.
+  wrong: |
+    fact: Sale
+    measures:
+      net_amount: {type: decimal}
+  right: |
+    fact: Sale
+    measures:
+      net_amount: {type: "decimal(18,2)"}
+
+V709:
+  in: retail
+  say: >-
+    A last stock over products has no meaning, as products have no order. Over
+    products you add the stock up.
+  wrong: |
+    fact: Inventory
+    measures:
+      quantity_on_hand:
+        not_additive_over: [date, product]
+        aggregate: last
+  right: |
+    fact: Inventory
+    measures:
+      quantity_on_hand:
+        not_additive_over: date
+        aggregate: last
+
+V902:
+  in: logistics
+  say: >-
+    A carrier is a thing. The column says how the shipment relates to it: it *has*
+    that carrier.
+  wrong: |
+    fact: Shipment
+    dimensions:
+      carrier: {to: Carrier, means: acmeo:Carrier}
+  right: |
+    fact: Shipment
+    dimensions:
+      carrier: {to: Carrier, means: acmeo:hasCarrier}

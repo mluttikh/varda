@@ -24,7 +24,8 @@ from .registry import Config, Registry, installed
 from .vocabulary import TARGETS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
+    from typing import TextIO
 
     from .ext import Extension, Issue, Report
     from .snapshot import Model
@@ -194,6 +195,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         f"({_extensions_line(model.registry)}): "
         f"{errors} errors, {warnings} warnings"
     )
+    _explain((*report.errors, *report.warnings))
     if errors or (args.strict and warnings):
         return EXIT_FAIL
     return EXIT_OK
@@ -202,6 +204,22 @@ def cmd_check(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 # generate
 # ---------------------------------------------------------------------------
+
+
+def _explain(issues: Iterable[Issue], file: TextIO | None = None) -> None:
+    """Say where each rule that found something is explained, once.
+
+    Not those about the files as such (``P0``), whose message says it all.
+    """
+    found = {
+        i.code: i.rule.page
+        for i in issues
+        if i.rule.page and not i.code.startswith("P0")
+    }
+    if found:
+        print("\nWhat each rule means, and why:", file=file)
+    for code in sorted(found):
+        print(f"  {code}  {found[code]}", file=file)
 
 
 def _report(issues: Sequence[Issue], *, forced: bool) -> None:
@@ -221,6 +239,7 @@ def _report(issues: Sequence[Issue], *, forced: bool) -> None:
         else "nothing was written. Pass --force to generate anyway"
     )
     print(f"\n{found}; {tail}", file=sys.stderr)
+    _explain(issues, sys.stderr)
 
 
 def _options(args: argparse.Namespace, configured: Options) -> Options:
