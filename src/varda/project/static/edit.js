@@ -520,13 +520,11 @@
 
   // The label is the term a modeler knows. What it means is one click away,
   // and stays open for whoever wants to read along.
-  // The help of a choice that matters is open until somebody closes it, which
-  // is kept as its key with a "!".
   const DOCS = "https://mluttikh.github.io/varda/";
   const explained = new Set(recall("help", []));
-  const about = (key, { title, help, like, but, read, open }) => {
+  const about = (key, { title, help, like, but, read }) => {
     if (!help) return [null, null];
-    const shown = explained.has(key) || Boolean(open && !explained.has(`!${key}`));
+    const shown = explained.has(key);
     const words = h("div", { class: "help about", id: `h${++ids}`, hidden: !shown, "data-help": key }, h("p", {}, help),
       like ? h("dl", {}, h("dt", {}, "You may know it as"), h("dd", {}, like), h("dt", {}, "The difference"), h("dd", {}, but)) : null,
       read ? h("a", { href: DOCS + read.replace(/\.md\b/, "/"), target: "_blank", rel: "noopener" }, "Read more") : null);
@@ -539,8 +537,7 @@
           same.hidden = hide;
           view.querySelector(`[aria-controls="${same.id}"]`).setAttribute("aria-expanded", String(!hide));
         });
-        explained.delete(hide ? key : `!${key}`);
-        explained.add(hide ? `!${key}` : key);
+        explained[hide ? "delete" : "add"](key);
         remember("help", [...explained]);
       } }, "?");
     return [ask, words];

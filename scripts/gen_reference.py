@@ -253,6 +253,15 @@ MET = {
 }
 
 
+#: The choices whose mistakes go unnoticed, and are costly to change later.
+COSTLY = (
+    ("table", "scd_type"),
+    ("table", "grain"),
+    ("table", "grain_columns"),
+    ("measure", "additivity"),
+)
+
+
 def _more(one: Mapping[str, str]) -> str:
     """Link a word to where the documentation says more about it."""
     return f"[{one['title']}](../{one['read']})"
@@ -262,10 +271,7 @@ def databases_page() -> str:
     """Build the page for somebody who knows tables, keys and SQL."""
     parts = {"kind": fields.kinds(), **fields.core()}
     matter = [
-        _more(dataclasses.asdict(one))
-        for declared in parts.values()
-        for one in declared.values()
-        if one.open
+        _more(dataclasses.asdict(parts[part][name])) for part, name in COSTLY
     ]
     out = [
         "# If you know databases",

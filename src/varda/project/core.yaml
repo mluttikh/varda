@@ -10,7 +10,6 @@
 #   like    what somebody who knows databases may know it as
 #   but     where that likeness ends; never one without the other
 #   read    where the documentation says more
-#   open    the help is open until somebody closes it
 
 kind:
   fact:
@@ -70,7 +69,6 @@ table:
     like: "Type 1 is an UPDATE. Type 2 is a history table with a start and an end date."
     but: "With type 2, a fact keeps pointing to the version that was valid at its time."
     read: concepts.md#history-what-happens-when-a-value-changes
-    open: true
     choices:
       0: {title: "Type 0: retain original", help: Attributes never change.}
       1: {title: "Type 1: overwrite", help: Only the latest value is kept.}
@@ -86,7 +84,6 @@ table:
     like: "The primary key of a table."
     but: "You choose it first, in words. The key columns follow from the sentence."
     read: concepts.md#grain-what-one-row-is
-    open: true
   grain_columns:
     title: Grain columns
     for: [fact, bridge]
@@ -97,7 +94,6 @@ table:
     like: "A primary key of several columns."
     but: "Made of dimensions and numbers such as an order number. Never of something you measure."
     read: concepts.md#grain-what-one-row-is
-    open: true
   natural_key:
     title: Natural key
     for: dimension
@@ -297,7 +293,6 @@ measure:
     like: "Whether SUM gives a number that means something."
     but: "A wrong sum gives no error. That is why the model has to say it."
     read: concepts.md#additivity-is-the-expensive-one
-    open: true
     choices:
       additive: {title: Additive, help: Over every dimension.}
       semi_additive: {title: Semi-additive, help: "Over some, such as a stock level that is not summed over time."}

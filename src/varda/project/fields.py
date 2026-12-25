@@ -167,8 +167,6 @@ class Field:
     like: str = ""
     but: str = ""
     read: str = ""
-    #: Whether the form shows the help until somebody closes it.
-    open: bool = False
 
     def explained(self) -> str:
         """Say all of the help in one text, for where there is no form."""
@@ -238,7 +236,6 @@ def _field(name: str, raw: Mapping[str, Any]) -> Field:
         like=str(raw.get("like") or ""),
         but=str(raw.get("but") or ""),
         read=str(raw.get("read") or ""),
-        open=raw.get("open") is True,
     )
 
 
