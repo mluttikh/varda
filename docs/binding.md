@@ -48,6 +48,38 @@ column holds. The site lists the requests, and so does
 
 What a table says with `wanted` or `nothing` holds for its columns too.
 
+### A table whose rows are links
+
+Most tables hold things: each row is a shipment. In some, each row only says that
+two things belong together, such as a disruption and a station it affects. Such a
+table means a relation:
+
+```yaml
+fact: DisruptionStation
+fact_type: factless
+grain_columns: [disruption_number, station]
+means: railo:affectsStation
+dimensions:
+  station: Station
+degenerate_dimensions:
+  disruption_number: {type: integer}
+```
+
+You only name the relation. Varda finds the two ends in the row's key:
+
+- `station` is a dimension it references, so it names a row of `Station`.
+- `disruption_number` is the whole key of the fact `Disruption`, by the same name
+  and type, so it names a row of that.
+
+Both tables have to say with `means:` what kind of thing their rows are. The
+vocabulary says that the relation leads from a disruption to a station, so that
+is how each row is read. If either could come first, as in what is part of what,
+the first column of the grain does. If an end is missing or unclear,
+[V913](reference/rules.md#v913) says why.
+
+Other columns of such a table can still have a meaning of their own, but the RDF
+has only the relation.
+
 Nobody asks for a meaning until you do. In `varda.yaml`, or in one folder's
 `_folder.yaml`:
 
@@ -332,7 +364,7 @@ With a digest pinned, `varda check` holds every meaning to it:
 | Rule | | Reports |
 | --- | --- | --- |
 | [V901](reference/rules.md#v901) | error | A term the vocabulary doesn't have, with a guess at what was meant |
-| [V902](reference/rules.md#v902) | error | The wrong kind of thing, such as a property on a table |
+| [V902](reference/rules.md#v902) | error | The wrong kind of thing, such as a term on a table |
 | [V903](reference/rules.md#v903) | warning | A property that belongs to another kind of thing than the table's rows |
 | [V904](reference/rules.md#v904) | warning | A referenced dimension that means no relation, or one that leads to something else |
 | [V905](reference/rules.md#v905) | error | A referenced dimension that means a value its natural key doesn't hold |
@@ -342,6 +374,7 @@ With a digest pinned, `varda check` holds every meaning to it:
 | [V910](reference/rules.md#v910) | info | A term that is still a draft |
 | [V911](reference/rules.md#v911) | info | A request that the vocabulary has answered |
 | [V912](reference/rules.md#v912) | warning | A term that a standard vocabulary doesn't have |
+| [V913](reference/rules.md#v913) | error | A table that means a relation, where the row's key doesn't name both ends |
 
 ## Move to a new release
 
@@ -570,7 +603,8 @@ Nothing has to answer at an address, but it is best to use a domain you own.
 ```
 
 **Only what you said exactly is in it.** A table is, when `means:` names a kind
-of thing, and a column when it names a property or a relation. What is only
+of thing or [a relation](#a-table-whose-rows-are-links), and a column when it
+names a property or a relation. What is only
 `close:` or `related:` to a term, asks for one or means none is left out. A
 comment in the file says what is left out, and why:
 
@@ -585,6 +619,8 @@ comment in the file says what is left out, and why:
 - **A foreign key** becomes its relation, to the address of the row it joins.
   Where it means a property with a value, as `shipped on` has a date, it is the
   natural key of that row.
+- **A table whose rows are links** makes no things of its own. Each row is one
+  statement, such as *disruption 4711 affects station Utrecht Centraal*.
 - **A column of codes** becomes the term each code means, if the column says by
   which property. `dcterms:type` says that a row is of that kind:
 

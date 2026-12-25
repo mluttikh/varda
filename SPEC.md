@@ -46,7 +46,7 @@ table files*, has the reasoning.
 | `vocabulary.py` | ~63 | The metadata around a table and a column: what each extension and a project's `fields/` declare. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `output:` that cannot work are refused. |
 | `api.py` | ~480 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~1770 | The 48 `V` rules. The five `P` rules are in `project/checks.py`, which makes the 53 rules there are. |
+| `rules.py` | ~1800 | The 49 `V` rules. The five `P` rules are in `project/checks.py`, which makes the 54 rules there are. |
 | `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~340 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying what the model says to runtime under the `info` contract in `docs/sqlalchemy-info.md`. |
@@ -60,6 +60,7 @@ table files*, has the reasoning.
 | `generators.py` | ~106 | Varda's generators, registered through the public interface. |
 | `bind.py` | ~960 | The pinned vocabulary: `vocabulary:` in `varda.yaml`, the `ontology-digest/1` files read as one (`Pinned`), what a term is, and the codes below it. |
 | `standard.py` | ~75 | The terms of the common standard vocabularies, from `standard.json`, which `scripts/standard_names.py` writes. |
+| `relation.py` | ~150 | A table whose rows are links: which columns of the grain are the two ends of its relation. |
 | `pin.py` | ~390 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it, and saying what changed between two. |
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
 | `suggest.py` | ~800 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
@@ -68,7 +69,7 @@ table files*, has the reasoning.
 | `project/` | ~11400 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**27,704 lines of source**: 19,151 of code, 3,656 of docstrings, 1,226 of
+**27,935 lines of source**: 19,151 of code, 3,656 of docstrings, 1,226 of
 comment, 3,671 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -76,7 +77,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 1,174 tests in
-17,546 lines.
+17,660 lines.
 
 ### The five seams
 
@@ -247,6 +248,17 @@ purpose in that same project. A code kept the old name of its term, without a
 word. Now it follows, unless somebody chose the name. A pull warns that rows
 loaded before can hold a code that went, and the assertion for a code list says
 what to do about a value that isn't in it.
+
+**0.8 — a table can mean a relation.** Each row of `DisruptionStation` in that
+project says that a disruption affects a station, and V902 took only a kind of
+thing there, so those rows were left out of the RDF. `means:` of a table now also
+takes a relation. No column names the ends: `relation.py` reads them from the
+grain. A foreign key names the row it joins, and a number the row of the table
+that has it as its whole key, by name and type. Domain and range say which end
+is which; where both could be first, the grain's order does. V913 says why the
+ends aren't clear. The mapping writes one statement for each row and no thing.
+In the manifest the relation is under `about`, as `exact`: `is` is a class.
+*`test_a_table_can_mean_a_relation`*
 
 **0.7 — what is wrong gets a message.** Three mistakes in our first project
 with real data went by in silence. `geo:lat` passed `varda check --strict`, as

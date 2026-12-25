@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from . import analysis, bind, standard
+from . import analysis, bind, relation, standard
 from .analysis import ONE_IDENTITY
 from .ext import Finding, RuleSet
 from .snapshot import (
@@ -1265,7 +1265,8 @@ def v901(model: Model) -> Iterator[Finding]:
 
 #: What each part of a model means, and how a message says so.
 _EXPECTED: Mapping[str, tuple[frozenset[str], str]] = {
-    "table": (frozenset({"class"}), "a kind of thing"),
+    # A relation too, for a table whose rows are links: V913 looks at that.
+    "table": (frozenset({"class", "object"}), "a kind of thing"),
     "column": (bind.PROPERTY_KINDS, "a property"),
     "codes": (frozenset({"term", "group"}), "a term"),
     "code": (frozenset({"term", "individual"}), "a term"),
@@ -1286,13 +1287,15 @@ _KIND_NAMES: Mapping[str, str] = {
 @RULES.rule(
     "V902",
     "error",
-    "What a table means is a kind of thing, a column a property",
+    "What a table means is a kind of thing or a relation, a column a property",
 )
 def v902(model: Model) -> Iterator[Finding]:
     """Flag a kind of thing where a property is needed, and the reverse.
 
     `means:` of a table says what each row is, so it names a kind of thing
-    (in RDF: a class). That of a column says what it holds, so it names a
+    (in RDF: a class). Where each row is a link between two things, as in a
+    table of the stations a disruption affects, it names a relation; V913
+    looks at its ends. That of a column says what it holds, so it names a
     property, and that of a dimension reference a relation. A code list
     names the term whose kinds the codes are, and each code one of them. A
     term is not a class — `acme:shipment` is the word, `acmeo:Shipment` the
@@ -1350,6 +1353,26 @@ def _class(model: Model, pinned: bind.Pinned, table: Table) -> str | None:
     """Find the class a table means, if the vocabulary has it."""
     iri = model.expand(table.uri) if table.uri else None
     return iri if iri and pinned.kind(iri) == "class" else None
+
+
+@RULES.rule("V913", "error", "A table that means a relation has both ends")
+def v913(model: Model) -> Iterator[Finding]:
+    """Flag a table that means a relation without naming two things.
+
+    `affects station` leads from a disruption to a station. A table that
+    means it says so once per row, so its grain has to name both: a
+    dimension it references, or a number that is the whole key of another
+    table, by the same name and type. Both tables have to say, with
+    `means:`, what kind of thing their rows are, and these have to be what
+    the relation leads from and to. Where either could come first, the first
+    in the grain does.
+    """
+    for table in model.tables:
+        if relation.meant(model, table) is None:
+            continue
+        found = relation.read(model, table)
+        if isinstance(found, str):
+            yield Finding(table, f"{table.uri} is a relation: {found}")
 
 
 @RULES.rule("V903", "warning", "A column's property applies to its table")

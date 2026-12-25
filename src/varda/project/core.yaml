@@ -70,7 +70,7 @@ table:
     title: Meaning
     type: meaning
     essential: true
-    help: What a row is, in the vocabulary.
+    help: What a row is, in the vocabulary. If each row links two things, the relation between them.
   dimensions:
     title: Dimensions
     type: links

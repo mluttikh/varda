@@ -29,6 +29,8 @@ Four things follow from the tables rather than from the vocabulary:
 * A column of codes gives the term each code means, when the column means
   a property that may hold one, such as ``dcterms:type``.
 * A value has the datatype of its column, as the XML Schema names it.
+* A table that means a relation makes no things: each row is one statement,
+  from the row of one table to the row of another.
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from . import analysis
+from . import analysis, relation
 from .bind import PROPERTY_KINDS
 from .gen_sql import GenerationError, literal, located, quoted
 from .project import site as pages
@@ -219,9 +221,7 @@ class _Query:
         ]
 
 
-def _key(table: Table) -> tuple[Column, ...]:
-    """Name the columns a row is known by outside the database."""
-    return table.natural_keys if table.is_dimension else table.grain_columns
+_key = relation.row_key
 
 
 # ---------------------------------------------------------------------------
@@ -295,7 +295,9 @@ class _Mapping:
         return "\n\n".join(["\n".join(head), "\n".join(named), *maps]) + "\n"
 
     def table(self, table: Table) -> str:
-        """Write how the rows of one table become things."""
+        """Write how the rows of one table become things, or links."""
+        if relation.meant(self.model, table):
+            return self.links(table)
         kind = self.kind(table)
         query = _Query(self.place, table)
         subject = self.template(table, query.key(table, "t"))
@@ -324,6 +326,48 @@ class _Mapping:
         ]
         notes = _noted("Left out:", without)
         return "\n".join([*notes, " ;\n".join(parts) + " ."])
+
+    def links(self, table: Table) -> str:
+        """Write how each row of a table links two rows of others."""
+        found = relation.read(self.model, table)
+        if isinstance(found, str):  # V913 reports it
+            raise _LeftOut(found)
+        query = _Query(self.place, table)
+        subject, goal = (
+            self.end(query, end) for end in (found.subject, found.object)
+        )
+        without = [
+            (c.physical, "a row says one relation, and this is no part of it")
+            for c in table.columns
+            if c not in found.columns and not words.is_machinery(c)
+        ]
+        parts = [
+            (
+                f"<#{table.name}> a rr:TriplesMap ;\n"
+                f"  rr:logicalTable [ rr:sqlQuery {_long(query.sql())} ]"
+            ),
+            f"  rr:subjectMap [ {subject} ]",
+            (
+                "  rr:predicateObjectMap [\n"
+                f"    rr:predicate {self.name(found.iri)} ;\n"
+                f"    rr:objectMap [ {goal} ]\n"
+                "  ]"
+            ),
+        ]
+        notes = _noted("Left out:", without)
+        return "\n".join([*notes, " ;\n".join(parts) + " ."])
+
+    def end(self, query: _Query, end: relation.End) -> str:
+        """Write the address of the row that one end of a relation names."""
+        self.addressed(end.table, ())
+        column = end.column
+        if column.references is None:
+            named = f"t.{quoted(column.physical)}"
+            keys = [query.take(named, column.physical)]
+        else:
+            joined = query.join("t", column)
+            keys = query.key(*joined, f"{column.physical}__")
+        return self.template(end.table, keys)
 
     def kind(self, table: Table) -> str:
         """Say what a table's rows are, or why it is not in the file."""

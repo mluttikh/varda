@@ -37,7 +37,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from . import bind
+from . import bind, relation
 from .snapshot import Column, ColumnRole, Table
 
 if TYPE_CHECKING:
@@ -831,7 +831,7 @@ class Proposer:
         """Note what each table that means something is about."""
         for table in self.model.tables:
             iri = self.model.expand(table.uri) if table.uri else None
-            if iri:
+            if iri and not relation.meant(self.model, table):
                 self.classes[table.name] = (iri, False)
                 if self.index.pinned.kind(iri) == "term":
                     self.terms[table.name] = iri
@@ -862,7 +862,18 @@ class Proposer:
                 continue
             found.append(proposal)
             self.about(proposal)
-        for column in (c for t in tables for c in t.columns if _asked(c)):
+        ends = {
+            str(end)
+            for t in tables
+            if (linked := relation.of(self.model, t))
+            for end in linked.columns
+        }  # the table's own meaning says what these are
+        for column in (
+            c
+            for t in tables
+            for c in t.columns
+            if _asked(c) and str(c) not in ends
+        ):
             proposal = self.column(column.table, column)
             if proposal is not None:
                 found.append(proposal)

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from . import analysis
+from . import analysis, relation
 from .gen_sql import (
     DEFAULT_DIALECT,
     dialect,
@@ -177,7 +177,12 @@ class _Words:
         if table.grain_statement:
             parts.append(_sentence(f"Grain: {table.grain_statement}"))
         if table.uri:
-            parts.append(self._meaning("Each row is", table.uri))
+            found = relation.of(self.model, table)
+            lead = "Each row is"
+            if found is not None:
+                start, goal = (c.physical for c in found.columns)
+                lead = f"Each row links {start} to {goal} by"
+            parts.append(self._meaning(lead, table.uri))
         parts += self._about(table.mappings)
         if table.unbound == UnboundReason.PENDING:
             parts.append("Its term is not in the ontology yet.")

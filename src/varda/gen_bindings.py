@@ -33,7 +33,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from . import analysis, bind
+from . import analysis, bind, relation
 from .gen_sql import GenerationError
 from .project import site as pages
 from .project import words
@@ -259,6 +259,7 @@ def _table(
     owners: Mapping[str, str],
 ) -> dict[str, Any]:
     """Describe one table and its columns."""
+    linked = relation.meant(model, table)
     return {
         "name": place.dotted(table),
         "model": table.name,
@@ -269,8 +270,13 @@ def _table(
         "owner": owners.get(table.name) or None,
         "grain": [_physical(table, r.name) for r in table.grain],
         "grain_statement": table.grain_statement,
-        "is": _iri(model, table.uri),
-        "about": _about(model, table.mappings),
+        # `is` is the class of each row. A row that is a link has none, so
+        # its relation is what the table is about, exactly.
+        "is": None if linked else _iri(model, table.uri),
+        "about": [
+            *([{"iri": linked, "match": "exact"}] if linked else []),
+            *_about(model, table.mappings),
+        ],
         "unbound": _reason(table.unbound),
         "columns": [_column(model, place, c) for c in table.columns],
     }
