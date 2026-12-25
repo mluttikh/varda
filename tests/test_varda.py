@@ -95,6 +95,7 @@ from varda import (
     gen_sqlalchemy,
     project,
     registry,
+    standard,
 )
 from varda import bind as bind_module
 from varda import claims as varda_claims
@@ -9759,6 +9760,78 @@ def test_an_iri_the_ontology_lacks_is_reported(tmp_path: pathlib.Path) -> None:
         "DimShipper.tracking",
         "DimShipper.typo",
     }
+
+
+def test_a_term_a_standard_vocabulary_lacks_is_reported(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A typo, and a prefix that stands for another vocabulary than meant.
+
+    Under `standard:` whatever is in the address was accepted. schema.org
+    grows, so a name of it that looks like nothing known is left alone, and
+    so is a vocabulary whose terms varda doesn't have.
+    """
+    schema = "https://schema.org/"
+    geo = "http://www.opengis.net/ont/geosparql#"
+    rdfs = "http://www.w3.org/2000/01/rdf-schema#"
+    table = dimension()
+    table["attributes"].update(
+        {
+            name: _attribute(slot_uri=term)
+            for name, term in {
+                "latitude": f"{schema}latitude",
+                "longitude": f"{schema}longitood",
+                "fresh": f"{schema}zzyzxQuux",
+                "lat": f"{geo}lat",
+                "name": "rdfs:Label",
+                "wrong": "rdfs:zzyzx",
+                "mass": "http://qudt.org/schema/qudt/nonsense",
+                "carrier": "acmeo:nothing",
+            }.items()
+        }
+    )
+    named = ["schema", "geo", "rdfs", "qudt"]
+    model = against(tmp_path, {"DimShipper": table}, standard=named)
+    assert _bound_said(model, "V912") == {
+        "DimShipper.longitude": [
+            (
+                f"{schema}longitood: schema.org ({schema}) has no longitood; "
+                f"did you mean {schema}longitude?"
+            )
+        ],
+        "DimShipper.lat": [
+            (
+                f"{geo}lat: GeoSPARQL ({geo}) has no lat; see its "
+                "documentation for the terms it has"
+            )
+        ],
+        "DimShipper.name": [
+            (
+                f"rdfs:Label: RDF Schema ({rdfs}) has no Label; did you mean "
+                "rdfs:label?"
+            )
+        ],
+        "DimShipper.wrong": [
+            (
+                f"rdfs:zzyzx: RDF Schema ({rdfs}) has no zzyzx; if it is from "
+                "another vocabulary, say which address rdfs stands for under "
+                "prefixes: in varda.yaml"
+            )
+        ],
+    }
+
+
+def test_every_common_vocabulary_is_one_varda_has_the_terms_of() -> None:
+    """All but QUDT, whose three lists are thousands of units long."""
+    known = standard.vocabularies()
+    without = {p for p, a in bind_module.WELL_KNOWN.items() if a not in known}
+    assert without == {"qudt", "unit", "quantitykind"}
+    label = standard.split("http://www.w3.org/2000/01/rdf-schema#label")
+    assert label is not None
+    assert label[2] in label[1].names
+    other = standard.split("http://schema.org/latitude")
+    assert other is not None
+    assert other[0] == "http://schema.org/"
 
 
 def test_a_standard_vocabulary_nobody_knows_is_refused(

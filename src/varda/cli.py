@@ -689,6 +689,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="the project's folder, when it isn't this one",
     )
+    p_pull.add_argument(
+        "--replace",
+        action="store_true",
+        help="take a digest with other content for the version pinned now",
+    )
     p_pull.set_defaults(fn=_bound(commands.bind_pull))
     p_fix = bind_sub.add_parser(
         "fix",

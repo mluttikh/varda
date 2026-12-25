@@ -346,6 +346,7 @@ def test_the_website_has_all_the_editor_needs(
 
     # Only what is in the zip, in a Python that knows of nothing else.
     with zipfile.ZipFile(out / "edit" / needs["varda"]) as packed:
+        assert "varda/standard.json" in packed.namelist()  # V912 reads it
         packed.extractall(tmp_path / "alone")  # noqa: S202 - our own
     code = (
         "import sys, pathlib; sys.path.insert(0, sys.argv[1]);"
