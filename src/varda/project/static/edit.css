@@ -91,6 +91,17 @@ ul.changed { margin: 12px 0; }
 .about dt { font-weight: 600; color: var(--ink); }
 .about dd { margin: 0 0 4px; }
 .head + .about, .kind + .about { margin: 0 0 12px; }
+.tried { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--card); color: var(--ink); }
+.tried p, .tried ul { margin: 0 0 8px; }
+.tried > :last-child, .tried > p:has(+ [hidden]) { margin-bottom: 0; }
+.tried + a { display: inline-block; margin-top: 6px; }
+.tried .scroll { margin-bottom: 4px; }
+.tried .grid :is(th, td) { padding: 0 16px 4px 0; white-space: nowrap; }
+.tried ul { padding-left: 18px; }
+.tried .asks { padding: 0; list-style: none; }
+.asks li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.asks button { min-width: 48px; padding: 3px 12px; }
+.asks button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
 .options label { display: flex; gap: 8px; align-items: baseline; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--card); font-size: var(--text-base); cursor: pointer; }
 .options label > span { min-width: 0; }

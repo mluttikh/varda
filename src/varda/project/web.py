@@ -264,7 +264,14 @@ def files(project: Project, runtime: dict[str, bytes]) -> dict[str, bytes]:
     python = f"pyodide-{PYODIDE}"
     scripts = {
         name: (STATIC / name).read_bytes()
-        for name in ("edit.js", "edit.css", "palette.js", "web.js", "worker.js")
+        for name in (
+            "edit.js",
+            "edit.css",
+            "palette.js",
+            "tryout.js",
+            "web.js",
+            "worker.js",
+        )
     }
     scripts["github.js"] = (STATIC / "kit" / "github.js").read_bytes()
     # The scripts have no name of their own for each version, so say one.

@@ -3170,6 +3170,7 @@ def test_a_likeness_never_comes_without_its_difference() -> None:
     found = [(name, one) for name, one in _told() if one["like"] or one["but"]]
     assert {n for n, one in _told() if one["open"]} == {
         "table.grain",
+        "table.grain_columns",
         "table.scd_type",
         "measure.additivity",
     }
@@ -3204,6 +3205,125 @@ def test_the_form_gets_what_each_kind_of_table_is(
     assert set(given["kinds"]) == set(fields.KINDS)
     assert given["kinds"]["bridge"]["but"].startswith("It often needs")
     assert "kind" not in given["fields"]
+
+
+# ---------------------------------------------------------------------------
+# What a choice does
+# ---------------------------------------------------------------------------
+
+
+def tried(root: pathlib.Path, file: str, **said: Any) -> dict[str, Any]:
+    """Read what the form is told, with some of a file's fields changed."""
+    edit = Editor(root)
+    data = {**edit.table(file)["data"], **said}
+    found: dict[str, Any] = edit.preview(file, data)["tried"]
+    return found
+
+
+def test_a_grain_says_which_rows_it_refuses(project: pathlib.Path) -> None:
+    """With a column taken out, the two example rows are one row."""
+    whole = tried(project, STOCK)["grain_columns"]
+    assert whole == {
+        "say": "Two rows with the same Snapshot date, Warehouse, Storage "
+        "location and SKU can't both exist."
+    }
+    less = ["warehouse", "storage_location", "sku"]
+    found = tried(project, STOCK, grain_columns=less)["grain_columns"]
+    assert found["so"].endswith("that differ only in Snapshot date.")
+    assert found["rows"] == "Your example rows 1 and 2 are then the same row."
+    assert "grain_columns" not in tried(project, STOCK, grain_columns=[])
+    many = tried(project, SHIPMENT)["grain_columns"]["so"]
+    assert "in other columns, such as Shipped date, Shipper or" in many
+
+
+def test_a_measure_is_asked_about_and_not_judged(
+    project: pathlib.Path,
+) -> None:
+    """Two rows with its own number, and an answer for each dimension."""
+    where = "measures.quantity_on_hand.additivity"
+    found = tried(project, STOCK)[where]
+    assert found["say"] == "Take two rows that both say 480 pieces."
+    assert found["ask"].startswith("Is 960 pieces the right total")
+    assert found["over"][0] == ["snapshot_date", "Snapshot date"]
+    assert found["now"] == {
+        "snapshot_date": False,
+        "warehouse": True,
+        "storage_location": True,
+        "sku": True,
+    }
+    assert tried(project, STOCK, dimensions=[]) == {}
+
+
+@pytest.mark.parametrize(
+    ("measure", "now"),
+    [
+        ({"additivity": "additive"}, {"day": True, "shop": True}),
+        ({"additivity": "non_additive"}, {"day": False, "shop": False}),
+        ({"additivity": "semi_additive"}, {}),
+        ({}, {}),
+    ],
+)
+def test_an_additivity_reads_as_answers(
+    project: pathlib.Path, measure: dict[str, str], now: dict[str, bool]
+) -> None:
+    """Not said is not answered, and neither is half of it."""
+    links = [
+        ["day", {"to": "Date"}],
+        ["shop", {"to": "Party"}],
+        ["shop_now", {"to": "Party", "joins_on": "durable_key"}],
+    ]
+    found = tried(
+        project,
+        STOCK,
+        dimensions=links,
+        measures=[["amount", {"type": "integer", **measure}]],
+        examples=[{"amount": "none"}, {"amount": 0}],
+    )["measures.amount.additivity"]
+    assert found["now"] == now
+    # No example row has a number, and one member is asked about once.
+    assert found["say"] == "Take two rows that both say 100."
+    assert [role for role, _ in found["over"]] == ["day", "shop"]
+
+
+def test_a_change_is_followed_under_each_type(project: pathlib.Path) -> None:
+    """With a code of its own, as another value would be another member's."""
+    found = tried(project, "tables/warehousing/warehouse.yaml")["scd_type"]
+    assert found["say"] == (
+        "Say that the warehouse type of AMS1 changes from DC (Distribution "
+        "centre) to FC (Fulfilment centre) on 1 June."
+    )
+    assert found["columns"] == ["Warehouse code", "Warehouse type"]
+    assert found["cases"]["0"]["rows"] == [["AMS1", "DC"]]
+    assert found["cases"]["1"]["rows"] == [["AMS1", "FC"]]
+    assert found["cases"]["2"]["columns"][:2] == ["Valid from", "Valid to"]
+    assert [row[:4] for row in found["cases"]["2"]["rows"]] == [
+        ["AMS1", "DC", "2026-01-01", "2026-06-01"],
+        ["AMS1", "FC", "2026-06-01", ""],
+    ]
+    counted = tried(
+        project,
+        "tables/warehousing/warehouse.yaml",
+        version_columns=["version_number"],
+        examples=[],
+    )["scd_type"]
+    assert counted["say"].startswith("Say that the warehouse type of one ware")
+    assert counted["cases"]["2"]["rows"] == [["DC", "1"], ["FC", "2"]]
+    # A carrier has no code list, and its name is no other carrier's.
+    usual = tried(project, "tables/transport/carrier.yaml")["scd_type"]
+    assert usual["say"].startswith("Say that a customer moves from Utrecht")
+
+
+@pytest.mark.parametrize("example", ["logistics", "retail", "snowflake"])
+def test_every_table_can_be_tried(example: str) -> None:
+    """Whatever a table has or lacks, the form says what its choices do."""
+    root = EXAMPLES / example
+    edit = Editor(root)
+    for file, doc in reader.load(root).tables.items():
+        found = edit.preview(file, edit.table(file)["data"])["tried"]
+        for name in doc.data.get("measures") or {}:
+            assert found[f"measures.{name}.additivity"]["now"], file
+        key = "scd_type" if "dimension" in doc.data else "grain_columns"
+        assert found[key]["say"], file
 
 
 # ---------------------------------------------------------------------------
