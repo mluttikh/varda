@@ -47,7 +47,7 @@ generates from it:
 
 ```console
 $ varda check examples/retail
-8 tables checked against 52 rules (varda 0.6.0): 0 errors, 0 warnings
+8 tables checked against 52 rules (varda 0.6.1): 0 errors, 0 warnings
 
 $ varda generate examples/retail --out out/
 wrote out/bindings.json
@@ -205,7 +205,7 @@ failed, `2` the invocation was wrong.
 
 ## Status
 
-**0.6.0 — experimental.** Published so it can be tried, not because the design
+**0.6.1 — experimental.** Published so it can be tried, not because the design
 has settled. No warehouse of real size has been modeled in it yet, and no third
 party has written an extension. Pin it:
 

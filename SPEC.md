@@ -1,6 +1,6 @@
 # Varda — implementation specification
 
-**Version 0.6.0 · status: experimental. The format is new and may still
+**Version 0.6.1 · status: experimental. The format is new and may still
 change; 1.0 is where that stops.**
 
 This document is the brief for whoever takes Varda forward. It says what
@@ -227,13 +227,19 @@ so the plan does not carry one.
 
 ### Shipped
 
-**After 0.6 — a check that finds nothing returns nothing.** The files with
+**0.6.1 — a check that finds nothing returns nothing.** The files with
 checks always promised that, and eight kinds of query broke it: they count over
 a whole table, and `count(*)` without a `GROUP BY` answers 0 with a row. A
 pipeline that took any row for a violation reported 15 of the 29 checks of a
 sound mart. Each now ends in `HAVING count(*) > 0`. The tests had read a row
 holding 0 as nothing, so they agreed with the queries rather than with the
 promise. *`test_every_check_of_an_empty_mart_returns_no_row`*
+
+**0.6.1 — terms for columns.** `varda bind suggest` compared a column's name
+with properties only. Our first project with real data had a vocabulary that is
+a list of terms, and got nothing for `arrival_delay`, though *Arrival delay* was
+there. It now looks at terms after properties. The same project needed two code
+lists of one term, in two code systems, and `varda bind enums` makes both.
 
 **0.6 — the mart as RDF.** A ninth generator, `r2rml`, writes how an RDF
 tool reads the tables as things of the vocabulary, in the W3C's R2RML. It needs
