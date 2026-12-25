@@ -78,12 +78,11 @@ jobs:
         # pyproject.toml pays for that.
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         include:
-          # Two extra cells rather than a full 3x3. This package walks parent
+          # One extra cell rather than a full 3x3. This package walks parent
           # directories looking for varda.yaml and joins POSIX-style artifact
           # paths, so a path-separator bug is plausible; a version-specific
-          # bug that only shows on one OS is not.
-          - os: macos-latest
-            python-version: "3.12"
+          # bug that only shows on one OS is not. No macOS: GitHub often has no
+          # Mac free, and this is developed and tested on one.
           - os: windows-latest
             python-version: "3.12"
     steps:

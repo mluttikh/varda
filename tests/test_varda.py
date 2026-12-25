@@ -8157,7 +8157,7 @@ def test_a_directory_inside_another_is_refused() -> None:
 
 
 def test_claims_differing_only_in_case_collide() -> None:
-    """One file on macOS and Windows, which is where CI runs to catch it."""
+    """One file on macOS and Windows; CI's Windows run catches it."""
 
     def run(_ctx: Context) -> dict[str, str]:
         return {}
