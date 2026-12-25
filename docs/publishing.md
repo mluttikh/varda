@@ -34,7 +34,9 @@ source. From then on every change on `main` is on the site within minutes.
 The site of a public repository is public too. It holds no rows of your data,
 only the example rows and the codes you wrote in the files yourself.
 
-`varda doctor` says whether the site and the manifest are there.
+`varda doctor` says whether the site and the manifest are there. If `output:` in
+`varda.yaml` puts `bindings.json` somewhere else, `varda site` writes a copy
+beside the site too.
 
 ## Let people propose changes on the site
 

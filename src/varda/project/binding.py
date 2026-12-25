@@ -456,7 +456,9 @@ def _listed(
 # ---------------------------------------------------------------------------
 
 
-def pull(root: pathlib.Path, name: str, where: str) -> tuple[pin.Pulled, Done]:
+def pull(
+    root: pathlib.Path, name: str, where: str, *, replace: bool = False
+) -> tuple[pin.Pulled, Done]:
     """Pin another release, and keep the code lists that were up to date so.
 
     A list that differed from the vocabulary before is left as it is, since
@@ -488,7 +490,9 @@ def pull(root: pathlib.Path, name: str, where: str) -> tuple[pin.Pulled, Done]:
         for rel, doc in project.codes.items()
         if _term_of(project, doc.data) and _is_fresh(project, doc.data)
     }
-    pulled = pin.pull(project.registry.config, name, where, _in_yaml)
+    pulled = pin.pull(
+        project.registry.config, name, where, _in_yaml, replace=replace
+    )
     out = Done()
     if pulled.unchanged:
         return pulled, out

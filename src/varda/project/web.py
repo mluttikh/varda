@@ -127,7 +127,8 @@ def _own() -> Iterator[tuple[str, bytes]]:
             ".json",
             ".html",
         }
-        if path.is_file() and (code or data):
+        names = rel.name == "standard.json"  # what V912 reads
+        if path.is_file() and (code or data or names):
             yield f"varda/{rel.as_posix()}", path.read_bytes()
     for path in sorted(pathlib.Path(yaml.__file__).parent.glob("*.py")):
         yield f"yaml/{path.name}", path.read_bytes()

@@ -130,6 +130,17 @@ Varda knows the common prefixes (rdf, rdfs, owl, xsd, skos, dcterms, dc, schema,
 foaf, prov, dcat, time, geo, qudt, unit, quantitykind). The pinned digest brings
 its own. Any other goes under `prefixes:` in `varda.yaml`.
 
+Of all of these but QUDT, varda also knows the terms. `varda check` says so when
+you name one that isn't there ([`V912`](reference/rules.md#v912)):
+
+```
+WARN  V912  tables/depot.yaml:12 latitude
+      geo:lat: GeoSPARQL (http://www.opengis.net/ont/geosparql#) has no lat; if it is from another vocabulary, say which address geo stands for under prefixes: in varda.yaml
+```
+
+schema.org and OWL-Time still get new terms. In those two, `varda check` only
+reports a name that looks like one it knows, such as `schema:latitood`.
+
 ## Have terms proposed
 
 Most meanings follow from a model's names and joins. `varda bind suggest` works
@@ -330,6 +341,7 @@ With a digest pinned, `varda check` holds every meaning to it:
 | [V908](reference/rules.md#v908) | warning | A code list that disagrees with the vocabulary |
 | [V910](reference/rules.md#v910) | info | A term that is still a draft |
 | [V911](reference/rules.md#v911) | info | A request that the vocabulary has answered |
+| [V912](reference/rules.md#v912) | warning | A term that a standard vocabulary doesn't have |
 
 ## Move to a new release
 
@@ -357,6 +369,12 @@ you chose yourself stays.
 
 When a code goes from a list, rows that were loaded before can still hold it. The
 pull says so, and the binding assertions find them.
+
+A release doesn't change once it is out. If you pull a digest that says 1.5.0
+while another 1.5.0 is pinned, varda stops and changes nothing. That happens with
+a digest you made from the vocabulary's own files after its release. To try that
+one, add `--replace`, and pull the release again when you are done, also with
+`--replace`.
 
 A renamed term means the same as before, so its new name can be written for you:
 

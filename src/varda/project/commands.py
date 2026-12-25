@@ -10,7 +10,7 @@ import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from varda import api, linkml, mcp, pin, suggest
+from varda import api, gen_bindings, linkml, mcp, pin, suggest
 from varda.bind import BindError
 
 from . import (
@@ -379,6 +379,15 @@ def cmd_site(args: argparse.Namespace) -> int:
         print(f"wrote the editor, {_size(more.values())}, in {web.FOLDER}/")
     _write(out, files)
     print(f"wrote {len(files)} files; open {out / 'index.html'}")
+    moved = model.registry.output.moved.get(gen_bindings.ARTIFACT)
+    if moved is not None:
+        # A vocabulary reads it beside the site, wherever else it goes too.
+        made = api.generate(model, only=["bindings"], force=True)
+        _write(out, made.artifacts)
+        print(
+            f"wrote a copy of {gen_bindings.ARTIFACT} there too; output: in "
+            f"varda.yaml puts it in {moved}"
+        )
     return EXIT_OK
 
 
@@ -529,7 +538,7 @@ def bind_pull(root: pathlib.Path, args: argparse.Namespace) -> int:
         return EXIT_USAGE
     settings = project.registry.bind
     source = args.source or pin.newest(settings, args.name)
-    pulled, done = binding.pull(root, args.name, source)
+    pulled, done = binding.pull(root, args.name, source, replace=args.replace)
     version = pulled.new.version or "unreleased"
     if pulled.unchanged:
         print(f"{pulled.name} {version} is pinned already, unchanged")

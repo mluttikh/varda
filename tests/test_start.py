@@ -244,6 +244,47 @@ def test_pull_takes_the_newest_when_no_version_is_named(
     assert (mart / "acme-1.1.0.digest.json").is_file()
 
 
+def test_another_digest_of_the_same_version_is_not_taken_silently(
+    mart: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The pin would read the same, and mean something else.
+
+    As when the vocabulary's files have moved on since the release, and
+    somebody pulls what they make now. The same data in another layout is the
+    same release, and one without a version is none.
+    """
+    digest(mart, "1.0.0")
+    held = json.loads((mart / "acme.json").read_text(encoding="utf-8"))
+    pull = ["-C", str(mart), "bind", "pull", "acme"]
+    same = mart / "same.json"
+    same.write_text(json.dumps(held, indent=4), encoding="utf-8")
+    assert main([*pull, str(same)]) == 0
+    before = (mart / "varda.yaml").read_text(encoding="utf-8")
+    pinned = mart / "acme-1.0.0.digest.json"
+    release = pinned.read_text(encoding="utf-8")
+
+    held["entities"] = [{"iri": "https://acme.example/new", "kind": "term"}]
+    mine = mart / "mine.json"
+    mine.write_text(json.dumps(held), encoding="utf-8")
+    capsys.readouterr()
+    assert main([*pull, str(mine)]) == 1
+    said = capsys.readouterr().err
+    assert "acme 1.0.0 is pinned already" in said
+    assert "1 added, 0 changed, 0 retired, 0 removed" in said
+    assert f"varda bind pull acme {mine} --replace" in said
+    assert pinned.read_text(encoding="utf-8") == release
+    assert (mart / "varda.yaml").read_text(encoding="utf-8") == before
+    assert main([*pull, str(mine), "--replace"]) == 0
+    assert "acme.example/new" in pinned.read_text(encoding="utf-8")
+
+    del held["ontology"]["version"]
+    mine.write_text(json.dumps(held), encoding="utf-8")
+    assert main([*pull, str(mine)]) == 0
+    held["entities"] = []
+    mine.write_text(json.dumps(held), encoding="utf-8")
+    assert main([*pull, str(mine)]) == 0
+
+
 def test_no_release_is_said(monkeypatch: pytest.MonkeyPatch) -> None:
     """A repository without releases leads to the empty list."""
     settings = bind.Settings("", {}, releases={"acme": "github:acme/terms"})

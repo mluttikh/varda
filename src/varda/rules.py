@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from . import analysis, bind
+from . import analysis, bind, standard
 from .analysis import ONE_IDENTITY
 from .ext import Finding, RuleSet
 from .snapshot import (
@@ -1715,4 +1715,53 @@ def v911(model: Model) -> Iterator[Finding]:
             f"the vocabulary has the term asked for: "
             f"{pinned.label(answer.iri)}; `varda bind suggest --accept "
             f"{element}` writes it",
+        )
+
+
+@RULES.rule("V912", "warning", "A standard vocabulary has the term")
+def v912(model: Model) -> Iterator[Finding]:
+    """Flag a term that a standard vocabulary doesn't have.
+
+    `standard:` names vocabularies used without a release of theirs, so V901
+    accepts whatever is in their address. That leaves two mistakes unsaid: a
+    typo, and a prefix that stands for another vocabulary than was meant, as
+    in `geo:lat` where `geo` is GeoSPARQL. Varda has a list of the terms of
+    the common ones: RDF, RDF Schema, OWL, XML Schema, SKOS, Dublin Core,
+    schema.org, FOAF, PROV, DCAT, OWL-Time and GeoSPARQL. It is silent about
+    QUDT, and about any other vocabulary.
+
+    A warning, because the list can be behind. schema.org and OWL-Time get
+    new terms under the same address, so in those two only a name that looks
+    like a known term is reported.
+    """
+    pinned = model.registry.pinned
+    if pinned is None:
+        return
+    for bound in bind.bindings(model):
+        iri = bound.iri
+        if iri is None or not pinned.is_standard(iri) or pinned.find(iri):
+            continue
+        found = standard.split(iri)
+        if found is None:
+            continue
+        namespace, vocabulary, name = found
+        if name in vocabulary.names:
+            continue
+        guess = vocabulary.like(name)
+        if not guess and not vocabulary.complete:
+            continue
+        lead = bound.written.removesuffix(name)
+        if guess:
+            hint = f"did you mean {' or '.join(lead + g for g in guess)}?"
+        elif "://" in lead:
+            hint = "see its documentation for the terms it has"
+        else:
+            hint = (
+                "if it is from another vocabulary, say which address "
+                f"{lead.rstrip(':')} stands for under prefixes: in varda.yaml"
+            )
+        yield Finding(
+            bound.element,
+            f"{bound.said}: {vocabulary.title} ({namespace}) has no "
+            f"{name or 'term without a name'}; {hint}",
         )

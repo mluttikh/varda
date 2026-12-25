@@ -285,6 +285,31 @@ def test_every_page_in_the_manifest_is_on_the_site(
             assert f' id="{place}"' in pages[page], column["name"]
 
 
+def test_the_manifest_is_beside_the_site_wherever_else_it_goes(
+    project: pathlib.Path,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A vocabulary reads it there, also when `output:` moves it.
+
+    The workflow that publishes the site writes it with `generate --out`,
+    which a move takes away from there. Without a move it does that still.
+    """
+    plain = tmp_path / "plain"
+    assert cli.main(["site", str(project), "--out", str(plain)]) == 0
+    assert not (plain / "bindings.json").exists()
+    with (project / "varda.yaml").open("a", encoding="utf-8") as file:
+        file.write("\noutput:\n  bindings: made/meaning.json\n")
+    out = tmp_path / "www"
+    capsys.readouterr()
+    assert cli.main(["site", str(project), "--out", str(out)]) == 0
+    assert "made/meaning.json" in capsys.readouterr().out
+    more = ["--only", "bindings", "--out", str(out)]
+    assert cli.main(["generate", str(project), *more]) == 0
+    moved = (project / "made/meaning.json").read_text(encoding="utf-8")
+    assert (out / "bindings.json").read_text(encoding="utf-8") == moved
+
+
 def test_without_a_site_the_manifest_has_no_pages(
     project: pathlib.Path,
 ) -> None:

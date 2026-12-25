@@ -16,6 +16,7 @@ download address.
 from __future__ import annotations
 
 import dataclasses
+import json
 import pathlib
 import re
 import urllib.error
@@ -222,6 +223,8 @@ def pull(
     name: str,
     source: str,
     point: Callable[[str, str, str], str],
+    *,
+    replace: bool = False,
 ) -> Pulled:
     """Fetch a digest, write it beside the one it replaces, and pin it.
 
@@ -230,6 +233,11 @@ def pull(
 
     ``point`` edits ``varda.yaml``: from its text, the name and the path to
     pin, to the new text.
+
+    A release doesn't change once it is out. So with other content under the
+    version that is pinned, one of the two is not the release: usually it was
+    made from the vocabulary's files between two releases. Without ``replace``
+    that is refused, as the pin would read the same and mean something else.
     """
     if config.path is None:
         msg = "there is no varda.yaml to pin it in"
@@ -252,6 +260,15 @@ def pull(
     old = None
     if pinned is not None and pinned.is_file():
         old = Digest.load(name, pinned)
+        if not replace and _differs(old, new, text):
+            msg = (
+                f"{name} {new.version} is pinned already, and this one has "
+                f"other content: {summary(old, new)}. A release doesn't "
+                "change, so one of the two isn't the release. Nothing was "
+                f"changed; to pin this one: varda bind pull {name} {source} "
+                "--replace"
+            )
+            raise BindError(msg)
     if pinned == path and old is not None:
         unchanged = pinned.read_text(encoding="utf-8") == text
         if not unchanged:
@@ -270,6 +287,18 @@ def pull(
         pinned.unlink()
         removed = pinned
     return Pulled(name, new, old, path, removed, unchanged=False)
+
+
+def _differs(old: Digest, new: Digest, text: str) -> bool:
+    """Say whether two digests of one version hold different things.
+
+    Compared as data: a file that is only laid out in another way is the same
+    release. One without a version is no release, and may change.
+    """
+    if not new.version or old.version != new.version:
+        return False
+    held = json.loads(old.path.read_text(encoding="utf-8"))
+    return bool(held != json.loads(text))
 
 
 # ---------------------------------------------------------------------------
