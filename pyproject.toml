@@ -46,7 +46,7 @@ dependencies = ["pyyaml>=6"]
 [project.optional-dependencies]
 # For `varda convert` alone, which reads a LinkML model of varda 0.4 and
 # before and writes table files.
-linkml = ["linkml-runtime>=1.9"]
+linkml = ["linkml-runtime>=1.12.2"]
 dev = [
     "pytest>=8",
     "mypy>=1.11",
@@ -79,7 +79,7 @@ dev = [
     "sqlglot>=25",
     # What `varda convert` reads a LinkML model with, and the rules' and the
     # generators' own tests, which describe a model in a few lines of it.
-    "linkml-runtime>=1.9",
+    "linkml-runtime>=1.12.2",
     # Holds the JSON Schemas varda writes to what they describe.
     "jsonschema>=4",
     # Executes what the SQLAlchemy generator emits. The module and
