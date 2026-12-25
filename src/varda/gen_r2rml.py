@@ -148,6 +148,8 @@ class _Query:
     selected: dict[str, str] = field(default_factory=dict)
     #: Each join, by the column that makes it, and the alias of its rows.
     joins: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: Several rows may name one thing, which is then described once.
+    distinct: bool = False
 
     def take(self, expression: str, name: str) -> str:
         """Select an expression, and say what it is called in the result."""
@@ -188,7 +190,7 @@ class _Query:
 
     def sql(self) -> str:
         """Write the query."""
-        lines = ["SELECT"]
+        lines = ["SELECT DISTINCT" if self.distinct else "SELECT"]
         lines.append(
             ",\n".join(
                 f"  {expression} AS {quoted(name)}"
@@ -236,6 +238,17 @@ class _LeftOut(Exception):  # noqa: N818 — an answer, not a failure
     why: str
 
 
+@dataclass
+class _Thing:
+    """What the rows with one number say about the thing it stands for."""
+
+    named: relation.Named
+    query: _Query
+    #: What the thing's address is made of.
+    subject: str
+    said: list[str] = field(default_factory=list)
+
+
 class _Mapping:
     """Write the triples map of each table of one model."""
 
@@ -251,6 +264,8 @@ class _Mapping:
         self.place = place
         self.bases = {t.name: _base(model, t, rows) for t in model.tables}
         self.used: set[str] = {"rr"}
+        #: Where things without a table are, and what kind of thing is there.
+        self.kinds: dict[str, str] = {}
         self._distinct()
 
     def _distinct(self) -> None:
@@ -303,29 +318,97 @@ class _Mapping:
         subject = self.template(table, query.key(table, "t"))
         said: list[str] = []
         without: list[tuple[str, str]] = []
+        things: dict[str, _Thing] = {}
         for column in table.columns:
             try:
-                prop, value = self.column(query, column)
+                named = relation.number(self.model, column)
+                if isinstance(named, relation.Named) and named.table is None:
+                    # Its rows are the only place that say it exists.
+                    self.thing(things, named)
+                about = relation.owner(self.model, column)
+                thing = self.thing(things, about) if about else None
+                prop, value = self.column(
+                    thing.query if thing else query, column
+                )
             except _LeftOut as left:
                 if not words.is_machinery(column) or column.references:
                     without.append((column.physical, left.why))
                 continue
-            said.append(
+            (thing.said if thing else said).append(
                 "  rr:predicateObjectMap [\n"
                 f"    rr:predicate {self.name(prop)} ;\n"
                 f"    rr:objectMap [ {value} ]\n"
                 "  ]"
             )
+        notes = _noted("Left out:", without)
+        rows = self.triples(table.name, query, subject, kind, said)
+        maps = ["\n".join([*notes, rows])]
+        maps += [
+            f"# The {self.pinned.label(thing.named.kind)} that each "
+            f"{column} stands for.\n"
+            + self.triples(
+                f"{table.name}-{column}",
+                thing.query,
+                thing.subject,
+                thing.named.kind,
+                thing.said,
+            )
+            for column, thing in things.items()
+        ]
+        return "\n\n".join(maps)
+
+    def triples(
+        self,
+        name: str,
+        query: _Query,
+        subject: str,
+        kind: str,
+        said: Iterable[str],
+    ) -> str:
+        """Write one triples map: its rows, what they are and have."""
         parts = [
             (
-                f"<#{table.name}> a rr:TriplesMap ;\n"
+                f"<#{name}> a rr:TriplesMap ;\n"
                 f"  rr:logicalTable [ rr:sqlQuery {_long(query.sql())} ]"
             ),
             f"  rr:subjectMap [ {subject} ; rr:class {self.name(kind)} ]",
             *said,
         ]
-        notes = _noted("Left out:", without)
-        return "\n".join([*notes, " ;\n".join(parts) + " ."])
+        return " ;\n".join(parts) + " ."
+
+    def thing(self, things: dict[str, _Thing], named: relation.Named) -> _Thing:
+        """Find or start the description of what a number stands for."""
+        name = named.column.name
+        if name not in things:
+            query = _Query(self.place, named.column.table, distinct=True)
+            things[name] = _Thing(named, query, self.numbered(query, named))
+        return things[name]
+
+    def numbered(self, query: _Query, named: relation.Named) -> str:
+        """Write the address of the thing a number stands for.
+
+        That of its row, where a table has one. Otherwise one made of the
+        kind of thing and the number, the same from every table: two tables
+        with the number of one train service point to one train service.
+        """
+        column = named.column
+        keys = [query.take(f"t.{quoted(column.physical)}", column.physical)]
+        if named.table is not None:
+            return self.template(named.table, keys)
+        local = re.split(r"[#/:]", named.kind)[-1]
+        start = f"{self.bases[column.table.name]}{pages.slug(local)}/"
+        taken = [t.name for t in self.model.tables if self.start(t) == start]
+        if taken:
+            msg = (
+                f"the rows of {taken[0]} are at the addresses it would give; "
+                f"if they are the same things, let {column.name} have the "
+                "name and type of that table's key"
+            )
+            raise _LeftOut(msg)
+        if self.kinds.setdefault(start, named.kind) != named.kind:
+            msg = f"another kind of thing is at {start} already"
+            raise _LeftOut(msg)
+        return self.address(start, keys)
 
     def links(self, table: Table) -> str:
         """Write how each row of a table links two rows of others."""
@@ -395,10 +478,15 @@ class _Mapping:
 
     def template(self, table: Table, names: Iterable[str]) -> str:
         """Write the address of a row, from the columns with its key."""
+        return self.address(self.start(table), names)
+
+    @staticmethod
+    def address(start: str, names: Iterable[str]) -> str:
+        """Write an address that ends in the values of some columns."""
         # A name in SQL's quotes, there and in `rr:column`, as in the query:
         # without them an engine folds its case as its database does.
         parts = "/".join(f"{{{_escaped(quoted(name))}}}" for name in names)
-        return f"rr:template {_quoted(self.start(table) + parts)}"
+        return f"rr:template {_quoted(start + parts)}"
 
     # -- One column ---------------------------------------------------------
 
@@ -409,6 +497,11 @@ class _Mapping:
             return prop, self.joined(query, column, prop)
         if column.enum is not None and not self.holds_values(prop):
             return prop, self.coded(query, column, prop)
+        named = relation.number(self.model, column)
+        if isinstance(named, str):
+            raise _LeftOut(named)
+        if named is not None:
+            return prop, self.numbered(query, named)
         value = f"t.{quoted(column.physical)}"
         name = query.take(value, column.physical)
         if "uri" in column.type_chain and not self.holds_values(prop):

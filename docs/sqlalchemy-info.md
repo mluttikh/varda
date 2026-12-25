@@ -63,6 +63,7 @@ Rules that hold for every key:
 | `referenced_in` | Where that table is when the module does not hold it: the schema, or the database and schema, such as `"core.main"` | The table is shared and the run was given `--imported-in` |
 | `lands_on` | Which key of that table the foreign key holds, `"DURABLE_KEY"` | The reference says `joins_on` |
 | `previous_of` | The column this one holds the previous value of | The attribute says `previous_of` |
+| `determines` | The columns that are the same in every row with one value of this one, always a list | The degenerate dimension says `determines` |
 | `additivity` | How the measure may be aggregated, `"ADDITIVE"`, `"SEMI_ADDITIVE"` or `"NON_ADDITIVE"` | The measure has an `additivity`, or takes the table's default |
 | `semi_additive_over` | The columns the measure may not be summed across, always a list | The measure says `not_additive_over` |
 | `semi_additive_aggregate` | What to take instead of the sum, `"LAST"`, `"FIRST"`, `"MIN"`, `"MAX"` or `"AVERAGE"` | The measure says `aggregate` |

@@ -81,6 +81,7 @@ _CARRIED = frozenset(
         *("role", "grain", "grain_statement", "hierarchies", "fact_type"),
         *("scd", "default_additivity", "physical_name", "unbound"),
         *("references", "lands_on", "previous_of", "additivity"),
+        "determines",
         *("semi_additive_over", "semi_additive_aggregate"),
         *("max_length", "precision", "scale"),
     )
@@ -507,6 +508,11 @@ class _Converter:
         details |= self._bounds(column)
         if column.previous_of is not None:
             details["previous_of"] = _word(column.previous_of.name)
+        if column.determines:
+            details["determines"] = [
+                self._short(ref.target) if ref.target else _word(ref.name)
+                for ref in column.determines
+            ]
         if column.physical != name:
             details["physical_name"] = column.physical
         return _slim(details, "type")

@@ -810,6 +810,45 @@ def test_a_new_name_reaches_the_keys_of_a_fact(project: pathlib.Path) -> None:
     assert not said(project)
 
 
+def test_what_a_number_determines_follows_a_new_name(
+    project: pathlib.Path,
+) -> None:
+    unit = "tables/transport/shipment_unit.yaml"
+    old = "    description: The shipment this unit travels in.\n"
+    new = f"{old}    determines: [shipping_unit_type]\n"
+    change(project, unit, old, new)
+    assert not said(project)
+    rename_column(project, (unit, "dimensions", "shipping_unit_type"), "kind")
+    text = (project / unit).read_text(encoding="utf-8")
+    assert "determines: [kind]" in text
+    assert not said(project)
+
+
+def test_what_a_number_determines_is_kept_from_linkml(
+    tmp_path: pathlib.Path,
+) -> None:
+    schema = yaml.safe_load(
+        (LINKML / "retail.yaml").read_text(encoding="utf-8")
+    )
+    slots = schema["classes"]["FctSale"]["attributes"]
+    slots["order_number"]["annotations"]["varda:determines"] = [
+        "date_key",
+        "order_line",
+    ]
+    slots["order_line"] = {
+        "range": "integer",
+        "description": "The line.",
+        "annotations": {"varda:role": "DEGENERATE_DIMENSION"},
+    }
+    model = tmp_path / "retail.yaml"
+    model.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    out = tmp_path / "mart"
+    assert cli.main(["convert", str(model), "--out", str(out)]) == 0
+    sale = files.read(out / "tables" / "sale.yaml").data
+    found = sale["degenerate_dimensions"]["order_number"]["determines"]
+    assert found == ["date", "order_line"]
+
+
 def test_a_second_key_of_a_linkml_fact_is_kept(tmp_path: pathlib.Path) -> None:
     """It was left behind, as only a dimension could have one."""
     schema = (LINKML / "retail.yaml").read_text(encoding="utf-8")

@@ -536,20 +536,43 @@ def _hierarchies(table: Table) -> list[Claim]:
     return out
 
 
+def _determined(table: Table) -> list[Claim]:
+    """Every column a number says is the same in each of its rows.
+
+    A claim for each, so that a query names the one that differs.
+    """
+    return [
+        Determines(
+            column,
+            f"every row with one {quoted(column.physical)} has the same "
+            f"{quoted(ref.target.physical)}",
+            (column,),
+            (ref.target,),
+        )
+        for column in table.columns
+        for ref in column.determines
+        if ref.target is not None and ref.target is not column  # V208
+    ]
+
+
 def implied(model: Model) -> tuple[Claim, ...]:
     """Every claim Varda reads a model as making, table by table.
 
     In creation order of the table each claim is about, so the queries read
     in the order the DDL creates the tables; within a table, its history
-    before its hierarchies. A bridged hierarchy's claims are about its
-    bridge, and sit with the bridge's.
+    before what its numbers determine, and then its hierarchies. A bridged
+    hierarchy's claims are about its bridge, and sit with the bridge's.
     """
     tables = analysis.creation_order(model)
     order = {t.name: i for i, t in enumerate(tables)}
     made = [
         claim
         for table in tables
-        for claim in (*_history(table), *_hierarchies(table))
+        for claim in (
+            *_history(table),
+            *_determined(table),
+            *_hierarchies(table),
+        )
     ]
     made.sort(key=lambda claim: order[table_of(claim.subject).name])
     return tuple(made)

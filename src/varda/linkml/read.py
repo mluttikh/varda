@@ -501,6 +501,10 @@ def _resolve_references(model: Model, table: Table, column: Column) -> None:
         semi_additive_keys=tuple(
             Ref(n.strip(), table.column(n.strip())) for n in over
         ),
+        determines=tuple(
+            Ref(n.strip(), table.column(n.strip()))
+            for n in _strings(column.annotations.get("varda:determines"))
+        ),
     )
 
 

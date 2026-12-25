@@ -40,44 +40,44 @@ table files*, has the reasoning.
 
 | Module | Lines | Responsibility |
 | --- | --- | --- |
-| `snapshot.py` | ~860 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
+| `snapshot.py` | ~880 | The model as frozen data: `Model`, `Table`, `Column`, `Hierarchy`, `Level`, `UniqueKey`, `Ref`, `Annotations`, what an element means (`Mappings`, `Unit`, `Enumeration`), and the closed vocabularies as `StrEnum`s. **The public read API.** |
 | `analysis.py` | ~530 | What Varda concludes from a snapshot: uniqueness claims, the key a foreign key lands on, what a column stores, creation order, level identity. Public, on a weaker promise. |
 | `ext.py` | ~540 | `Extension`, `Rule`, `RuleSet`, `Finding`, `Issue`, `Report`, `Generator`, `Context`, `Options`, and re-exports of the snapshot and `analysis`. **The module a third party imports.** |
 | `vocabulary.py` | ~63 | The metadata around a table and a column: what each extension and a project's `fields/` declare. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `output:` that cannot work are refused. |
 | `api.py` | ~480 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~1800 | The 49 `V` rules. The five `P` rules are in `project/checks.py`, which makes the 54 rules there are. |
+| `rules.py` | ~1900 | The 50 `V` rules. The five `P` rules are in `project/checks.py`, which makes the 55 rules there are. |
 | `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~340 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying what the model says to runtime under the `info` contract in `docs/sqlalchemy-info.md`. |
 | `gen_assertions.py` | ~260 | The model's claims as queries over the data, for where a constraint cannot or should not run. |
-| `claims.py` | ~560 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
+| `claims.py` | ~580 | What a model says about its data, as data: the closed claim shapes, and `implied`, what Varda reads a model as claiming. Public; `implied` on `analysis`'s weaker promise. |
 | `gen_expectations.py` | ~400 | Renders every active extension's claims, Varda's included, as queries over the data. |
 | `gen_bindings.py` | ~350 | The binding manifest, `bindings.json`: what each table and column means, for the vocabulary's side to read. |
 | `gen_comments.py` | ~360 | The database's own comments, `sql/comments.sql`: what each table and column means, from the model and the pinned vocabulary. |
 | `gen_binding_assertions.py` | ~360 | `sql/binding_assertions.sql`: rows holding a code the vocabulary retired, and comments the database holds differently from `comments.sql`. |
-| `gen_r2rml.py` | ~560 | `rdf/mart.r2rml.ttl`: how each row becomes a thing of the vocabulary, in R2RML, once `rows:` gives rows an address. |
+| `gen_r2rml.py` | ~690 | `rdf/mart.r2rml.ttl`: how each row becomes a thing of the vocabulary, in R2RML, once `rows:` gives rows an address. |
 | `generators.py` | ~106 | Varda's generators, registered through the public interface. |
 | `bind.py` | ~960 | The pinned vocabulary: `vocabulary:` in `varda.yaml`, the `ontology-digest/1` files read as one (`Pinned`), what a term is, and the codes below it. |
 | `standard.py` | ~75 | The terms of the common standard vocabularies, from `standard.json`, which `scripts/standard_names.py` writes. |
-| `relation.py` | ~150 | A table whose rows are links: which columns of the grain are the two ends of its relation. |
+| `relation.py` | ~270 | A table whose rows are links: which columns of the grain are the two ends of its relation. And a number that stands for a thing: which kind, and which columns are about it. |
 | `pin.py` | ~390 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it, and saying what changed between two. |
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
-| `suggest.py` | ~800 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
+| `suggest.py` | ~920 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `mcp.py` | ~766 | `varda mcp`: the tables for AI assistants, over the Model Context Protocol. The two tools (`Answers`), the files read again when they change (`Server`), and the protocol. |
 | `cli.py` | ~800 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
 | `project/` | ~11400 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**27,935 lines of source**: 19,151 of code, 3,656 of docstrings, 1,226 of
-comment, 3,671 blank. The prose share is deliberate and is house style —
+**28,378 lines of source**: 19,640 of code, 3,746 of docstrings, 1,242 of
+comment, 3,750 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,174 tests in
-17,660 lines.
+checks and the reference page are all made from it. And 1,193 tests in
+17,960 lines.
 
 ### The five seams
 
@@ -259,6 +259,22 @@ is which; where both could be first, the grain's order does. V913 says why the
 ends aren't clear. The mapping writes one statement for each row and no thing.
 In the manifest the relation is under `about`, as `exact`: `is` is a class.
 *`test_a_table_can_mean_a_relation`*
+
+**0.8 — what goes with a number.** In that project a stop has the number of its
+train service, and also the service's operator and type of train. V903 rightly
+said that an operator runs a service and not a stop, and the only way out was a
+table of services. `determines:` at a degenerate dimension lists the columns that
+are the same in every row with one number. That is a functional dependency, so
+`Determines`, which hierarchies already claimed, is written for each of them in
+`sql/expectations.sql`. With `means:` naming a relation, the number stands for a
+thing: the row of the table that has it as its whole key, or, with `determines`,
+one without a table. The relation's range says what kind. Then V903 and V906 hold
+the listed columns to that thing, and the mapping describes it once, under an
+address made of its kind and the number. It is a list at the number and not a
+field at each column, so that one place says what is known together. A person
+declares it: Varda never infers it from rows. V208 says what can't be listed;
+measures can't, and a key of two columns is left for when somebody needs it.
+*`test_a_number_can_stand_for_a_thing_without_a_table`*
 
 **0.7 — what is wrong gets a message.** Three mistakes in our first project
 with real data went by in silence. `geo:lat` passed `varda check --strict`, as

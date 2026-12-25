@@ -201,6 +201,11 @@ column:
     for: dimension
     type: column
     help: SCD type 3. The attribute whose value before its last change this one keeps.
+  determines:
+    title: Goes with it
+    for: fact
+    type: columns
+    help: What is the same in every row with this number, such as the customer and the date of an order. Varda makes a check of it.
   also_called: {title: Also called, type: list}
   physical_name: {title: Physical name, type: text}
 

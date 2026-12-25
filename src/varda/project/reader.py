@@ -897,6 +897,18 @@ def column_path(data: Mapping[str, Any], name: str) -> Path:
     return ()
 
 
+def _determines(
+    data: Mapping[str, Any], details: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Name the columns that are the same in every row with a number."""
+    links = data.get("dimensions") or {}
+    named = [
+        link_column(name) if name in links else name
+        for name in _listed(details.get("determines"))
+    ]
+    return {"varda:determines": named} if named else {}
+
+
 def _listed(value: Any) -> list[str]:
     if value is None:
         return []
@@ -1215,6 +1227,10 @@ class _Reader:
             _set(
                 column,
                 semi_additive_keys=tuple(Ref(n, table.column(n)) for n in over),
+                determines=tuple(
+                    Ref(n, table.column(n))
+                    for n in column.annotations.get("varda:determines") or ()
+                ),
             )
         _set(
             table,
@@ -1289,7 +1305,14 @@ class _Reader:
                     self._column(table, name, details, role, required=required)
                 )
         own = [
-            self._column(table, name, details, plain, required=name in unique)
+            self._column(
+                table,
+                name,
+                details,
+                plain,
+                required=name in unique,
+                extra=_determines(data, details),
+            )
             for name, details in given.items()
         ]
         measures = [

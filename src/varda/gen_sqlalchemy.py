@@ -140,6 +140,7 @@ COLUMN_INFO = (
     "referenced_in",
     "lands_on",
     "previous_of",
+    "determines",
     "additivity",
     "semi_additive_over",
     "semi_additive_aggregate",
@@ -176,6 +177,9 @@ def _column_info(column: Column, run: _Run) -> list[tuple[str, object]]:
         "referenced_in": run.place.elsewhere(found.table) if found else None,
         "lands_on": column.lands_on,
         "previous_of": analysis.physical(column.previous_of),
+        "determines": [
+            analysis.physical(ref) for ref in column.determines if ref.name
+        ],
         "additivity": column.additivity,
         # Always a list, one name or several, so a consumer reads one type.
         "semi_additive_over": [

@@ -100,6 +100,54 @@ def v204(model: Model) -> Iterator[Finding]:
                 )
 
 
+@RULES.rule("V208", "error", "A number determines other columns of its row")
+def v208(model: Model) -> Iterator[Finding]:
+    """Flag ``determines`` where it says nothing a check could look at.
+
+    An order number in a table of order lines determines the customer and
+    the date: they are the same in every line of the order. So it is a
+    degenerate dimension that determines, and dimensions or other degenerate
+    dimensions that are determined. A measure is not: an amount for the
+    whole order, repeated on each line, is counted once for every line, and
+    belongs in a table with a row for each order. And the number that is the
+    whole grain has one row, which determines everything in it already.
+    """
+    for table in model.tables:
+        for column in table.columns:
+            if not column.determines:
+                continue
+            problem = _determines_problem(column)
+            if problem is not None:
+                yield Finding(column, problem)
+
+
+def _determines_problem(column: Column) -> str | None:
+    """Say why what a column determines is no claim, if it isn't."""
+    table = column.table
+    if column.role != ColumnRole.DEGENERATE_DIMENSION:
+        return "only a degenerate dimension can have determines"
+    if table.grain_columns == (column,):
+        return (
+            f"{column.name} alone is the grain, so each has one row; leave "
+            "determines out"
+        )
+    allowed = {ColumnRole.FOREIGN_KEY, ColumnRole.DEGENERATE_DIMENSION}
+    for ref in column.determines:
+        if ref.target is None:
+            return (
+                f"determines names {ref.name!r}, which is not a column of "
+                f"{table.name}"
+            )
+        if ref.target is column:
+            return "determines names this column itself"
+        if ref.target.role not in allowed:
+            return (
+                f"determines names {ref.name!r}, which is no dimension and "
+                "no degenerate dimension"
+            )
+    return None
+
+
 @RULES.rule("V207", "warning", "Grain columns are required")
 def v207(model: Model) -> Iterator[Finding]:
     """Flag a grain column that may be absent.
@@ -1384,6 +1432,10 @@ def v903(model: Model) -> Iterator[Finding]:
     say; usually the column is in the wrong table, or means another
     property. The table's class counts with every class above it, so a
     property of parties applies to a table of shippers.
+
+    What a number `determines` is about the thing with that number. `run by`
+    applies to a train service, so in a table of stops it is right for a
+    column that the number of the service determines.
     """
     pinned = model.registry.pinned
     if pinned is None:
@@ -1399,13 +1451,32 @@ def v903(model: Model) -> Iterator[Finding]:
                 continue
             prop, entity = found
             domain = entity.get("domain", [])
-            if domain and not above & set(domain):
+            if not domain or above & set(domain):
+                continue
+            if relation.owner(model, column) is None:
                 yield Finding(
                     column,
                     f"{pinned.label(prop)} applies to "
                     f"{', '.join(pinned.label(d) for d in domain)}, and the "
-                    f"rows of {table.name} are {pinned.label(cls)}",
+                    f"rows of {table.name} are {pinned.label(cls)}"
+                    + _could_determine(model, pinned, column, set(domain)),
                 )
+
+
+def _could_determine(
+    model: Model, pinned: bind.Pinned, column: Column, domain: set[str]
+) -> str:
+    """Name the number whose thing a property applies to, if there is one."""
+    for other in column.table.degenerates:
+        kinds = relation.leads(model, other)
+        if other is not column and any(
+            pinned.above(kind) & domain for kind in kinds
+        ):
+            return (
+                f"; if it is the same in every row with one {other.name}, "
+                f"list it under determines: of {other.name}"
+            )
+    return ""
 
 
 @RULES.rule("V904", "warning", "A dimension reference means a relation")
@@ -1531,6 +1602,11 @@ def v906(model: Model) -> Iterator[Finding]:
     the shipper. A column of codes is the exception — its codes name
     things — and so is never reported here.
 
+    So is a number that stands for a thing: `part of order` on an order
+    number says which order the row is part of. That holds for a number that
+    is the whole key of a table, or that `determines` other columns and has
+    no table, where the relation leads to one kind of thing.
+
     A property's range says what kind of value it holds: a text column
     that means a date holds something else than the vocabulary says.
     """
@@ -1547,13 +1623,28 @@ def v906(model: Model) -> Iterator[Finding]:
             prop, entity = found
             kind = entity.get("kind")
             rng = entity.get("range", [])
-            if kind == "object" and column.enum is None:
+            named = relation.number(model, column)
+            if isinstance(named, relation.Named):
+                continue
+            if named is not None:
+                yield Finding(
+                    column,
+                    f"{pinned.label(prop)} links to things, and this number "
+                    f"doesn't say which: {named}",
+                )
+            elif kind == "object" and column.enum is None:
                 yield Finding(
                     column,
                     f"{pinned.label(prop)} links to things, and "
                     f"{column.name} holds values: reference the dimension of "
                     "those things, use a code list of them, or name a "
-                    "property",
+                    "property"
+                    + (
+                        ". If it is the number of a thing without a table, "
+                        "list under determines: what all its rows share"
+                        if column.role == ColumnRole.DEGENERATE_DIMENSION
+                        else ""
+                    ),
                 )
             elif kind == "datatype" and rng and not _fits(column, rng):
                 held = ", ".join(r.removeprefix(bind.XSD) for r in rng)

@@ -470,6 +470,9 @@ class Column:
     #: What a term the vocabulary lacks should mean, where the column asks
     #: for one; ``None`` otherwise.
     wanted: str | None = None
+    #: The other columns that are the same in every row with one value of
+    #: this one, in the order written: an order number's customer and date.
+    determines: tuple[Ref[Column], ...] = ()
     table: Table = field(init=False, repr=False)
 
     @property

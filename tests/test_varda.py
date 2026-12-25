@@ -10049,7 +10049,9 @@ def test_a_value_column_is_bound_to_a_property_of_values(
             (
                 '"has carrier" (acmeo:hasCarrier) links to things, and '
                 "carrier_name holds values: reference the dimension of those "
-                "things, use a code list of them, or name a property"
+                "things, use a code list of them, or name a property. If it "
+                "is the number of a thing without a table, list under "
+                "determines: what all its rows share"
             )
         ],
         "FctShipment.weight_text": [

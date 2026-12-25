@@ -16,7 +16,7 @@ import duckdb
 import pytest
 import yaml
 
-from varda import api, cli, relation
+from varda import api, cli, relation, suggest
 from varda.ext import Options
 from varda.project import site
 
@@ -526,3 +526,262 @@ def test_the_first_of_the_key_comes_first_where_both_could(
     found = relation.of(model, table)
     assert found is not None
     assert [c.name for c in found.columns] == ["whole_key", "part_key"]
+
+
+# ---------------------------------------------------------------------------
+# A number that stands for a thing
+# ---------------------------------------------------------------------------
+
+SCAN = "tables/transport/scan.yaml"
+SCANS = """\
+fact: Scan
+description: A scan of a shipping unit on its way.
+fact_type: factless
+grain: one row per scan
+grain_columns: [scan_number]
+means: acmeo:Scan
+dimensions:
+  day: Date
+  carrier: {to: Carrier, means: acmeo:drivenBy}
+degenerate_dimensions:
+  scan_number: {type: code, means: dcterms:identifier}
+  trip_number:
+    type: code
+    description: The trip the unit was on.
+    means: acmeo:duringTrip
+    determines: [day, carrier]
+"""
+TRIP = "tables/transport/trip.yaml"
+TRIPS = """\
+dimension: Trip
+description: A trip of one truck.
+scd_type: 1
+natural_key: trip_number
+means: acmeo:Trip
+attributes:
+  trip_number: {type: code, means: dcterms:identifier}
+"""
+SCANNED = """
+INSERT INTO mart.fct_scan (day_key, carrier_key, scan_number, trip_number)
+VALUES (20260330, 1, 'A', 'T 1'), (20260330, 1, 'B', 'T 1'),
+       (20260331, 2, 'C', 'T 2');
+"""
+
+
+@pytest.fixture
+def scans(project: pathlib.Path) -> pathlib.Path:
+    """Add scans, each during a trip that has no table."""
+    digest = project / "meaning" / "acme.digest.json"
+    said = json.loads(digest.read_text(encoding="utf-8"))
+    said["entities"] += [
+        {
+            "iri": f"{ONT}{name}",
+            "kind": kind,
+            "status": "approved",
+            "name": {"en": label},
+            "domain": [f"{ONT}{c}" for c in domain],
+            "range": [f"{ONT}{c}" for c in reach],
+        }
+        for name, label, kind, domain, reach in (
+            ("Scan", "Scan", "class", (), ()),
+            ("Trip", "Trip", "class", (), ()),
+            ("duringTrip", "during trip", "object", ("Scan",), ("Trip",)),
+            ("drivenBy", "driven by", "object", ("Trip",), ("Carrier",)),
+        )
+    ]
+    digest.write_text(json.dumps(said), encoding="utf-8")
+    (project / SCAN).write_text(SCANS, encoding="utf-8")
+    return project
+
+
+def found(root: pathlib.Path, *codes: str) -> list[str]:
+    """List what a check finds, of these rules or of all."""
+    return [
+        f"{i.code} {i.message}"
+        for i in api.check(api.load(root)).issues
+        if i.severity != "info" and (not codes or i.code in codes)
+    ]
+
+
+def map_of(text: str, name: str) -> str:
+    """Read one triples map."""
+    own = text[text.index(f"<#{name}> a rr:TriplesMap") :]
+    return own[: own.index(" .\n")]
+
+
+def test_a_number_can_stand_for_a_thing_without_a_table(
+    scans: pathlib.Path,
+) -> None:
+    """The trip gets an address, and what its number determines."""
+    assert not found(scans)
+    text = mapping(scans)
+    row, trip = map_of(text, "Scan"), map_of(text, "Scan-trip_number")
+    at = f'rr:template "{ID}trip/{{\\"trip_number\\"}}"'
+    assert f"rr:predicate acmeo:duringTrip ;\n    rr:objectMap [ {at}" in row
+    assert "drivenBy" not in row
+    assert f"rr:subjectMap [ {at} ; rr:class acmeo:Trip ]" in trip
+    assert trip.count("rr:predicate ") == trip.count("acmeo:drivenBy") == 1
+    connection = database(scans, f"{ROWS}{SCANNED}")
+    rows = connection.execute(query_of(text, "Scan-trip_number")).fetchall()
+    connection.close()
+    assert sorted(rows) == [("T 1", "ACMR"), ("T 2", "NSEA")]
+
+
+def test_what_a_number_determines_is_checked_and_shown(
+    scans: pathlib.Path,
+) -> None:
+    made = api.generate(api.load(scans), DUCKDB).artifacts
+    connection = database(scans, f"{ROWS}{SCANNED}")
+    checks = [
+        part
+        for part in made["sql/expectations.sql"].split(";")
+        if 'every row with one "trip_number"' in part
+    ]
+    assert len(checks) == 2
+    assert not any(connection.execute(sql).fetchall() for sql in checks)
+    connection.execute("UPDATE mart.fct_scan SET day_key = 20260331")
+    connection.execute(
+        "UPDATE mart.fct_scan SET carrier_key = 2 WHERE scan_number = 'B'"
+    )
+    assert [connection.execute(sql).fetchall() for sql in checks] == [
+        [],
+        [("T 1", 2)],
+    ]
+    connection.close()
+    line = "The same in every row with one value: day_key, carrier_key."
+    assert line in made["sql/comments.sql"]
+    assert '"determines": ["day_key", "carrier_key"]' in made["python/mart.py"]
+    reference = next(t for r, t in made.items() if r.endswith("model.md"))
+    assert "each has one `day_key`, `carrier_key`" in reference
+    page = site.build(api.load(scans))["tables/scan.html"]
+    assert (
+        "Rows with the same Trip number have the same Day and Carrier. "
+        "Each number is one trip." in page
+    )
+
+
+def test_a_number_leads_to_its_row_where_there_is_one(
+    scans: pathlib.Path,
+) -> None:
+    """The address stays the same when the trips get a table."""
+    (scans / TRIP).write_text(TRIPS, encoding="utf-8")
+    assert not found(scans)
+    text = mapping(scans)
+    at = f'rr:template "{ID}trip/{{\\"trip_number\\"}}"'
+    for name in ("Trip", "Scan", "Scan-trip_number"):
+        assert at in map_of(text, name)
+    # The table alone is enough for the link, and says what it is about.
+    change(scans, SCAN, "    determines: [day, carrier]\n", "")
+    change(scans, SCAN, "{to: Carrier, means: acmeo:drivenBy}", "Carrier")
+    assert not found(scans)
+    text = mapping(scans)
+    assert at in map_of(text, "Scan")
+    assert "Scan-trip_number" not in text
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "why"),
+    [
+        (
+            "    determines: [day, carrier]\n",
+            "",
+            [
+                "V903 list it under determines: of trip_number",
+                "V906 list under determines: what all its rows share",
+            ],
+        ),
+        (
+            "[day, carrier]",
+            "[carrier, trip_number]",
+            ["P001 trip_number is this column itself"],
+        ),
+        (
+            "[day, carrier]",
+            "[carrier, dya]",
+            ["P001 dya is not a dimension or degenerate dimension"],
+        ),
+        (
+            "grain_columns: [scan_number]",
+            "grain_columns: [trip_number]",
+            ["V208 trip_number alone is the grain, so each has one row"],
+        ),
+    ],
+)
+def test_a_wrong_determines_is_said(
+    scans: pathlib.Path, old: str, new: str, why: list[str]
+) -> None:
+    change(scans, SCAN, old, new)
+    said = found(scans)
+    assert len(said) == len(why), said
+    for line, expected in zip(sorted(said), why, strict=True):
+        code, _, words = expected.partition(" ")
+        assert line.startswith(code)
+        assert words in line
+
+
+def test_a_measure_is_not_determined(scans: pathlib.Path) -> None:
+    """An amount for the whole trip on every scan is counted twice."""
+    more = "measures:\n  distance: {type: integer, unit: km, "
+    more += "additivity: additive, description: Of the trip.}\n"
+    (scans / SCAN).write_text(
+        SCANS.replace("[day, carrier]", "[carrier, distance]") + more,
+        encoding="utf-8",
+    )
+    (line,) = found(scans)
+    assert "distance is a measure" in line
+    assert "a table with one row for each trip_number" in line
+
+
+def test_a_thing_is_not_put_where_another_is(scans: pathlib.Path) -> None:
+    """A table with the trips by another key, and one with the same name."""
+    other = TRIPS.replace("trip_number", "trip_code")
+    (scans / TRIP).write_text(other, encoding="utf-8")
+    (line,) = found(scans, "V906")
+    assert "Trip has a row for each, and this is not its key" in line
+    (scans / TRIP).write_text(
+        other.replace("acmeo:Trip", "{nothing: technical}"), encoding="utf-8"
+    )
+    said = notes(mapping(scans))
+    assert "trip_number: the rows of Trip are at the addresses" in said
+
+
+def test_a_property_of_the_row_stays_the_rows(scans: pathlib.Path) -> None:
+    """What the vocabulary says of a scan is not said of its trip."""
+    digest = scans / "meaning" / "acme.digest.json"
+    text = digest.read_text(encoding="utf-8")
+    said = json.loads(text)
+    entity = next(e for e in said["entities"] if e["iri"] == f"{ONT}drivenBy")
+    entity["domain"] = [f"{ONT}Scan"]
+    digest.write_text(json.dumps(said), encoding="utf-8")
+    assert not found(scans)
+    made = mapping(scans)
+    assert "acmeo:drivenBy" in map_of(made, "Scan")
+    assert "acmeo:drivenBy" not in map_of(made, "Scan-trip_number")
+
+
+def test_a_relation_has_to_lead_to_one_kind_of_thing(
+    scans: pathlib.Path,
+) -> None:
+    digest = scans / "meaning" / "acme.digest.json"
+    text = digest.read_text(encoding="utf-8")
+    for reach, why in (
+        (["Trip", "Pallet"], "and nothing says which"),
+        ([], "doesn't say what kind of thing it leads to"),
+    ):
+        said = json.loads(text)
+        entity = next(
+            e for e in said["entities"] if e["iri"] == f"{ONT}duringTrip"
+        )
+        entity["range"] = [f"{ONT}{c}" for c in reach]
+        digest.write_text(json.dumps(said), encoding="utf-8")
+        assert any(why in line for line in found(scans, "V906"))
+
+
+def test_a_meaning_is_proposed_for_what_a_number_determines(
+    scans: pathlib.Path,
+) -> None:
+    """From the trip to the carrier: from a scan, nothing leads there."""
+    change(scans, SCAN, "{to: Carrier, means: acmeo:drivenBy}", "Carrier")
+    model = api.load(scans)
+    proposed = {s.where: s.written for s in suggest.plan(model).found}
+    assert proposed["Scan.carrier_key"] == "acmeo:drivenBy"

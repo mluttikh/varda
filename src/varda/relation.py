@@ -14,14 +14,25 @@ An end is a column of the grain that names a row of another table:
 
 The relation's domain and range say which end is which. Where both could be,
 as in what is part of what, the first in the grain comes first.
+
+A number of a fact can mean a relation too: each stop is part of the train
+service with this number. The number then stands for a thing, whose kind is
+what the relation leads to. That thing is a row of the table that has the
+number as its whole key. Or it has no table at all, and then what the number
+``determines`` says that it stands for something: a name or a remark doesn't.
+What is determined is about that thing, and not about the row.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+from .snapshot import ColumnRole
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
+
     from .bind import Pinned
     from .snapshot import Column, Model, Table
 
@@ -135,3 +146,128 @@ def _named(model: Model, column: Column) -> tuple[list[Table], str]:
 def _class(model: Model, pinned: Pinned, table: Table) -> str | None:
     iri = model.expand(table.uri) if table.uri else None
     return iri if iri and pinned.kind(iri) == "class" else None
+
+
+# ---------------------------------------------------------------------------
+# A number that stands for a thing
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Named:
+    """The thing a number of a fact stands for."""
+
+    column: Column
+    #: The kind of thing it is: a class of the vocabulary.
+    kind: str
+    #: The table with a row for each, or ``None`` when there is none.
+    table: Table | None
+
+
+def leads(model: Model, column: Column) -> tuple[str, ...]:
+    """List the kinds of thing the relation a column means leads to."""
+    pinned = model.registry.pinned
+    entity = _entity(model, column)
+    if pinned is None or entity is None or entity.get("kind") != "object":
+        return ()
+    reach = entity.get("range") or ()
+    return tuple(r for r in reach if pinned.kind(r) == "class")
+
+
+def number(model: Model, column: Column) -> Named | str | None:
+    """Say what a number stands for, or why the vocabulary can't say.
+
+    ``None`` for a column that is no such number: it is not a degenerate
+    dimension, doesn't mean a relation, or is neither the key of a table nor
+    determines anything.
+    """
+    entity = _entity(model, column)
+    pinned = model.registry.pinned
+    if (
+        pinned is None
+        or entity is None
+        or entity.get("kind") != "object"
+        or column.role != ColumnRole.DEGENERATE_DIMENSION
+        or column.enum is not None
+        or "uri" in column.type_chain
+    ):
+        return None
+    reach = leads(model, column)
+    held = [
+        (table, kind)
+        for table in _named(model, column)[0]
+        if (kind := _class(model, pinned, table))
+        and (not reach or _within(pinned, kind, reach))
+    ]
+    if len(held) > 1:
+        return f"it is the key of {' and of '.join(t.name for t, _ in held)}"
+    if held:
+        return Named(column, held[0][1], held[0][0])
+    return _tableless(model, pinned, column, reach)
+
+
+def _tableless(
+    model: Model, pinned: Pinned, column: Column, reach: tuple[str, ...]
+) -> Named | str | None:
+    """Say what a number without a table stands for, if for anything."""
+    if not column.determines:
+        return None
+    for table in model.tables:
+        if _class(model, pinned, table) in reach:
+            return (
+                f"{table.name} has a row for each, and this is not its key by "
+                "the same name and type"
+            )
+    if len(reach) == 1:
+        return Named(column, reach[0], None)
+    if reach:
+        kinds = " or ".join(pinned.label(r) for r in reach)
+        return f"the relation leads to {kinds}, and nothing says which"
+    return "the vocabulary doesn't say what kind of thing it leads to"
+
+
+def holder(
+    model: Model, column: Column, domain: Iterable[str] = ()
+) -> Named | None:
+    """Find the thing a column is about, when a number determines it.
+
+    The first number that stands for something the ``domain`` allows.
+    """
+    pinned = model.registry.pinned
+    if pinned is None:
+        return None
+    wanted = {*domain}
+    for other in column.table.columns:
+        if any(ref.target is column for ref in other.determines):
+            found = number(model, other)
+            if isinstance(found, Named) and (
+                not wanted or pinned.above(found.kind) & wanted
+            ):
+                return found
+    return None
+
+
+def owner(model: Model, column: Column) -> Named | None:
+    """Find the thing whose property a column is, if it isn't the row's.
+
+    A property that applies to the row and not to the thing stays the
+    row's, whatever determines the column.
+    """
+    if not column.uri:
+        return None
+    entity = _entity(model, column) or {}
+    return holder(model, column, entity.get("domain") or ())
+
+
+def _entity(model: Model, column: Column) -> Mapping[str, Any] | None:
+    pinned = model.registry.pinned
+    iri = model.expand(column.uri) if column.uri else None
+    found = pinned.find(iri) if pinned is not None and iri else None
+    return found[1] if found else None
+
+
+def _within(pinned: Pinned, kind: str, reach: Iterable[str]) -> bool:
+    """Say whether things of a kind can be what a relation leads to."""
+    return bool(pinned.above(kind) & {*reach}) or any(
+        kind in pinned.above(r) for r in reach
+    )
