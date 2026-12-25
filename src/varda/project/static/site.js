@@ -1,5 +1,5 @@
-// Search, the menu on a small screen, what you are reading, and the cards of
-// terms. Everything else is plain pages; the theme is in theme.js, of the kit.
+// Search, the menu on a small screen, what you are reading, what a word means,
+// and the cards of terms. Everything else is plain pages; the theme is in theme.js, of the kit.
 (() => {
   const up = document.body.dataset.up || "";
   const menu = document.querySelector(".menu");
@@ -135,6 +135,51 @@
   if (parts.length) {
     addEventListener("scroll", read, { passive: true });
     read();
+  }
+
+  // What a word means. The question mark beside it is a link to the
+  // documentation, so it works without this. Here it opens the short text
+  // below the word (assets/words.js, loaded at the first click).
+  const loaded = () => new Promise((yes, no) => {
+    if (window.VARDA_WORDS) { yes(); return; }
+    const script = document.createElement("script");
+    script.src = `${up}assets/words.js`;
+    script.onload = yes;
+    script.onerror = no;
+    document.head.append(script);
+  });
+  const explained = (ask) => {
+    const [text, formal] = window.VARDA_WORDS[ask.dataset.word];
+    const said = part("div", "explained", "");
+    said.id = `explained-${ask.dataset.word}`;
+    const more = part("a", "", "Read more");
+    Object.assign(more, { href: ask.href, target: "_blank", rel: "noopener" });
+    const line = part("p", "", formal ? `${formal} · ` : "");
+    line.append(more);
+    said.append(part("p", "", text), line);
+    // With the value in a list of names and values, and otherwise below.
+    const name = ask.closest("dt");
+    if (name) name.nextElementSibling.append(said);
+    else ask.closest("h2, p").after(said);
+    ask.setAttribute("aria-controls", said.id);
+    return said;
+  };
+  for (const ask of document.querySelectorAll("a.explain[data-word]")) {
+    let said = null;
+    ask.setAttribute("role", "button");
+    ask.setAttribute("aria-expanded", "false");
+    ask.addEventListener("click", (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      loaded().then(() => {
+        if (said) said.hidden = !said.hidden;
+        else said = explained(ask);
+        ask.setAttribute("aria-expanded", String(!said.hidden));
+      }, () => { location.href = ask.href; });
+    });
+    ask.addEventListener("keydown", (event) => {
+      if (event.key === " ") { event.preventDefault(); ask.click(); }
+    });
   }
 
   // A term's card: its status, module and definition, when someone points at

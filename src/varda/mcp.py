@@ -4,7 +4,7 @@ An assistant that writes SQL from names alone guesses: that stock may be
 summed over days, that ``shipper_key`` is the customer, what ``XD`` stands
 for. The model says all of it, and this is where an assistant can ask. It
 is a server for the Model Context Protocol (MCP), which assistants such as
-Claude Code start themselves, with two tools:
+Claude Code start themselves, with three tools:
 
 ``list_tables``
     The tables: what a row of each is, and what people call it. All of
@@ -14,6 +14,10 @@ Claude Code start themselves, with two tools:
     One table: what a row is, and for each column its meaning, its codes
     and what each stands for, its unit, whether it may be summed, and what
     it joins.
+
+``explain``
+    What a word of dimensional modeling means here, or a rule of ``varda
+    check``, with the address of the page that explains it in full.
 
 They have the names and the answers of the same tools of ``termloom mcp``,
 which serves a vocabulary and the tables bound to it. An assistant that
@@ -40,7 +44,7 @@ from difflib import get_close_matches
 from typing import TYPE_CHECKING, Any, TextIO
 
 from . import __version__, api, gen_bindings
-from .project import words
+from .project import explain, words
 from .snapshot import Additivity, SlowlyChangingType
 
 if TYPE_CHECKING:
@@ -123,6 +127,25 @@ TOOLS: list[dict[str, Any]] = [
                 "source": SOURCE,
             },
             "required": ["table"],
+        },
+    },
+    {
+        "name": "explain",
+        "description": "What a word that these tables are described with "
+        "means (grain, semi-additive, SCD type, degenerate dimension), or "
+        "what a rule of `varda check` is for (V204): a short explanation, "
+        "the formal name, and the address of the full one. When a person "
+        "asks, use this text and give the address, rather than an "
+        "explanation of your own.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "word": {
+                    "type": "string",
+                    "description": "The word or the code of a rule; all "
+                    "words without it",
+                },
+            },
         },
     },
 ]
@@ -295,6 +318,27 @@ class Answers:
             "notice": NOTICE,
         }
         return self._noted(_filled(out))
+
+    # -- explain -------------------------------------------------------------
+
+    def explain(self, word: str = "") -> dict[str, Any]:
+        """Say what a word or a rule means, in Varda's own words."""
+        if not word.strip():
+            return {
+                "words": [
+                    {"name": w.name, "formal_name": w.formal}
+                    for w in explain.words().values()
+                ]
+            }
+        found, near = explain.find(word, self.model.registry.rules)
+        if not found:
+            guess = f" Did you mean: {', '.join(near)}?" if near else ""
+            msg = (
+                f"There is no word or rule {word!r}.{guess} Without a word, "
+                "explain lists them."
+            )
+            raise ToolError(msg)
+        return {"explanations": [one.said() for one in found]}
 
     def _find(self, wanted: str) -> tuple[dict[str, Any], Table]:
         """Find a table by its name in the database, or in the model."""

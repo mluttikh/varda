@@ -4,6 +4,10 @@
 puts them on GitHub Pages, together with `bindings.json`. That gives the
 manifest a fixed address, which a vocabulary's website can read.
 
+Readers of the site don't need to know the words of a star schema. Beside words
+such as *Grain* and *Semi-additive* is a question mark. A click says what the word
+means, and *Read more* leads to [the building blocks](building-blocks.md).
+
 ## On GitHub Pages
 
 A project that `varda init` made with `--repo owner/name` is ready for it:

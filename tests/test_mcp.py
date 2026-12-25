@@ -102,7 +102,11 @@ def test_a_version_it_does_not_know_gets_its_newest(
 def test_it_lists_its_tools(logistics: mcp.Server) -> None:
     tools = rpc(logistics, message("tools/list"))[0]["result"]["tools"]
 
-    assert [t["name"] for t in tools] == ["list_tables", "get_table"]
+    assert [t["name"] for t in tools] == [
+        "list_tables",
+        "get_table",
+        "explain",
+    ]
     assert all(t["inputSchema"]["type"] == "object" for t in tools)
 
 
@@ -142,7 +146,7 @@ def test_a_mistake_of_its_own_does_not_end_it(
 @pytest.mark.parametrize(
     ("name", "given", "said"),
     [
-        ("drop_table", {}, "Tools: list_tables, get_table"),
+        ("drop_table", {}, "Tools: list_tables, get_table, explain"),
         ("get_table", {}, "table is needed"),
         ("get_table", {"table": 7}, "table is a text, and not 7"),
         ("get_table", {"tabel": "x"}, "There is no argument 'tabel'"),

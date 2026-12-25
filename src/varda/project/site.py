@@ -31,7 +31,7 @@ from varda.snapshot import (
     UnboundReason,
 )
 
-from . import words
+from . import explain, words
 
 if TYPE_CHECKING:
     from .fields import Field, Group
@@ -115,6 +115,15 @@ def _theme_switch() -> str:
     )
 
 
+#: Which word of the documentation a line of a table's facts is about.
+ASKED = {
+    "Natural key": "natural-key",
+    "SCD type": "scd-type",
+    "Grain": "grain",
+    "Goes together": "goes-with-it",
+    "Fact type": "fact-type",
+}
+
 #: How a page with a fact box beside it begins.
 PAGE = '<div class="page">\n<div class="start">\n'
 
@@ -178,9 +187,14 @@ def _prose(text: str) -> str:
 class Site:
     """The pages of one model."""
 
-    def __init__(self, model: Model, *, editor: bool = False) -> None:
+    def __init__(
+        self, model: Model, *, editor: bool = False, explains: bool = True
+    ) -> None:
         """Set out to write ``model``."""
         self.editor = editor
+        #: Whether its words have a question mark. Not beside the form, which
+        #: has them itself.
+        self.explains = explains
         # Readers see a draft too, marked as one: it is there to be discussed.
         if model.project is not None:
             model = model.project.model
@@ -223,6 +237,12 @@ class Site:
             + "\n",
             "assets/search.js": "window.VARDA_SEARCH = "
             + json.dumps(self._index(), ensure_ascii=False)
+            + ";\n",
+            "assets/words.js": "window.VARDA_WORDS = "
+            + json.dumps(
+                {k: [w.text, w.formal] for k, w in explain.words().items()},
+                ensure_ascii=False,
+            )
             + ";\n",
         }
         for table in model.tables:
@@ -477,7 +497,8 @@ class Site:
             )
         else:
             lists = _join(
-                f"<section><h2>{name}</h2>{self._cards(found)}</section>"
+                f"<section><h2>{name}{self._ask(name.lower()[:-1])}</h2>"
+                f"{self._cards(found)}</section>"
                 for name, found in self._kinds()
                 if found
             )
@@ -499,6 +520,26 @@ class Site:
             said = folder.description
         lead = f'<p class="muted">{_e(said)}</p>' if said else ""
         return f"<section><h2>{name}</h2>{lead}{self._cards(found)}</section>"
+
+    def _ask(self, place: str, asked: set[str] | None = None) -> str:
+        """Put a question mark beside a word that needs explaining.
+
+        It leads to the documentation, and with JavaScript it opens the
+        explanation on the page (``site.js``). With ``asked``, only where the
+        page has none for the word yet.
+        """
+        word = explain.words().get(place)
+        if word is None or not self.explains:
+            return ""
+        if asked is not None:
+            if place in asked:
+                return ""
+            asked.add(place)
+        return (
+            f' <a class="explain" data-word="{place}" href="{word.page}" '
+            f'title="What this means" aria-label="{_e(word.name)}: '
+            'what this means">?</a>'
+        )
 
     def _cards(self, tables: Iterable[Table], up: str = "") -> str:
         cards = _join(
@@ -621,7 +662,7 @@ can be compared by it; a number says it is used in several roles.</p>
             {c.name for c in table.columns},
         )
         return f"""{PAGE}<header class="intro sheet">
-<p class="kind">{_chip(table)}</p>
+<p class="kind">{_chip(table)}{self._ask(str(table.role or "").lower())}</p>
 <h1>{_e(words.title(table))}{draft}</h1>
 <div class="lead">{_prose(table.description)}</div>
 {also}
@@ -751,8 +792,10 @@ can be compared by it; a number says it is used in several roles.</p>
             if table.fact_type:
                 found = words.choice("fact_type", table.fact_type)
                 out.append(("Fact type", *found))
+        asked: set[str] = set()
         rows = [
-            f"<dt>{name}</dt><dd>{_e(said or more)}"
+            f"<dt>{name}{self._ask(ASKED.get(name, ''), asked)}</dt>"
+            f"<dd>{_e(said or more)}"
             + (
                 f'<span class="definition">{_e(more)}</span>'
                 if said and more
@@ -769,7 +812,9 @@ can be compared by it; a number says it is used in several roles.</p>
                 start, goal = (words.title(c) for c in linked.columns)
                 said = f"Each row links {start} to {goal}."
                 meaning += f'<span class="definition">{_e(said)}</span>'
-            rows.append(f"<dt>Meaning</dt><dd>{meaning}</dd>")
+            rows.append(
+                f"<dt>Meaning{self._ask('meaning')}</dt><dd>{meaning}</dd>"
+            )
         return f'<dl class="facts">{_join(rows)}</dl>' if rows else ""
 
     def _goes_together(self, column: Column) -> str:
@@ -945,8 +990,11 @@ can be compared by it; a number says it is used in several roles.</p>
         if not table.measures:
             return ""
         out = []
+        asked: set[str] = set()
         for column in table.measures:
             look, term, more = words.sums(column)
+            # At the first of them only: it is the same word at each.
+            ask = self._ask("additivity", asked)
             unit = (
                 f' <span class="unit">{_e(column.unit)}</span>'
                 if column.unit
@@ -956,7 +1004,7 @@ can be compared by it; a number says it is used in several roles.</p>
             out.append(
                 f'<li id="{_e(column.name)}"><h3>{_e(words.title(column))}'
                 f"{unit}</h3>{_prose(column.description)}"
-                f'<p class="sum {look}"><strong>{_e(term)}</strong> '
+                f'<p class="sum {look}"><strong>{_e(term)}</strong>{ask} '
                 f"{_e(more)}</p>"
                 + (
                     f'<p class="means">Meaning: {meaning}</p>'
@@ -967,7 +1015,7 @@ can be compared by it; a number says it is used in several roles.</p>
                 + "</li>"
             )
         return f"""<section>
-<h2>Measures</h2>
+<h2>Measures{self._ask("measures")}</h2>
 <ul class="measures">{_join(out)}</ul>
 </section>"""
 
@@ -1015,6 +1063,9 @@ can be compared by it; a number says it is used in several roles.</p>
         means = "<th>Meaning</th>" if any(meanings.values()) else ""
         links = heading == "Dimensions"
         first, second = ("Role", "Dimension") if links else ("Name", "Type")
+        place = slug(heading) if links or table.is_fact else ""
+        if links and table.is_dimension:
+            place = "referenced-dimensions"
         rows = []
         for column in found:
             name = _e(words.title(column))
@@ -1055,7 +1106,7 @@ can be compared by it; a number says it is used in several roles.</p>
                 + f"{own}</tr>"
             )
         return f"""<section>
-<h2>{heading}</h2>
+<h2>{heading}{self._ask(place)}</h2>
 <table class="columns">
 <thead><tr><th>{first}</th><th>{second}</th>{means}{extra}</tr></thead>
 <tbody>{_join(rows)}</tbody></table>
@@ -1487,7 +1538,7 @@ def place_of(column: Column) -> str | None:
 
 def preview(model: Model, shown: Table | Enumeration | Folder) -> str:
     """Write one page on its own, styles included, for the editor."""
-    pages = Site(model)
+    pages = Site(model, explains=False)
     if isinstance(shown, Table):
         body = pages.table(shown)
     elif isinstance(shown, Enumeration):
@@ -1510,9 +1561,13 @@ def _contents(body: str, taken: set[str]) -> tuple[str, str]:
         while at in taken or at in dict(parts):
             at += "-part"
         parts.append((at, found[2]))
-        return f'<section{found[1]} id="{at}">\n<h2>{found[2]}</h2>'
+        return f'<section{found[1]} id="{at}">\n<h2>{found[2]}{found[3]}</h2>'
 
-    body = re.sub(r"<section([^>]*)>\s*<h2>([^<]+)</h2>", named, body)
+    body = re.sub(
+        r"<section([^>]*)>\s*<h2>([^<]+?)((?: <a [^>]*>\?</a>)?)</h2>",
+        named,
+        body,
+    )
     parts.append(("physical-table", "Physical table"))
     if len(parts) < 3:  # noqa: PLR2004 - two need no list
         return body, ""

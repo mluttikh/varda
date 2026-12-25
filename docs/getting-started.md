@@ -156,8 +156,8 @@ ERROR P001  tables/order_line.yaml:15 quantity.additivity
 2 tables checked against 55 rules (varda 0.7.0): 2 errors, 0 warnings
 ```
 
-`--strict` also fails on warnings. `varda rules -v` lists every rule with the
-reasoning behind it.
+`--strict` also fails on warnings. `varda explain V204` says what one rule is
+for, and `varda rules -v` lists every rule with the reasoning behind it.
 
 ## Generate from it
 

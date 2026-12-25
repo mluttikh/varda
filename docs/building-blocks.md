@@ -81,6 +81,8 @@ the tutorial.
     and links. An order table in an operational database often has the customer's
     name and address too; here they are in a dimension.
 
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Fact&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
+
 ### Dimension
 
 What describes a fact: who, what, where, when. It has a row for each thing, with every column you want to filter or group by.
@@ -130,6 +132,8 @@ dimensions between marts](getting-started.md#share-dimensions-between-marts).
 
     A lookup table or master data. The difference: it is wide on purpose. Brand and
     category stay in the product table, although they repeat.
+
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Dimension&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
 
 ### Bridge
 
@@ -197,6 +201,8 @@ numbers. Store the weight, and say in the report which of the two it shows.
     A junction table for a many-to-many relation. The difference is the weight. In
     an operational database you look up the pairs; here you add up through them.
 
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Bridge&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
+
 ## What a row is
 
 ### Grain
@@ -247,6 +253,8 @@ you can't say it in one sentence, the table probably does two jobs.
     first, as a sentence. The key columns follow from it, and so do the numbers that
     may be in the table.
 
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Grain&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
+
 ### Grain columns
 
 The same grain as columns. The dimensions and numbers, such as an order number, that together identify a row. Never a measure.
@@ -294,6 +302,8 @@ have two lines for one product, and then the line number belongs in the grain.
 
     A composite primary key. The difference: a row has no number of its own that
     identifies it. With such a number a row that is loaded twice looks like two rows.
+
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Grain%20columns&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
 
 ### Fact type
 
@@ -345,6 +355,8 @@ every day, also when nothing happened.
     difference: an operational system has one order table that does all of it. Here
     each way of writing has a table of its own.
 
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Fact%20type&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
+
 ### Meaning
 
 What a row stands for, as a link to your vocabulary. Two tables that link to the same term are about the same thing.
@@ -392,6 +404,8 @@ write `means: {close: acmeo:grossWeight}` if it is only nearly that.
 
     A comment on the table. The difference: it is a link and not text, so a program
     can follow it, and it finds every table with the same meaning.
+
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Meaning&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
 
 ## Dimensions through time
 
@@ -444,6 +458,8 @@ identities](concepts.md#when-one-thing-has-two-identities).
     The business key, or often the primary key in the source. The difference: here
     it isn't the primary key, and in a dimension with versions it occurs more than
     once.
+
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Natural%20key&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
 
 ### SCD type
 
@@ -512,6 +528,8 @@ changes](concepts.md#history-what-happens-when-a-value-changes).
     the old and the new row are in the same table, and each fact links to the one of
     its time.
 
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20SCD%20type&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
+
 ## Links to dimensions
 
 ### Dimensions
@@ -561,6 +579,8 @@ one table, and link to it twice.
 
     Foreign keys. The difference: you name the role and the table, and Varda makes
     the column, its type and the constraint.
+
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Dimensions&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
 
 ### Referenced dimensions
 
@@ -613,6 +633,8 @@ shows a path through a reference, and `examples/snowflake` has all of it.
     the purpose. Normalizing protects data that people change all day. These tables
     are filled by a load and read by reports, so few joins matter more.
 
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Referenced%20dimensions&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
+
 ### Required
 
 Yes, unless you say no. Link a missing customer to a row called "unknown". A report that joins the tables then keeps the row.
@@ -655,6 +677,8 @@ the row *Unknown*; add it in your load.
 
     `NOT NULL`. The difference: instead of allowing an empty value for *not known*,
     you make a member that says so.
+
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Required&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
 
 ### Joins on
 
@@ -718,6 +742,8 @@ now](concepts.md#reporting-as-it-was-and-as-it-is-now).
     occurs once for each version, so the database can't check it, and a join on it
     alone returns several rows.
 
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Joins%20on&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
+
 ## Numbers in a fact
 
 ### Degenerate dimensions
@@ -765,6 +791,8 @@ it](#goes-with-it).
     The foreign key from an order line to its order. The difference: there is no
     order table at the other end. Its columns moved into dimensions of their own, such
     as the customer and the date.
+
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Degenerate%20dimensions&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
 
 ### Goes with it
 
@@ -824,6 +852,8 @@ number](concepts.md#what-goes-with-a-number).
     The columns that would be in an order table. The difference: there is no such
     table, so you say which columns would have been in it.
 
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Goes%20with%20it&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
+
 ### Measures
 
 The numbers you want to add up, average or compare, each with its unit. A house number is a number, but not a measure.
@@ -868,6 +898,8 @@ dimension.
 
     Numeric columns. The difference: not every number is a measure. A key, a year and a
     house number are numbers that nobody adds up.
+
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Measures&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }
 
 ### Additivity
 
@@ -932,3 +964,5 @@ Store the two numbers it is made of, and divide after adding up.
 
     Nothing. A database adds up any numeric column that you ask it to, and that is
     exactly why the model has to say it.
+
+[Not clear?](https://github.com/mluttikh/varda/issues/new?title=Not%20clear%3A%20Additivity&body=What%20did%20you%20want%20to%20know%2C%20and%20what%20was%20unclear%3F%0A%0A){ .not-clear target="_blank" rel="noopener" }

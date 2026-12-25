@@ -1,0 +1,3 @@
+/* "Not clear?" under each word of the building blocks: a question about that word, on GitHub. Quiet, as few readers need it. */
+.md-typeset a.not-clear { display: inline-block; font-size: 0.75em; color: var(--md-default-fg-color--light); text-decoration: underline; text-underline-offset: 0.2em; }
+.md-typeset a.not-clear:hover, .md-typeset a.not-clear:focus { color: var(--md-accent-fg-color); }

@@ -45,6 +45,7 @@ warning that names the first one.
 | --- | --- |
 | `list_tables` | The tables: what a row of each is, what people call it, and its description. With `query`, only the tables some words lead to: a name, another name, a term of the vocabulary in any language, or what a code means. `haulier` finds the carriers, and `cross-dock` the warehouses |
 | `get_table` | One table, by its name in the database or in the model |
+| `explain` | What a word such as *grain* or *semi-additive* means, or what a rule such as `V204` is for: Varda's own short text, the formal name, and the address of the full explanation. So an assistant doesn't have to make up its own |
 
 What `get_table` says of a table:
 
@@ -69,7 +70,7 @@ files: an assistant can't know that a measure is a daily position if its
 
 ## With a vocabulary in termloom
 
-`termloom mcp` has the same two tools, with the same names and the same words
+`termloom mcp` has the same two tools for tables, with the same names and the same words
 in the answers, for every table bound to the vocabulary. It also has the
 vocabulary itself: its terms, how they connect, and its articles. varda's
 answers go further into one mart. They have definitions, usage rules, history
@@ -90,7 +91,8 @@ each one with and without the tools, and the SQL it writes runs on made-up
 rows.
 
 The first result is from 24 December 2026: Claude Haiku 5.5, a small model, on
-31 questions, each asked three times.
+31 questions, each asked three times. It had `list_tables` and `get_table`, as
+`explain` came later.
 
 | | Right | Questions with a trap | Easy questions |
 | --- | --- | --- | --- |
