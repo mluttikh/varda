@@ -18,7 +18,7 @@ tables, columns and constraints, though some come in another order.
 longer installed by default:
 
 ```console
-$ pip install "varda[linkml]~=0.6.0"
+$ pip install "varda[linkml]~=0.7.0"
 $ varda convert mart.yaml --out my-mart
 $ varda check my-mart
 ```
