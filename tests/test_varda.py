@@ -9506,7 +9506,7 @@ def test_codes_in_two_systems_need_one_chosen(tmp_path: pathlib.Path) -> None:
     assert settings is not None
     found = bind_module.digests(settings)
     wanted = bind_module.CodeList("Mode", "acme:transport-mode")
-    with pytest.raises(bind_module.BindError, match="have codes in 2 systems"):
+    with pytest.raises(bind_module.BindError, match="as in --system acme:"):
         bind_module.resolve(found, wanted)
     customs = dataclasses.replace(wanted, system="acme:customs")
     codes = bind_module.resolve(found, customs).codes
@@ -10846,6 +10846,61 @@ def test_suggest_finds_a_term_by_a_search_only_name(
         "its name has a search-only name of the term Pallet, palet, and "
         "more: movement"
     )
+
+
+def test_suggest_finds_a_columns_term_where_there_are_no_properties(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Many vocabularies are a list of terms, with no property to propose.
+
+    A name that is the term's is that term, with the table's name before it
+    too; a name that ends with it is close. Nothing where it would say what
+    the table or the join says already, or for a word like *date*.
+    """
+    config = pinned(
+        tmp_path,
+        [
+            *(
+                _term(name)
+                for name in (
+                    "shipment", "gross-weight", "shipment-duration",
+                    "receiving-party", "party", "party-code", "date", "dock",
+                )
+            ),
+            _term("mass", searchNames={"en": ["tare"]}),
+        ],
+    )  # fmt: skip
+    party = dimension()
+    party["attributes"]["party_name"] = _attribute(role="NATURAL_KEY")
+    party["attributes"]["party_code"] = _attribute(role="NATURAL_KEY")
+    shipment = {
+        "annotations": {"varda:role": "FACT"},
+        "attributes": {
+            "party_key": _joining("DimParty"),
+            "receiving_party_key": _joining("DimParty"),
+            "gross_weight_kg": _attribute(range="decimal", role="MEASURE"),
+            "duration": _attribute(range="decimal", role="MEASURE"),
+            "tare_kg": _attribute(range="decimal", role="MEASURE"),
+            "planned_dock": _attribute(),
+            "dock_note": _attribute(),
+            "first_shipment": _attribute(),
+            "shipment_date": _attribute(),
+        },
+    }
+    classes = {"DimParty": party, "FctShipment": shipment}
+    path = _bound_schema(tmp_path, classes, ())
+    model = read(path, Registry.of(config=config))
+    plan = suggest_module.plan(model)
+    assert _proposed(plan) == {
+        "DimParty": "means: acme:party",
+        "DimParty.party_code": "means: acme:party-code",
+        "FctShipment": "means: acme:shipment",
+        "FctShipment.receiving_party_key": "means: acme:receiving-party",
+        "FctShipment.gross_weight_kg": "means: acme:gross-weight",
+        "FctShipment.duration": "means: acme:shipment-duration",
+        "FctShipment.tare_kg": "means: acme:mass",
+        "FctShipment.planned_dock": "means: {close: acme:dock}",
+    }
 
 
 def test_suggest_proposes_the_identifier_and_label_every_table_has(
