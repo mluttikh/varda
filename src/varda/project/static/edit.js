@@ -338,6 +338,7 @@
     S.findings = found.findings;
     S.suggestions = found.suggestions || {};
     S.asked = found.asked || {};
+    S.tried = found.tried || {};
     S.gaps = found.gaps || [];
     show(found);
     paint();
@@ -461,6 +462,7 @@
         if (look) badge.classList.add(look);
       }
     }
+    paintTried();
     view.querySelectorAll(".suggest").forEach((slot) => {
       const found = S.suggestions[slot.dataset.for];
       const term = found && P.terms.find((t) => t.curie === found.term);
@@ -555,6 +557,35 @@
   const mark = (level) =>
     level && level !== "optional" ? h("span", { class: `level ${level}` }, level) : null;
 
+  // What a choice does, under the help of the three where it is hard to see.
+  const TRIED = ["grain_columns", "scd_type", "additivity"];
+  const answered = new WeakMap(); // a measure's answers, over drawings
+  const trying = (slot, given) => {
+    const path = slot.dataset.tried.split(".");
+    if (path[0] === "grain_columns") return window.tryout.grain(h, given);
+    if (path[0] === "scd_type") return window.tryout.change(h, given, S.data.scd_type);
+    const details = S.data.measures.find(([name]) => name === path[1])[1];
+    // What the file says now is where the answers start, also when it changes.
+    const now = JSON.stringify(given.now);
+    if (answered.get(details)?.now !== now) answered.set(details, { now, answers: { ...given.now } });
+    return window.tryout.sum(h, given, answered.get(details).answers, (word, never) => {
+      details.additivity = word;
+      delete details.not_additive_over;
+      if (word === "semi_additive") details.not_additive_over = never.length > 1 ? never : never[0];
+      else delete details.aggregate;
+      touch();
+      draw();
+    });
+  };
+  const paintTried = () => view.querySelectorAll("[data-tried]").forEach((slot) => {
+    const given = S.tried?.[slot.dataset.tried];
+    const said = JSON.stringify([given, slot.dataset.tried === "scd_type" && S.data.scd_type]);
+    if (slot.said === said) return; // drawn already, and somebody may be in it
+    slot.said = said;
+    slot.hidden = !given;
+    slot.replaceChildren(...(given ? trying(slot, given) : []));
+  });
+
   const titled = (field) => ({ ...field, ...field.on?.[S.kind] });
   // The fields few need. A choice in them draws the form again, which would
   // close it on whoever is in it.
@@ -567,6 +598,7 @@
     const id = control.id || control.querySelector?.("input, select, textarea")?.id;
     const [ask, words] = about(`${path[0] in SECTIONS ? path[0] : ""}.${field.name || field.title}`, field);
     if (words && id) (control.id ? control : control.querySelector(`#${id}`)).setAttribute("aria-describedby", words.id);
+    if (TRIED.includes(field.name)) words.querySelector("a").before(h("div", { class: "tried", "data-tried": path.join("."), hidden: true }));
     return h("div", { class: "field", "data-path": path.join(".") },
       h("div", { class: "label" }, h(id ? "label" : "span", { for: id }, field.title), ask, mark(field.level === "none" ? "" : levelOf(path))),
       control, words);

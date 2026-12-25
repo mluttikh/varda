@@ -29,6 +29,7 @@ from . import (
     schema,
     site,
     source,
+    tryout,
     words,
 )
 from .source import Problem
@@ -443,6 +444,7 @@ class Editor:
             "findings": findings,
             "suggestions": _suggestions(project, table) if table else {},
             "asked": _requests(project, table) if table else {},
+            "tried": tryout.tried(model, plain),
             "gaps": _gaps(project, folder.path) if folder else [],
         }
 

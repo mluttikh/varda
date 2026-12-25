@@ -63,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
             self._file("site.css", site.styles().encode())
         elif url.path == "/theme.js":
             self._file("theme.js", site.theme().encode())
-        elif url.path in {"/edit.css", "/edit.js", "/palette.js"}:
+        elif url.path in {"/edit.css", "/edit.js", "/palette.js", "/tryout.js"}:
             self._file(url.path[1:], (STATIC / url.path[1:]).read_bytes())
         elif url.path == "/bindings.json":
             self._manifest()

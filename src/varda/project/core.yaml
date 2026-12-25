@@ -97,6 +97,7 @@ table:
     like: "A primary key of several columns."
     but: "Made of dimensions and numbers such as an order number. Never of something you measure."
     read: concepts.md#grain-what-one-row-is
+    open: true
   natural_key:
     title: Natural key
     for: dimension

@@ -113,10 +113,13 @@ $ varda edit
 
 This opens the project in the browser, with a form for each table. The question
 mark beside a word, or F1 in its field, explains it: what it means, what you
-[may know it as](reference/if-you-know-databases.md), and where that differs. It
-writes the same files, and changes only the
-lines you changed. The documentation site of the project is a click away. Press
-⌘K, or Ctrl+K, to find a table or a column, or to do something with it.
+[may know it as](reference/if-you-know-databases.md), and where that differs.
+For the grain, the SCD type and the additivity it also shows what your choice
+does, with your own columns and example rows.
+
+The form writes the same files, and changes only the lines you changed. The
+documentation site of the project is a click away. Press ⌘K, or Ctrl+K, to find
+a table or a column, or to do something with it.
 *Changes* lists [what differs from your last commit](table-files.md#what-you-changed-and-finding-your-way).
 
 To write the files by hand, let your editor help. In Visual Studio Code, with
