@@ -18,7 +18,7 @@ Everything reachable from either is public and versioned.
 
 from __future__ import annotations
 
-__version__ = "0.6.1"
+__version__ = "0.6.2"
 
 from . import api
 from .api import check, generate, load, write

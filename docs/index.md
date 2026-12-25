@@ -37,7 +37,7 @@ measures:
 
 ```console
 $ varda check examples/retail
-8 tables checked against 52 rules (varda 0.6.1): 0 errors, 0 warnings
+8 tables checked against 52 rules (varda 0.6.2): 0 errors, 0 warnings
 ```
 
 [Get started](getting-started.md){ .md-button .md-button--primary }
@@ -127,7 +127,7 @@ a semi-additive measure must name the dimension it can't cross.
 
 ## Status
 
-**0.6.1 — experimental.** The code is tested and the generators are
+**0.6.2 — experimental.** The code is tested and the generators are
 deterministic; what may still change is the format. No warehouse of real size
 has been modeled in Varda yet, and no third party has written an extension.
 

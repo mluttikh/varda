@@ -1,6 +1,6 @@
 # Varda — implementation specification
 
-**Version 0.6.1 · status: experimental. The format is new and may still
+**Version 0.6.2 · status: experimental. The format is new and may still
 change; 1.0 is where that stops.**
 
 This document is the brief for whoever takes Varda forward. It says what
@@ -240,6 +240,12 @@ with properties only. Our first project with real data had a vocabulary that is
 a list of terms, and got nothing for `arrival_delay`, though *Arrival delay* was
 there. It now looks at terms after properties. The same project needed two code
 lists of one term, in two code systems, and `varda bind enums` makes both.
+
+**0.6.2 — code lists follow the vocabulary.** We renamed and replaced terms on
+purpose in that same project. A code kept the old name of its term, without a
+word. Now it follows, unless somebody chose the name. A pull warns that rows
+loaded before can hold a code that went, and the assertion for a code list says
+what to do about a value that isn't in it.
 
 **0.6 — the mart as RDF.** A ninth generator, `r2rml`, writes how an RDF
 tool reads the tables as things of the vocabulary, in the W3C's R2RML. It needs
