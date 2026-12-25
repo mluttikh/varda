@@ -67,7 +67,7 @@ table files*, has the reasoning.
 | `project/` | ~11240 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**27,213 lines of source**: 18,792 of code, 3,593 of docstrings, 1,212 of
+**27,271 lines of source**: 18,792 of code, 3,593 of docstrings, 1,212 of
 comment, 3,616 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -75,7 +75,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 1,156 tests in
-17,163 lines.
+17,201 lines.
 
 ### The five seams
 

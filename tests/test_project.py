@@ -2585,6 +2585,36 @@ def test_a_list_that_differed_is_left_by_a_pull(
     assert "  AIR: {title: Air transport, means: acme:air-transport}" in text
 
 
+def test_a_code_follows_the_name_of_its_term(
+    project: pathlib.Path,
+    release: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A name that somebody chose stays, and is only told about."""
+    change(project, MODES, "title: Road,", "title: Road transport,")
+    digest = json.loads(release.read_text(encoding="utf-8"))
+    for entity in digest["entities"]:
+        if entity["iri"] in {ACME + "road-transport", ACME + "air-transport"}:
+            entity["name"] = {"en": f"New {entity['name']['en']}"}
+    release.write_text(json.dumps(digest), encoding="utf-8")
+    where = ["--model", str(project)]
+    assert cli.main(["bind", "pull", "acme", str(release), *where]) == 0
+    out = capsys.readouterr().out
+    assert "TransportModeCode: ROAD is now called New Road transport" in out
+    assert "AIR is now called" not in out
+    # The rows were loaded before the code went.
+    assert "can still hold TransportModeCode SEA: the binding" in out
+    text = (project / MODES).read_text(encoding="utf-8")
+    assert "ROAD: {title: New Road transport, means: acme:road-" in text
+    assert "AIR: {title: Air, means: acme:air-transport}" in text
+    assert cli.main(["bind", "enums", *where]) == 0
+    out = capsys.readouterr().out
+    assert "AIR is Air here, and New Air transport there" in out
+    assert "ROAD is" not in out
+    assert "have the vocabulary's codes" in out
+    assert (project / MODES).read_text(encoding="utf-8") == text
+
+
 def test_a_code_nobody_else_knows_stays(
     project: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -2759,9 +2789,17 @@ def test_retired_terms_are_followed(
         "+ means: acmeo:TransportCompany  # !",
     ]
     assert [r for r in after if after[r] != before[r]] == [CARRIER]
+    # What is left has been said, so not that there is nothing.
+    assert cli.main(["bind", "fix", str(project)]) == 0
+    out = capsys.readouterr().out
+    assert "acmeo:Party is deprecated" in out
+    assert "nothing in" not in out
     assert cli.main(["bind", "fix", str(project), "--replaced"]) == 0
     assert "means: acmeo:Shipment" in everything(project)[PARTY]
     assert cli.main(["bind", "fix", str(project), "--dry-run"]) == 0
+    capsys.readouterr()
+    assert cli.main(["bind", "fix", str(project)]) == 0
+    assert "names a retired term" in capsys.readouterr().out
 
 
 def test_a_proposal_is_written_where_it_belongs(

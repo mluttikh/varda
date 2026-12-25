@@ -309,8 +309,8 @@ What goes into the list:
 
 `varda bind enums` without a term brings every list that `means:` a term up to
 date. It adds the codes that are missing and takes away those whose term is
-retired. It leaves the names you gave them, and a code the vocabulary doesn't
-know. `varda check` says when a list and the vocabulary disagree
+retired. It leaves the names you gave them, and says where they differ from the
+vocabulary's. It also leaves a code the vocabulary doesn't know. `varda check` says when a list and the vocabulary disagree
 ([`V908`](reference/rules.md#v908)). If the vocabulary has no codes for the
 term, the list is all yours.
 
@@ -351,6 +351,12 @@ The pull changes the digest, the setting and the code lists that were up to date
 together, so the upgrade is one change to review. It doesn't touch the tables. A
 code list that differed already is left as it was, until you run
 `varda bind enums`.
+
+A code that had the name of its term gets the new name when the term does. A name
+you chose yourself stays.
+
+When a code goes from a list, rows that were loaded before can still hold it. The
+pull says so, and the binding assertions find them.
 
 A renamed term means the same as before, so its new name can be written for you:
 

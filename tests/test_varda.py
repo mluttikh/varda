@@ -8749,7 +8749,7 @@ def test_a_code_list_left_to_the_loader_is_an_assertion(
         "(1, 'a', 'ROAD'), (2, 'b', 'Road'), (3, 'c', 'Road'), (4, 'd', NULL)"
     )
     script = generate_assertions(model)
-    assert "holds a code of TransportMode" in script
+    assert "mode holds only codes of TransportMode." in script
     query = next(q for q in script.split(";") if "NOT IN" in q)
     assert con.execute(query).fetchall() == [("Road", 2)]
 

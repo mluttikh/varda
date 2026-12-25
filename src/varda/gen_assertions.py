@@ -158,9 +158,11 @@ def _outside(table: Table, schema: str, column: Column) -> str:
     return "\n".join(
         [
             (
-                f"{LABEL}{table.physical}: {column.physical} holds a code "
-                f"of {column.range}"
+                f"{LABEL}{table.physical}: {column.physical} holds only "
+                f"codes of {column.range}."
             ),
+            f"{LABEL}Each row is another value. Correct it, or add it to the",
+            f"{LABEL}list: in the vocabulary, if that is where the codes are.",
             f'SELECT {name}, count(*) AS "row_count"',
             f"FROM {qualified(schema, table.physical)}",
             f"WHERE {name} IS NOT NULL",

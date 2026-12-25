@@ -483,6 +483,15 @@ def _finish(project: Project, done: Done) -> None:
         print(f"\nwrote {', '.join(done.texts)}")
 
 
+def _loaded(done: Done) -> None:
+    """Say that a code can go from a list before it goes from the data."""
+    if done.gone:
+        print(
+            f"\nrows loaded before can still hold {', '.join(done.gone)}: the "
+            "binding assertions find them"
+        )
+
+
 def bind_enums(root: pathlib.Path, args: argparse.Namespace) -> int:
     """Bring the code lists up to date, or make one from a term."""
     if args.term is None and (args.name or args.system):
@@ -493,8 +502,12 @@ def bind_enums(root: pathlib.Path, args: argparse.Namespace) -> int:
     for line in done.said:
         print(line)
     _finish(project, done)
+    if done.named:
+        title = "other names than in the vocabulary, which you can keep"
+        print("\n  ".join([f"\n{title}:", *done.named]))
+    _loaded(done)
     if not done.texts and not done.left:
-        print("nothing to write: the code lists have what the vocabulary has")
+        print("nothing to write: the code lists have the vocabulary's codes")
     for rel in done.texts if args.term else ():
         if rel not in project.codes:
             name = reader.load(root).codes[rel].data["codes"]
@@ -543,6 +556,7 @@ def _pulled(root: pathlib.Path, pulled: pin.Pulled, done: binding.Done) -> int:
     ):
         if said:
             print("\n  ".join([f"\n{title}:", *said]))
+    _loaded(done)
     if pulled.old is not None and not (
         lines or answered or done.said or done.left
     ):
@@ -585,9 +599,9 @@ def bind_fix(root: pathlib.Path, args: argparse.Namespace) -> int:
         _finish(project, done)
         return EXIT_FAIL if wanted else EXIT_OK
     _finish(project, done)
-    if not done.said:
-        print(f"nothing in {root} names a retired term it can follow")
-    else:
+    if not done.said and not done.left:
+        print(f"nothing in {root} names a retired term")
+    if done.said:
         print(f"run `varda check {root}` to see what is left")
     return EXIT_OK
 
