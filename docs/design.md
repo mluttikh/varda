@@ -499,7 +499,7 @@ The queries join and choose the last version themselves, rather than leaving
 that to R2RML's own joins. An engine then needs only the simplest part of the
 standard, and what comes out can be read, and run, as plain SQL.
 
-## Why assistants get a server, and only two tools
+## Why assistants get a server, and so few tools
 
 `docs/model.md` is a file per model that an assistant can read, and in a small
 mart that is enough. In a large one it is a lot of text about tables nobody
@@ -511,6 +511,10 @@ servers that described one table differently would leave an assistant to work
 out which is right. So the answers start from the binding manifest, which is
 all termloom has, and a test holds them against what termloom said of the same
 one. What varda adds, only the model knows.
+
+The third tool, `explain`, is about words and not about tables. A person asks the
+assistant what *semi-additive* means as easily as they ask it for a query. The
+answer is the text the form has, with the address of the page that says more.
 
 There is no tool that runs SQL. That would need a connection, with rights on
 the data, and an assistant that has one doesn't need varda's.

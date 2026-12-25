@@ -194,6 +194,7 @@ change what `semi_additive` means. See
 | `varda bind suggest` | propose a term for what has none, each with its reason |
 | `varda bind fix` | write the new name of each term that was renamed |
 | `varda rules` | list every rule, `-v` for the reasoning |
+| `varda explain WORD` | say what a word (`grain`) or a rule (`V204`) means, and where it is explained in full |
 | `varda ext` | describe the active extensions |
 | `varda convert MODEL --out FOLDER` | turn a LinkML model of Varda 0.4 or earlier into table files; needs `pip install "varda[linkml]"` |
 

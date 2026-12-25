@@ -11,7 +11,7 @@ it can ask the project what the tables mean? Each question of
     The same, and the comments ``sql/comments.sql`` sets, as some teams stop
     there.
 ``tools``
-    The same as ``schema``, and the two tools of ``varda mcp``.
+    The same as ``schema``, and the tools of ``varda mcp``.
 
 The SQL that comes back runs on made-up rows, and its rows are compared with
 those of the right SQL. No model judges another.
@@ -169,6 +169,7 @@ class Mart:
         tools: dict[str, Callable[..., dict[str, Any]]] = {
             "list_tables": self.answers.list_tables,
             "get_table": self.answers.get_table,
+            "explain": self.answers.explain,
         }
         if name not in tools:
             msg = f"There is no tool {name!r}."

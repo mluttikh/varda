@@ -13,6 +13,7 @@ import pathlib
 import re
 import shutil
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 import duckdb
 import pytest
@@ -126,6 +127,8 @@ def test_each_word_is_explained_in_full() -> None:
             '??? note "Compared with a database"',
         ):
             assert part in text, f"{title}: {part}"
+        issue = f"title={quote(f'Not clear: {title}')}&"
+        assert issue in text.strip().splitlines()[-1], title
 
 
 def test_the_sql_of_the_page_is_what_varda_makes(made: str) -> None:

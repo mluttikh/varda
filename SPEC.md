@@ -64,20 +64,20 @@ table files*, has the reasoning.
 | `pin.py` | ~390 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it, and saying what changed between two. |
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
 | `suggest.py` | ~920 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
-| `mcp.py` | ~766 | `varda mcp`: the tables for AI assistants, over the Model Context Protocol. The two tools (`Answers`), the files read again when they change (`Server`), and the protocol. |
-| `cli.py` | ~800 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~11700 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
+| `mcp.py` | ~810 | `varda mcp`: the tables for AI assistants, over the Model Context Protocol. The three tools (`Answers`), the files read again when they change (`Server`), and the protocol. |
+| `cli.py` | ~880 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
+| `project/` | ~12100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**28,758 lines of source**: 19,900 of code, 3,789 of docstrings, 1,255 of
-comment, 3,814 blank. The prose share is deliberate and is house style —
+**29,051 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
+comment, 3,847 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,224 tests in
-18,360 lines.
+checks and the reference page are all made from it. And 1,238 tests in
+18,496 lines.
 
 ### The five seams
 
@@ -270,6 +270,18 @@ of YAML in an example project, and looks up each line of SQL in what comes out.
 A finding leads to its rule, and ten rules show a mistake and its repair, which
 are checked the same way. Grain, bridge and SCD type have a drawing: an SVG file in
 `docs/pictures/` that the page takes in, so it follows light and dark.
+
+**0.8 — the same explanation everywhere.** The form explained its words, and nobody
+else did. A reader of the site never sees the form, and an assistant that is asked
+what a grain is makes up its own answer. `project/explain.py` reads the words
+from `core.yaml` and the rules from the registry, and the site, `varda explain`
+and the MCP server's `explain` all say what it says. On the site the question
+mark is a link to the documentation, so it works without JavaScript; with it, the
+text opens in place. A word has one mark on a page, all closed. Under each word
+of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
+title. Nothing is counted or tracked.
+*`test_the_site_explains_its_words`,
+`test_a_word_is_found_by_any_of_its_names`*
 
 **0.8 — what goes with a number.** In that project a stop has the number of its
 train service, and also the service's operator and type of train. V903 rightly
@@ -498,7 +510,7 @@ the whole vocabulary, which has a search of its own.
 
 **0.6 — answers for AI assistants.** An assistant with a connection to the
 database had its names, and guessed the rest. `varda mcp` serves the tables over
-the Model Context Protocol with two tools, `list_tables` and `get_table`, which
+the Model Context Protocol with two tools, `list_tables` and `get_table` (and since 0.8 `explain`), which
 have the names and answers of termloom's. Varda's say more, since there may be
 no vocabulary server beside it: definitions, usage rules, what a type 2 history
 asks of a query, which code is a kind of which, hierarchies and example rows.

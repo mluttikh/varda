@@ -15,11 +15,12 @@ import dataclasses
 import difflib
 import pathlib
 import sys
-from typing import TYPE_CHECKING
+import textwrap
+from typing import TYPE_CHECKING, Any
 
 from . import __version__, api, bind, gen_sql, linkml, project
 from .ext import ExtensionError, Options, RuleError
-from .project import commands
+from .project import commands, explain
 from .registry import Config, Registry, installed
 from .vocabulary import TARGETS
 
@@ -441,6 +442,54 @@ def cmd_rules(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_explain(args: argparse.Namespace) -> int:
+    """Say what a word or a rule means, and where it is explained."""
+    asked = " ".join(args.word)
+    known = explain.words()
+    rules = _registry(args).rules
+    if not asked:
+        print("The words of the form:\n")
+        for word in known.values():
+            print(f"  {word.name:<22} {word.formal}")
+        print(
+            "\n`varda explain grain` says what one means, and "
+            "`varda explain V204` a rule. `varda rules` lists the rules."
+        )
+        return EXIT_OK
+    found, near = explain.find(asked, rules)
+    if not found:
+        guess = f" Did you mean: {', '.join(near)}?" if near else ""
+        print(
+            f"there is no word or rule {asked!r}.{guess} "
+            "`varda explain` lists the words",
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
+    print("\n\n".join(_explained(one) for one in found))
+    return EXIT_OK
+
+
+def _explained(one: explain.Explanation) -> str:
+    """Write one explanation out, as wide as a terminal is."""
+    parts = [f"{one.name} ({one.formal or one.severity})"]
+    # A rule says why in lines of its own, and a word in one long one.
+    parts.append(one.text if one.severity else textwrap.fill(one.text, 79))
+    if one.choices:
+        lines = (
+            textwrap.fill(
+                f"{name}: {text}",
+                79,
+                initial_indent="  ",
+                subsequent_indent="    ",
+            )
+            for name, text in one.choices.items()
+        )
+        parts.append("\n".join(lines))
+    if one.page:
+        parts.append(f"Read more: {one.page}")
+    return "\n\n".join(parts)
+
+
 def cmd_ext(args: argparse.Namespace) -> int:
     """Describe the active extensions."""
     registry = _registry(args)
@@ -586,6 +635,22 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
             "run; their tables are still emitted"
         ),
     )
+
+
+def _explain_options(sub: argparse._SubParsersAction[Any]) -> None:
+    """Describe ``varda rules`` and ``varda explain``."""
+    p_rules = sub.add_parser("rules", help="list conformance rules")
+    p_rules.add_argument("-v", "--verbose", action="store_true")
+    p_rules.set_defaults(fn=cmd_rules)
+
+    p_explain = sub.add_parser(
+        "explain",
+        help="say what a word (grain, semi-additive) or a rule (V204) means",
+    )
+    p_explain.add_argument(
+        "word", nargs="*", help="the word or the rule; all words without it"
+    )
+    p_explain.set_defaults(fn=cmd_explain)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -764,9 +829,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_suggest.set_defaults(fn=_bound(commands.bind_suggest))
 
-    p_rules = sub.add_parser("rules", help="list conformance rules")
-    p_rules.add_argument("-v", "--verbose", action="store_true")
-    p_rules.set_defaults(fn=cmd_rules)
+    _explain_options(sub)
 
     p_ext = sub.add_parser("ext", help="describe active extensions")
     p_ext.add_argument("name", nargs="?")

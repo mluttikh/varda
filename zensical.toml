@@ -15,7 +15,7 @@ repo_name = "mluttikh/varda"
 edit_uri = "edit/main/docs/"
 docs_dir = "docs"
 copyright = "varda is open source under the MIT licence."
-extra_css = ["stylesheets/varda.css", "stylesheets/pictures.css"]
+extra_css = ["stylesheets/varda.css", "stylesheets/pictures.css", "stylesheets/feedback.css"]
 
 # The addresses are from before the menu had these parts, so links keep working.
 nav = [
