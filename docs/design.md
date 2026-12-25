@@ -896,10 +896,13 @@ one people switch off.
 
 What it does not do is make claims of its own. It asserts exactly what the
 DDL can be asked not to enforce — primary keys, uniqueness, references — and
-nothing else. `NOT NULL` on an ordinary column and the width of a type are
-never dropped, so there is nothing to relocate, and asserting them anyway
-would be this file starting to say things the model did not. Both generators
-read `analysis.unique_claims` for the same reason: one claim computed in two
+nothing else. `NOT NULL` on an ordinary column is never dropped, so there is
+nothing to relocate, and asserting it anyway would be this file starting to say
+things the model did not. The length of a text is the exception, on one engine.
+DuckDB takes `VARCHAR(20)` and stores a longer text without a word, so there the
+DDL states a length that nothing holds. For DuckDB, and only there, the file has
+a query for it. It is also the one query that isn't the same on every engine,
+since they don't agree on what the function is called. Both generators read `analysis.unique_claims` for the same reason: one claim computed in two
 places is one claim that eventually disagrees with itself.
 
 ## Why expectations are a file of their own
