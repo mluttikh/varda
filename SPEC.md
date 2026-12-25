@@ -76,8 +76,8 @@ constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,220 tests in
-18,312 lines.
+checks and the reference page are all made from it. And 1,224 tests in
+18,360 lines.
 
 ### The five seams
 
@@ -268,7 +268,8 @@ statement and the SQL, with the database folded at the end. One page for every
 reader, as nobody has to say first which reader they are. A test puts each piece
 of YAML in an example project, and looks up each line of SQL in what comes out.
 A finding leads to its rule, and ten rules show a mistake and its repair, which
-are checked the same way.
+are checked the same way. Grain, bridge and SCD type have a drawing: an SVG file in
+`docs/pictures/` that the page takes in, so it follows light and dark.
 
 **0.8 — what goes with a number.** In that project a stop has the number of its
 train service, and also the service's operator and type of train. V903 rightly

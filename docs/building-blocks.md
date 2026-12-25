@@ -144,6 +144,10 @@ A customer can be in several marketing segments, and a segment has many customer
 | Van Dijk | Online buyers | 0.5 |
 | Nordlys | Online buyers | 1 |
 
+<div class="picture">
+--8<-- "docs/pictures/bridge.svg"
+</div>
+
 Van Dijk bought for 100. Multiplied by the weight, each segment gets 50, and the
 segments together give 100 again.
 
@@ -199,6 +203,10 @@ numbers. Store the weight, and say in the report which of the two it shows.
 
 What one row is, in a sentence. Everything else in the table has to fit it: a number about something bigger is counted twice.
 
+<div class="picture">
+--8<-- "docs/pictures/grain.svg"
+</div>
+
 The grain of *Sale* is *one row per product per line of a sales receipt*. So
 receipt 1001, with three products, has three rows. A receipt number alone doesn't
 tell you which row you mean; a receipt number and a product do.
@@ -209,15 +217,8 @@ into lines afterwards.
 
 **The mistake to watch for** is a number that belongs to something bigger than the
 row. The delivery of receipt 1001 costs 5.00. Write that on each of the three
-lines, and the delivery costs add up to 15.00:
-
-| Receipt | Product | Net amount | Delivery costs |
-| --- | --- | --- | --- |
-| 1001 | Tulip bulbs | 9.00 | 5.00 |
-| 1001 | Watering can | 12.50 | 5.00 |
-| 1001 | Gloves | 7.00 | 5.00 |
-
-Divide the 5.00 over the lines, or make a second fact with one row per receipt.
+lines, and the delivery costs add up to 15.00. Divide the 5.00 over the lines, or
+make a second fact with one row per receipt.
 
 **How to do it:** [Grain: what one row is](concepts.md#grain-what-one-row-is). If
 you can't say it in one sentence, the table probably does two jobs.
@@ -457,6 +458,10 @@ sales by country say?
 | 0 | keeps the Netherlands | 130 | 0 |
 | 1 | writes Belgium over it | 0 | 130 |
 | 2 | adds a row for Belgium, from June | 90 | 40 |
+
+<div class="picture">
+--8<-- "docs/pictures/scd-type.svg"
+</div>
 
 None of the three is wrong. They answer different questions.
 
