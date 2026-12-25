@@ -47,7 +47,7 @@ generates from it:
 
 ```console
 $ varda check examples/retail
-8 tables checked against 53 rules (varda 0.7.0): 0 errors, 0 warnings
+8 tables checked against 54 rules (varda 0.7.0): 0 errors, 0 warnings
 
 $ varda generate examples/retail --out out/
 wrote out/bindings.json
@@ -106,7 +106,7 @@ See [Give AI assistants the tables](https://mluttikh.github.io/varda/agents/).
 **Conformed dimensions, shared.** A mart names another project's folder under
 `shared:` and uses its dimensions as if they were its own.
 
-**Fifty-three rules** that catch the mistakes worth catching. The code says where
+**Fifty-four rules** that catch the mistakes worth catching. The code says where
 to look:
 
 | | |
@@ -120,7 +120,7 @@ to look:
 | `V602`–`V610` | hierarchies — a path of one level, a level nobody can read, a tree whose parent is no key into its own table |
 | `V704`–`V709` | measures — a decimal without its precision, a last value over two dimensions at once |
 | `V801`–`V807` | names and types — two tables with one name in the database, a column narrower than its codes, bounds in the wrong order |
-| `V901`–`V912` | the vocabulary — a term it doesn't have, a retired one, a property of another kind of thing, a code list that disagrees with it |
+| `V901`–`V913` | the vocabulary — a term it doesn't have, a retired one, a property of another kind of thing, a code list that disagrees with it |
 
 Every measure has to say its additivity, because that is where the expensive
 errors live. A structural mistake usually breaks a query. An additivity mistake

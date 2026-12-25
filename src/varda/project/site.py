@@ -20,7 +20,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from varda import bind
+from varda import bind, relation
 from varda.snapshot import (
     Column,
     Enumeration,
@@ -759,6 +759,11 @@ can be compared by it; a number says it is used in several roles.</p>
         ]
         meaning = self._meaning(table, long=True)
         if meaning:
+            linked = relation.of(self.model, table)
+            if linked is not None:
+                start, goal = (words.title(c) for c in linked.columns)
+                said = f"Each row links {start} to {goal}."
+                meaning += f'<span class="definition">{_e(said)}</span>'
             rows.append(f"<dt>Meaning</dt><dd>{meaning}</dd>")
         return f'<dl class="facts">{_join(rows)}</dl>' if rows else ""
 

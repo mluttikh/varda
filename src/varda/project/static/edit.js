@@ -734,13 +734,16 @@
 
   const fits = (path) => {
     // What a row is, is a kind of thing; what a link is, a relation; what a
-    // column holds, a property. Each list starts with those.
+    // column holds, a property. Each list starts with those. A row of a fact
+    // or bridge can be a link itself: most often of one without measures.
+    const links = S.kind === "bridge" || S.data.fact_type === "factless";
     const section = path.length > 1 ? path[0] : S.data.codes === undefined ? "table" : "codes";
     const first = { table: ["class"], codes: ["term"], values: ["term", "individual"], dimensions: ["object"] }[section]
       || ["datatype", "annotation", "property"];
     return (t) => {
       if (section === "table" && t.kind === "term" && t.classes.length) return -1; // its class says it
       if (section === "codes") return t.codes ? 2 : t.kind === "term" ? 1 : -1;
+      if (section === "table" && t.kind === "object" && S.kind !== "dimension") return links ? 2 : 0;
       return first.includes(t.kind) ? 2 : t.kind === "term" ? 1 : section === "table" ? -1 : 0;
     };
   };

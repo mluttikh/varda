@@ -7,6 +7,7 @@ mapping as an engine would, and run its queries in DuckDB.
 
 from __future__ import annotations
 
+import json
 import pathlib
 import shutil
 from typing import Any
@@ -15,8 +16,9 @@ import duckdb
 import pytest
 import yaml
 
-from varda import api, cli
+from varda import api, cli, relation
 from varda.ext import Options
+from varda.project import site
 
 EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
 MAPPING = "rdf/mart.r2rml.ttl"
@@ -412,3 +414,115 @@ def test_every_query_is_one_the_database_reads(
     read = "tsql" if dialect == "sqlserver" else dialect
     for table in ("Carrier", "Shipment", "TransportMode"):
         assert sqlglot.parse_one(query_of(text, table), read=read)
+
+
+LINK = "tables/transport/shipment_party.yaml"
+LINKS = """\
+fact: ShipmentParty
+description: A party a shipment goes to.
+fact_type: factless
+grain: one row per party per shipment
+grain_columns: [party, shipment_number]
+means: acmeo:hasConsignee
+dimensions:
+  party: Party
+  shipped_date: Date
+degenerate_dimensions:
+  shipment_number: {type: code, description: The shipment.}
+"""
+
+
+LINKED = """
+INSERT INTO mart.fct_shipment_party
+  (party_key, shipped_date_key, shipment_number)
+VALUES (1, 20260330, 'S-1'), (2, 20260330, 'S-1');
+"""
+
+
+def test_a_table_can_mean_a_relation(project: pathlib.Path) -> None:
+    """Each row is one statement, from a fact's own number to a dimension."""
+    (project / LINK).write_text(LINKS, encoding="utf-8")
+    text = mapping(project)
+    own = text[text.index("# Left out:\n# - shipped_date") :]
+    own = own[: own.index(" .\n")]
+    assert "<#ShipmentParty> a rr:TriplesMap" in own
+    assert "rr:class" not in own
+    assert own.count("rr:predicate ") == 1
+    assert f'rr:template "{ID}shipment/{{\\"shipment_number\\"}}"' in own
+    assert "no part of it" in notes(own)
+    connection = database(
+        project,
+        f"{ROWS}{LINKED}",
+    )
+    found = connection.execute(query_of(text, "ShipmentParty")).fetchall()
+    connection.close()
+    assert {frozenset(row) for row in found} == {
+        frozenset({"S-1", "P-1042"}),
+        frozenset({"S-1", "P/22 10"}),
+    }
+    made = api.generate(api.load(project), DUCKDB).artifacts
+    said = json.loads(made["bindings.json"])
+    table = next(t for t in said["tables"] if t["model"] == "ShipmentParty")
+    assert "is" not in table  # a class, for who reads the manifest
+    iri = f"{ONT}hasConsignee"
+    assert table["about"] == [{"iri": iri, "match": "exact"}]
+    line = "Each row links shipment_number to party_key by"
+    assert line in made["sql/comments.sql"]
+    page = site.build(api.load(project))["tables/shipment-party.html"]
+    assert "Each row links Shipment number to Party." in page
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "why"),
+    [
+        (
+            "grain_columns: [party, shipment_number]",
+            "grain_columns: [party]",
+            "the row's key doesn't name both",
+        ),
+        (
+            "  shipment_number: {type: code",
+            "  shipment_number: {type: integer",
+            "shipment_number: no table has it as its whole key",
+        ),
+        (
+            "party: Party",
+            "party: Date",
+            "party_key: Date doesn't say what its rows are",
+        ),
+    ],
+)
+def test_a_relation_without_two_ends_is_said(
+    project: pathlib.Path, old: str, new: str, why: str
+) -> None:
+    (project / LINK).write_text(LINKS, encoding="utf-8")
+    change(project, LINK, old, new)
+    (said,) = [
+        str(f.message)
+        for f in api.check(api.load(project)).issues
+        if f.code == "V913"
+    ]
+    assert said.startswith("acmeo:hasConsignee is a relation: it leads from")
+    assert why in said
+
+
+def test_the_first_of_the_key_comes_first_where_both_could(
+    project: pathlib.Path,
+) -> None:
+    """What is part of what: the vocabulary can't say which end is which."""
+    digest = next((project / "meaning").glob("*.json"))
+    said = json.loads(digest.read_text(encoding="utf-8"))
+    entity = next(
+        e for e in said["entities"] if e["iri"] == f"{ONT}hasConsignee"
+    )
+    entity["domain"] = entity["range"] = [f"{ONT}Party"]
+    digest.write_text(json.dumps(said), encoding="utf-8")
+    links = LINKS.replace(
+        "[party, shipment_number]", "[whole, part, shipment_number]"
+    ).replace("  party: Party", "  part: Party\n  whole: Party")
+    (project / LINK).write_text(links, encoding="utf-8")
+    model = api.load(project)
+    table = next(t for t in model.tables if t.name == "ShipmentParty")
+    found = relation.of(model, table)
+    assert found is not None
+    assert [c.name for c in found.columns] == ["whole_key", "part_key"]
