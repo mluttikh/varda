@@ -79,6 +79,7 @@
   let S = null; // the file being edited
   const stored = new WeakSet(); // entries the file already had
   const opened = new WeakSet(); // entries shown open
+  const widened = new WeakSet(); // what has its More open, a file or an entry
   let tab = "page";
   let here = location.hash; // where we are, to go back to
 
@@ -538,6 +539,12 @@
     level && level !== "optional" ? h("span", { class: `level ${level}` }, level) : null;
 
   const titled = (field) => ({ ...field, ...field.on?.[S.kind] });
+  // The fields few need. A choice in them draws the form again, which would
+  // close it on whoever is in it.
+  const further = (holder, ...inside) =>
+    h("details", { class: "more", open: widened.has(holder), ontoggle: (e) => widened[e.target.open ? "add" : "delete"](holder) },
+      h("summary", {}, "More"), ...inside);
+
   const box = (declared, path, control) => {
     const field = titled(declared);
     const id = control.id || control.querySelector?.("input, select, textarea")?.id;
@@ -622,6 +629,7 @@
     versions: (f, at) => toggles(at, P.versions.map((v) => [v, spoken(v)])),
     rows: (f, at) => rows(at),
     drills: (f, at) => drills(at),
+    keys: (f, at) => keys(at),
   };
   controls.integer = controls.decimal;
   controls["boolean or name"] = controls.boolean;
@@ -950,7 +958,7 @@
           : [nameField(pair, section), draws(short)]),
         first.map(draws),
         section === "dimensions" ? null : groups,
-        rest.length ? h("details", { class: "more" }, h("summary", {}, "More"), rest.map(draws),
+        rest.length ? further(pair[1], rest.map(draws),
           section === "dimensions" ? groups : null) : null,
         h("div", { class: "foot" }, S.data[section].length > 1 ? [["Move up", -1], ["Move down", 1]].map(([label, by]) =>
           h("button", { type: "button", class: "plain", disabled: !S.data[section][S.data[section].indexOf(pair) + by],
@@ -1037,6 +1045,20 @@
         "tree" in pair[1] ? h("p", { class: "help" }, "Change this one in the file.")
           : box({ title: "Levels, coarse to fine" }, ["hierarchies", pair[0], "path"], input(slot(pair[1], "path"), { placeholder: "country > city" })))),
       h("button", { type: "button", onclick: () => { at.set([...now, ["", { path: "" }]]); draw(); } }, "Add a hierarchy"));
+  };
+
+  const keys = (at) => {
+    const now = at.get() || [];
+    const from = S.kind === "dimension" ? ["attributes"] : ["dimensions", ownSection()];
+    const name = (pair) => ({ get: () => pair[0] && spoken(pair[0]), set: (v) => { pair[0] = snake(v); touch(); } });
+    return h("div", {},
+      now.map((pair) => h("div", { class: "field", "data-path": `alternate_keys.${pair[0]}` },
+        h("div", { class: "two" },
+          box({ title: "Name" }, ["alternate_keys", pair[0], "name"], input(name(pair), { placeholder: "By barcode" })),
+          box({ title: "Description" }, ["alternate_keys", pair[0], "description"], input(slot(pair[1], "description")))),
+        box({ title: "Columns" }, ["alternate_keys", pair[0], "columns"], chips(slot(pair[1], "columns"), from)),
+        h("button", { type: "button", class: "plain", onclick: () => { at.set(now.filter((p) => p !== pair)); draw(); } }, "Remove this key"))),
+      h("button", { type: "button", onclick: () => { at.set([...now, ["", {}]]); draw(); } }, "Add a key"));
   };
 
   // --- the form ------------------------------------------------------------
@@ -1224,7 +1246,7 @@
     if (kind === "codes") {
       return [h("section", {}, title(kind), one("description")),
         h("section", {}, one("means"), h("p", { class: "field" }, fromTerms())),
-        entries(by("values")), rest.length ? h("details", { class: "more" }, h("summary", {}, "More"), rest.map((f) => one(f.name))) : null];
+        entries(by("values")), rest.length ? further(S.data, rest.map((f) => one(f.name))) : null];
     }
     const lists = kind === "dimension" ? [own, "dimensions"] : ["dimensions", own];
     return [
@@ -1235,7 +1257,7 @@
       by("measures") && entries(by("measures")),
       P.groups.filter((g) => g.table.length).map((g) => group(g, g.table, S.data, [])),
       h("section", {}, asked.map((f) => one(f.name)), one("hierarchies"), one("examples")),
-      rest.length ? h("details", { class: "more" }, h("summary", {}, "More"), rest.map((f) => one(f.name))) : null];
+      rest.length ? further(S.data, rest.map((f) => one(f.name))) : null];
   };
 
   // A folder says for its tables what they would otherwise each repeat.

@@ -1433,10 +1433,18 @@ def _unique_keys(
     versions = [
         n for n in _versions(data) if n in {"valid_from", "version_number"}
     ][:1]
+    # A fact names its dimensions as the file does, as in its grain.
+    links = {} if table.is_dimension else data.get("dimensions") or {}
     found: list[tuple[str, list[str], str]] = [
         (
             name,
-            [*_listed(details.get("columns")), *versions],
+            [
+                *(
+                    link_column(c) if c in links else c
+                    for c in _listed(details.get("columns"))
+                ),
+                *versions,
+            ],
             str(details.get("description") or ""),
         )
         for name, details in _section(data, "alternate_keys", "columns").items()

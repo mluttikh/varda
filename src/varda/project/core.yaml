@@ -123,9 +123,11 @@ table:
     help: A key that stays the same across the type 2 versions of a member.
   alternate_keys:
     title: Alternate keys
-    for: dimension
+    for: [dimension, fact]
     type: keys
     help: For members that several sources identify, each by a key of its own. Used instead of a natural key.
+    on:
+      fact: {help: What else tells the rows apart, beside the grain. Each is a combination of dimensions and degenerate dimensions.}
   version_columns:
     title: Version columns
     for: dimension

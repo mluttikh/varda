@@ -153,36 +153,47 @@ def p003(model: Model) -> Iterator[Finding]:
 
 @RULES.rule("P101", "warning", "Example rows differ where they must")
 def p101(model: Model) -> Iterator[Finding]:
-    """Flag two example rows with one natural key, or the same grain.
+    """Flag two example rows with the same key, or the same grain.
 
     One of the two is wrong, the rows or the grain, and a wrong grain found
     here is one no loaded table has to be rebuilt for.
     """
     for project, rel, data in _with_examples(model):
-        kind = fields.kind_of(data)
-        unique = data.get(
-            "natural_key" if kind == "dimension" else "grain_columns"
-        )
-        names = unique if isinstance(unique, list) else [unique]
-        seen: dict[tuple[str, ...], int] = {}
-        for i, row in enumerate(data["examples"]):
-            values = [row.get(n) for n in names]
-            if None in values:
-                continue
-            found = tuple(map(str, values))
-            if found in seen and data.get("scd_type") != fields.VERSIONED:
-                same = " and ".join(str(n) for n in names)
-                what = (
-                    "the natural key"
-                    if kind == "dimension"
-                    else "all of the grain; what else tells them apart?"
-                )
-                yield Finding(
-                    place(project, rel, ("examples", str(i))),
-                    f"example rows {seen[found] + 1} and {i + 1} have the "
-                    f"same {same}, which is {what}",
-                )
-            seen.setdefault(found, i)
+        if data.get("scd_type") == fields.VERSIONED:
+            continue  # each version of a member has its keys again
+        for names, what in _row_keys(data):
+            seen: dict[tuple[str, ...], int] = {}
+            for i, row in enumerate(data["examples"]):
+                values = [row.get(n) for n in names]
+                if None in values:
+                    continue
+                found = tuple(map(str, values))
+                if found in seen:
+                    yield Finding(
+                        place(project, rel, ("examples", str(i))),
+                        f"example rows {seen[found] + 1} and {i + 1} have the "
+                        f"same {' and '.join(names)}, which is {what}",
+                    )
+                seen.setdefault(found, i)
+
+
+def _row_keys(data: Mapping[str, Any]) -> Iterator[tuple[list[str], str]]:
+    """List what tells the rows of a table apart, and how a message says so."""
+    main, what = (
+        "grain_columns",
+        "all of the grain; what else tells them apart?",
+    )
+    if fields.kind_of(data) == "dimension":
+        main, what = "natural_key", "the natural key"
+    keys = data.get("alternate_keys")
+    named = [(data.get(main), what)]
+    for name, key in keys.items() if isinstance(keys, Mapping) else ():
+        columns = key.get("columns") if isinstance(key, Mapping) else key
+        named.append((columns, f"the alternate key {name}"))
+    for columns, said in named:
+        if columns:
+            listed = columns if isinstance(columns, list) else [columns]
+            yield list(map(str, listed)), said
 
 
 @RULES.rule("P102", "warning", "Example values fit their columns")

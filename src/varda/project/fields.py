@@ -49,6 +49,7 @@ SHORT = {
     "attributes": "type",
     "measures": "type",
     "hierarchies": "path",
+    "alternate_keys": "columns",
     "values": "title",
 }
 #: How much a field is asked for: a gap is an error, a warning, or nothing.
@@ -706,6 +707,12 @@ def _is_list(
         yield Problem(path, "write a list, as in [one, two]")
 
 
+def _as_list(value: Any) -> list[Any]:
+    if value in (None, ""):
+        return []
+    return value if isinstance(value, list) else [value]
+
+
 def _is_columns(
     value: Any, declared: Field, path: Path, names: Names, table: Any
 ) -> Iterator[Problem]:
@@ -718,6 +725,16 @@ def _is_columns(
     elif declared.name == "not_additive_over":
         allowed = [str(k) for k in table.get("dimensions") or {}]
         what = "dimension"
+    elif declared.name == "alternate_keys":
+        # A fact's. What a row measures doesn't say which row it is (V204).
+        own = columns_in(table)
+        allowed = [
+            str(k)
+            for section in ("dimensions", own)
+            for k in table.get(section) or {}
+        ]
+        what = f"dimension or {own[:-1].replace('_', ' ')}"
+    article = "an" if what == "attribute" else "a"
     seen: set[str] = set()
     for name in map(str, listed):
         if name in seen:
@@ -725,7 +742,7 @@ def _is_columns(
         elif name not in allowed:
             yield Problem(
                 path,
-                f"{name} is not a {what} of this table"
+                f"{name} is not {article} {what} of this table"
                 f"{closest(name, allowed) or '; add it first'}",
             )
         seen.add(name)
@@ -928,11 +945,23 @@ def _is_named_keys(
     if not isinstance(value, Mapping):
         yield Problem(path, "name each key, and list its columns")
         return
-    columns = Field("natural_key", "Natural key")
+    said = "natural_key" if kind_of(table) == "dimension" else declared.name
+    columns = Field(said, declared.title)
+    whole = set(map(str, _as_list(table.get("grain_columns"))))
     for _, at, details in _entries(value, path, "columns"):
         yield from _unknown(details, ("columns", "description"), at, "on a key")
-        listed = details.get("columns") or []
+        listed = _as_list(details.get("columns"))
+        if not listed:
+            yield Problem(at, "list the columns that tell the rows apart")
+            continue
         yield from _is_columns(listed, columns, at, names, table)
+        if whole and whole <= set(map(str, listed)):
+            yield Problem(
+                at,
+                "this holds every column of the grain, which tells the rows "
+                "apart already; name the other columns that do",
+                severity="warning",
+            )
 
 
 def _is_versions(

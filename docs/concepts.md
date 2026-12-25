@@ -339,6 +339,28 @@ filled in. For type 2, Varda adds the version to each of them.
     another are the *same* product. That is a decision the ETL makes, and Varda
     has no column for where it landed.
 
+### A fact with a second key
+
+A fact's own key is its grain. Often something else tells its rows apart too:
+the source numbers each line, and a carrier also uses each tracking number only
+once. Write that as an alternate key, beside the grain:
+
+```yaml
+fact: Shipment
+grain: one row per shipment
+grain_columns: [shipment_number]
+alternate_keys:
+  by_carrier:
+    columns: [carrier, tracking_number]
+    description: A carrier uses a number once.
+```
+
+The columns are dimensions and degenerate dimensions, as in the grain. Varda
+makes a unique key of it, or a query in `sql/assertions.sql` when the database
+doesn't check, and the page of the table shows it. A row where one of the columns
+is empty isn't compared with any other, so make them `required` if every row has
+them.
+
 ## Hierarchies: how a dimension is drilled
 
 `hierarchies` names the paths people drill down, from coarse to fine:

@@ -340,7 +340,9 @@ class _Converter:
         made: dict[str, Any] = {}
         natural = [_word(c.name) for c in table.natural_keys]
         alternate = self._alternates(table, natural)
-        self.alternates = {c for _, cols, _ in alternate for c in cols}
+        # On a dimension these make a column a natural key.
+        named = alternate if table.is_dimension else []
+        self.alternates = {c for _, cols, _ in named for c in cols}
         if alternate:
             out["alternate_keys"] = {
                 key: _slim({"columns": cols, "description": said}, "columns")
@@ -389,17 +391,27 @@ class _Converter:
         grain = {c.name for c in table.grain_columns}
         for key in table.unique_keys:
             columns = [c for c in key.columns if c.role not in _VERSION_NAMES]
-            names = [_word(c.name) for c in columns]
+            names = [
+                _word(c.name) if table.is_dimension else self._short(c)
+                for c in columns
+            ]
             allowed = {ColumnRole.NATURAL_KEY, ColumnRole.ATTRIBUTE}
+            if table.is_fact:
+                allowed = {
+                    ColumnRole.FOREIGN_KEY,
+                    ColumnRole.DEGENERATE_DIMENSION,
+                }
             if {c.name for c in key.columns} == grain:
                 continue
-            if table.is_dimension and all(c.role in allowed for c in columns):
+            can = table.is_dimension or table.is_fact
+            if can and all(c.role in allowed for c in columns):
                 out.append((_word(key.name), names, key.description))
                 continue
             listed = ", ".join(c.name for c in key.columns)
             self.left.append(
                 f"left behind: the unique key {key.name} of {table} "
-                f"({listed}); only a dimension's attributes can be one"
+                f"({listed}); only a dimension's attributes can be one, or "
+                "a fact's dimensions and degenerate dimensions"
             )
         if len(natural) == 1 and [names for _, names, _ in out] == [natural]:
             return []
