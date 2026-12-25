@@ -157,7 +157,10 @@ What it looks at:
   table's class to that one. When two fit, as *has shipper* and *has consignee*
   both lead to a party, the one with the role's name.
 - **Names**, read as words, without a unit at the end. A name with more in it,
-  as *total* gross weight, is close.
+  as *total* gross weight, is close. A column gets a property first, and
+  otherwise a term. So a vocabulary that is only a list of terms works too:
+  `gross_weight_kg` is the term *Gross weight*, and `duration` in the table
+  `Shipment` is *Shipment duration*.
 - **What every table has**: its natural key is the identifier
   (`dcterms:identifier`), a `…_name` the label (`rdfs:label`), and a
   `…_description` the description (`dcterms:description`).
@@ -299,6 +302,8 @@ What goes into the list:
   replaced one.
 - **One code system per list.** When the terms have codes in several systems,
   your own and a customs authority's for example, choose one with `--system`.
+  For the codes in the other system, make a second list of the same term:
+  `varda bind enums acme:transport-mode --system acme:customs --name CustomsMode`.
 
 `--name` gives the list another name than the term's.
 

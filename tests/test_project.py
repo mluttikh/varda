@@ -2675,6 +2675,46 @@ def test_codes_from_another_system_are_asked_for(
     assert list(files.read(project / MODES).data["values"]) == ["4"]
 
 
+def test_a_term_has_a_code_list_for_each_system(
+    project: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The codes of the warehouse, say, and those of customs."""
+    coded(project, "4", system=f"{ACME}customs")
+    where = ["--model", str(project)]
+    new = ["bind", "enums", "acme:transport-mode", *where]
+    before = (project / MODES).read_text(encoding="utf-8")
+    assert cli.main([*new, "--name", "CustomsMode"]) == 1
+    assert "add --system" in capsys.readouterr().err
+    customs = [*new, "--system", "acme:customs"]
+    assert cli.main(customs) == 1  # the other list has the term's name
+    assert "give another name with --name" in capsys.readouterr().err
+    assert cli.main([*customs, "--name", "CustomsMode"]) == 0
+    made = files.read(project / "codes" / "customs_mode.yaml").data
+    assert list(made["values"]) == ["4"]
+    assert (project / MODES).read_text(encoding="utf-8") == before
+    assert not [x for x in said(project) if "V908" in x]
+    # Each is kept up to date on its own.
+    capsys.readouterr()
+    assert cli.main(["bind", "enums", *where]) == 0
+    assert cli.main(customs) == 0
+    assert capsys.readouterr().out.count("nothing to write") == 2
+    assert cli.main(new) == 1
+    assert "(CustomsMode, TransportModeCode)" in capsys.readouterr().err
+    assert cli.main([*customs, "--name", "Another"]) == 1
+    assert "CustomsMode is the code list of" in capsys.readouterr().err
+
+
+def test_a_list_without_a_term_is_offered_for_it(
+    project: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = (project / MODES).read_text(encoding="utf-8")
+    text = re.sub(r"^means: .*\n", "", text, flags=re.MULTILINE)
+    (project / MODES).write_text(text, encoding="utf-8")
+    new = ["bind", "enums", "acme:transport-mode", "--model", str(project)]
+    assert cli.main(new) == 1
+    assert "with --name TransportModeCode" in capsys.readouterr().err
+
+
 def test_the_codes_of_a_group_keep_its_order(project: pathlib.Path) -> None:
     path = project / "meaning" / "acme.digest.json"
     digest = json.loads(path.read_text(encoding="utf-8"))

@@ -647,6 +647,13 @@ class Pinned:
                 held.add(str(one["code"]))
         return out
 
+    def held_system(self, iri: str, codes: AbstractSet[str]) -> str | None:
+        """Tell which code system these codes of a term are in, if any."""
+        known = self.codes_of(iri)
+        if len(known) == 1:
+            return next(iter(known)) or None
+        return self.code_system(iri, codes)
+
     def code_system(self, iri: str, codes: AbstractSet[str]) -> str | None:
         """Tell which code system a list of a term is in, by its codes.
 
@@ -921,15 +928,15 @@ def _system(
             raise BindError(msg)
         return system
     if len(by_system) > 1:
+        named = sorted(digest.curie(s) for s in by_system if s)
         names = ", ".join(
-            digest.curie(s) if s else "(no system)"
-            for s in sorted(by_system, key=str)
+            [*named, *(["no system"] if None in by_system else [])]
         )
         msg = (
             f"{wanted.name}: the terms {_where(digest, wanted.term)} "
             f"{wanted.term} have codes in "
-            f"{len(by_system)} systems ({names}); say which, as in "
-            f'{wanted.name} = {{ term = "{wanted.term}", system = "…" }}'
+            f"{len(by_system)} systems ({names}); choose one, as in "
+            f"--system {named[0]}"
         )
         raise BindError(msg)
     return next(iter(by_system), None)

@@ -373,6 +373,8 @@ class Proposer:
         self.index = Index(pinned)
         #: Each table's class: the one it binds, or the one proposed for it.
         self.classes: dict[str, tuple[str, bool]] = {}
+        #: Each table's term, where it is about one and not a class.
+        self.terms: dict[str, str] = {}
 
     def suggestion(
         self,
@@ -518,8 +520,90 @@ class Proposer:
         """Propose what a column holds."""
         cls = self.classes.get(table.name)
         if column.role == ColumnRole.FOREIGN_KEY:
-            return self.foreign_key(table, column, cls)
-        return self.by_name(table, column, cls) or self.standard(table, column)
+            return self.foreign_key(table, column, cls) or self.term_by_name(
+                table, column
+            )
+        named = self.by_name(table, column, cls)
+        if named is not None and not named.close:
+            return named
+        return (
+            self.term_by_name(table, column)
+            or named
+            or self.standard(table, column)
+            or self.close_term(table, column)
+        )
+
+    def says_no_more(
+        self, table: Table | None, name: tuple[str, ...], term: Entity
+    ) -> bool:
+        """Say whether a column's term is what a table is about already."""
+        if table is None:
+            return False
+        about = self.terms.get(table.name)
+        cls = self.classes.get(table.name)
+        return (
+            name == _subject(table)
+            or term.iri == about
+            or (cls is not None and cls[0] in term.raw.get("classes", []))
+        )
+
+    def term_by_name(self, table: Table, column: Column) -> Suggestion | None:
+        """Propose the term a column's name is.
+
+        A vocabulary need not have properties: many start as a list of terms,
+        and *arrival delay* says as much there. Not the term that the table is
+        about, or the one a foreign key joins: *carrier* there says no more
+        than the join does. A column of codes is bound through its codes.
+        """
+        if column.enum is not None:
+            return None
+        name = _column_words(column)
+        names = [name]
+        bare = _strip(name, _subject(table))
+        if bare != name and not (len(bare) == 1 and bare[0] in GENERIC):
+            names.append(bare)
+        whole = (*_subject(table), *name)  # duration, of a disruption
+        if bare == name:
+            names.append(whole)
+        joined = column.references.target if column.references else None
+        for n in names:
+            term = one(self.index.named(n, ["term"]))
+            if term is None or any(
+                self.says_no_more(t, n, term) for t in (table, joined)
+            ):
+                continue
+            said = " ".join(n)
+            lead = "its name, after the table's," if n is whole else "its name"
+            why = (
+                f"{lead} is a search-only name of the term {term.name}: "
+                if n in term.search_only
+                else f"{lead} is the term's: "
+            )
+            return self.suggestion(
+                table, column, term, f"{why}{said}{term.note}"
+            )
+        return None
+
+    def close_term(self, table: Table, column: Column) -> Suggestion | None:
+        """Propose the term a column's name ends with: *planned arrival*."""
+        if column.enum is not None:
+            return None
+        name = _column_words(column)
+        found = self.close(name, ["term"])
+        if found is None or self.says_no_more(table, found[1], found[0]):
+            return None
+        entity, part = found
+        whose = (
+            f"a search-only name of the term {entity.name}"
+            if part in entity.search_only
+            else "the term's"
+        )
+        extra = " ".join(w for w in name if w not in part)
+        why = (
+            f"its name has {whose}, {' '.join(part)}, and more: "
+            f"{extra}{entity.note}"
+        )
+        return self.suggestion(table, column, entity, why, close=True)
 
     def foreign_key(
         self, table: Table, column: Column, cls: tuple[str, bool] | None
@@ -627,7 +711,8 @@ class Proposer:
         name = _column_words(column)
         bare = _strip(name, _subject(table))
         own = bare != name or len(name) == 1
-        if column.role == ColumnRole.NATURAL_KEY:
+        named = own and bare == ("name",)
+        if column.role == ColumnRole.NATURAL_KEY and not named:
             iri, why = (
                 IDENTIFIER,
                 "the table's natural key: what identifies a row",
@@ -641,7 +726,10 @@ class Proposer:
                 IDENTIFIER,
                 f"the {' '.join(_subject(table))}'s own {bare[-1]}",
             )
-        elif column.role == ColumnRole.ATTRIBUTE and own and bare == ("name",):
+        elif named and column.role in (
+            ColumnRole.ATTRIBUTE,
+            ColumnRole.NATURAL_KEY,
+        ):
             iri, why = LABEL, f"the {' '.join(_subject(table))}'s name"
         elif (
             column.role == ColumnRole.ATTRIBUTE
@@ -667,27 +755,23 @@ class Proposer:
 
     def code_lists(self) -> list[CodeList]:
         """Find the enums whose values are the codes below one term."""
-        lists: dict[str, set[str]] = {}
+        lists: dict[tuple[str, str], set[str]] = {}  # by term and code system
         for entity in self.index.entities.values():
             if entity.kind != "term":
                 continue
-            codes: set[str] = set()
             for below in self.index.pinned.below(entity.iri):
                 found = self.index.entities.get(below)  # live: drafts too
-                if found is not None:
-                    codes |= {
-                        str(n["code"]) for n in found.raw.get("notations", [])
-                    }
-            if codes:
-                lists[entity.iri] = codes
+                for n in found.raw.get("notations", []) if found else ():
+                    key = (entity.iri, n.get("system") or "")
+                    lists.setdefault(key, set()).add(str(n["code"]))
         out = []
         for enum, column in bind.code_lists(self.model):
             if enum.uri is not None or any(v.meaning for v in enum.values):
                 continue
             values = {v.text for v in enum.values}
             fits = [
-                (len(c), iri)
-                for iri, c in lists.items()
+                (len(c), *key)
+                for key, c in lists.items()
                 if len(values) > 1 and values <= c
             ]
             if not fits:
@@ -695,12 +779,11 @@ class Proposer:
             fits.sort()
             if len(fits) > 1 and fits[0][0] == fits[1][0]:
                 continue  # two lists fit as well: the data team decides
-            iri = fits[0][1]
+            n, iri, _ = fits[0]
             entity = self.index.entities[iri]
             shown = ", ".join(sorted(values)[:SHOWN_VALUES]) + (
                 ", …" if len(values) > SHOWN_VALUES else ""
             )
-            n = len(lists[iri])
             why = (
                 f"its values ({shown}) are codes of the terms below "
                 f"{entity.label}"
@@ -744,12 +827,25 @@ class Proposer:
 
     # -- all -----------------------------------------------------------------
 
-    def plan(self) -> Plan:
-        """Propose for every table and column asked, tables first."""
+    def bound(self) -> None:
+        """Note what each table that means something is about."""
         for table in self.model.tables:
             iri = self.model.expand(table.uri) if table.uri else None
             if iri:
                 self.classes[table.name] = (iri, False)
+                if self.index.pinned.kind(iri) == "term":
+                    self.terms[table.name] = iri
+
+    def about(self, proposal: Suggestion) -> None:
+        """Note what a table is about, once that is proposed."""
+        if self.index.pinned.kind(proposal.iri) == "class":
+            self.classes[proposal.table] = (proposal.iri, True)
+        elif not proposal.close:
+            self.terms[proposal.table] = proposal.iri
+
+    def plan(self) -> Plan:
+        """Propose for every table and column asked, tables first."""
+        self.bound()
         tables = [
             t
             for t in self.model.tables
@@ -765,8 +861,7 @@ class Proposer:
                 left.append(table.name)
                 continue
             found.append(proposal)
-            if self.index.pinned.kind(proposal.iri) == "class":
-                self.classes[table.name] = (proposal.iri, True)
+            self.about(proposal)
         for column in (c for t in tables for c in t.columns if _asked(c)):
             proposal = self.column(column.table, column)
             if proposal is not None:

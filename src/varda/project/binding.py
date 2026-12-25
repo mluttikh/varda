@@ -321,26 +321,70 @@ def _meaning(
     return details
 
 
+def _codes_in(data: Mapping[str, Any]) -> set[str]:
+    held = data.get("values")
+    return set(held) if isinstance(held, Mapping) else set()
+
+
+_File = tuple[str, str, dict[str, Any]]
+
+
+def _lists_of(project: Project, iri: str, system: str | None) -> list[_File]:
+    """Find the code lists of a term: all, or those in one code system."""
+    pinned = _pinned(project)
+    asked = project.model.expand(system) if system else None
+    return [
+        (rel, doc.text, doc.data)
+        for rel, doc in project.codes.items()
+        if _term_of(project, doc.data) == iri
+        and (
+            asked is None
+            or pinned.held_system(iri, _codes_in(doc.data)) in {None, asked}
+        )
+    ]
+
+
+def _only(
+    lists: Sequence[_File], curie: str, name: str | None, systems: int
+) -> _File:
+    """Give the one code list of a term, or say what to choose.
+
+    A term has one list for each code system: a second list of the same
+    codes would only drift away from the first.
+    """
+    rel, _, data = lists[0]
+    if name is not None:
+        msg = f"{data['codes']} is the code list of {curie} already, in {rel}"
+        if systems > len(lists):
+            msg += "; for its codes in another code system, add --system"
+        raise BindError(msg)
+    if len(lists) > 1:
+        names = ", ".join(str(one["codes"]) for _, _, one in lists)
+        msg = (
+            f"{curie} has {len(lists)} code lists ({names}); choose one with "
+            "--name"
+        )
+        raise BindError(msg)
+    return lists[0]
+
+
 def _listed(
     project: Project, term: str, name: str | None, system: str | None
-) -> tuple[str, str, dict[str, Any]]:
+) -> _File:
     """Find the code list for a term, or start one: its file, text and data."""
     pinned = _pinned(project)
     iri = project.model.expand(term) or term
     curie = pinned.curie(iri)
     wanted = bind.CodeList(name or term, curie, system)
     for rel, doc in project.codes.items():
-        label = str(doc.data.get("codes"))
-        if name == label:
+        if name == str(doc.data.get("codes")):
             if doc.data.get("means") and _term_of(project, doc.data) != iri:
-                msg = f"{label} means another term; change {rel} first"
+                msg = f"{name} means another term; change {rel} first"
                 raise BindError(msg)
             return rel, doc.text, {**doc.data, "means": curie}
-        if _term_of(project, doc.data) == iri:
-            if name is not None:
-                msg = f"{label} is the code list of {curie} already, in {rel}"
-                raise BindError(msg)
-            return rel, doc.text, doc.data
+    lists = _lists_of(project, iri, system)
+    if lists:
+        return _only(lists, curie, name, len(pinned.codes_of(iri)))
     found = bind.resolve(pinned.digests, wanted)
     name = name or bind.enum_name(found.title)
     if name is None:
@@ -350,6 +394,11 @@ def _listed(
         changes.free(project, "", "codes", name)
     except changes.ChangeError as exc:
         msg = f"{exc}; give another name with --name"
+        if any(
+            doc.data.get("codes") == name and not doc.data.get("means")
+            for doc in project.codes.values()
+        ):
+            msg += f", or add the terms to that list with --name {name}"
         raise BindError(msg) from None
     rel = f"codes/{reader.snake(name)}.yaml"
     if (project.root / rel).exists():
