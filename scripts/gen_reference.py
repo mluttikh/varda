@@ -18,6 +18,7 @@ one tool's extension API.
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
 import pathlib
 import subprocess
@@ -242,6 +243,62 @@ def fields_page() -> str:
     return "\n".join(out)
 
 
+#: Where each word is met, in the order somebody making a table meets them.
+MET = {
+    "kind": "The kinds of table",
+    "table": "On a table",
+    "link": "On a referenced dimension",
+    "column": "On a degenerate dimension",
+    "measure": "On a measure",
+}
+
+
+def _more(one: Mapping[str, str]) -> str:
+    """Link a word to where the documentation says more about it."""
+    return f"[{one['title']}](../{one['read']})"
+
+
+def databases_page() -> str:
+    """Build the page for somebody who knows tables, keys and SQL."""
+    parts = {"kind": fields.kinds(), **fields.core()}
+    matter = [
+        _more(dataclasses.asdict(one))
+        for declared in parts.values()
+        for one in declared.values()
+        if one.open
+    ]
+    out = [
+        "# If you know databases",
+        "",
+        (
+            "You know tables, keys and SQL. Most words of dimensional "
+            "modeling are close to something you know, and each differs from "
+            "it in one way that matters. The form of `varda edit` says the "
+            "same behind each question mark."
+        ),
+        "",
+        (
+            "Some choices are worth the most of your time: "
+            f"{', '.join(matter[:-1])} and {matter[-1]}. A wrong one is easy "
+            "to miss, and costly to change later."
+        ),
+        "",
+    ]
+    for part, declared in parts.items():
+        rows = []
+        for one in declared.values():
+            told = dataclasses.asdict(one)
+            for said in (told, *({**told, **o} for o in one.on.values())):
+                if said["like"] and (said is told or said["like"] != one.like):
+                    cells = _more(said), said["like"], said["but"]
+                    rows.append(f"| {' | '.join(map(_cell, cells))} |")
+        if rows:
+            out += [f"## {MET[part]}", ""]
+            out += ["| In Varda | You may know it as | The difference |"]
+            out += ["| --- | --- | --- |", *rows, ""]
+    return "\n".join([*out, "[See every field](fields.md)"])
+
+
 def rules_page() -> str:
     """Build the conformance-rule reference."""
     found = Registry.of(checks.EXTENSION, *installed(Config()))
@@ -352,6 +409,7 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     for filename, builder in (
         ("fields.md", fields_page),
+        ("if-you-know-databases.md", databases_page),
         ("rules.md", rules_page),
         ("cli.md", cli_page),
     ):

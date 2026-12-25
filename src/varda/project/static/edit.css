@@ -85,6 +85,12 @@ ul.changed { margin: 12px 0; }
 .level.missing { padding: 0 6px; border-radius: var(--radius-sm); background: var(--soft); }
 .level.required.missing { background: var(--warn-soft); color: var(--warn); }
 .help { color: var(--muted); font-size: var(--text-sm); margin-bottom: 6px; max-width: 65ch; }
+.about { margin: 6px 0 0; }
+.about > p { margin: 0; }
+.about dl { margin: 6px 0 0; }
+.about dt { font-weight: 600; color: var(--ink); }
+.about dd { margin: 0 0 4px; }
+.head + .about, .kind + .about { margin: 0 0 12px; }
 .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
 .options label { display: flex; gap: 8px; align-items: baseline; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--card); font-size: var(--text-base); cursor: pointer; }
 .options label > span { min-width: 0; }

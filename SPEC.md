@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~11400 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**28,391 lines of source**: 19,646 of code, 3,750 of docstrings, 1,242 of
-comment, 3,753 blank. The prose share is deliberate and is house style —
+**28,419 lines of source**: 19,664 of code, 3,752 of docstrings, 1,245 of
+comment, 3,758 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,193 tests in
-17,969 lines.
+checks and the reference page are all made from it. And 1,196 tests in
+18,028 lines.
 
 ### The five seams
 
@@ -1401,7 +1401,8 @@ python scripts/gen_reference.py   # again after changing the code
 zensical serve                    # http://localhost:8000
 ```
 
-`docs/reference/` — fields, rules, command line — is generated from the
+`docs/reference/` — fields, rules, command line, and the words of the form
+beside those of a database — is generated from the
 package by `scripts/gen_reference.py` and git-ignored. It is a script rather
 than a plugin of the site generator, so moving from Material for MkDocs to
 Zensical changed no page. The setup is `zensical.toml`; its menu and theme are

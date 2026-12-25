@@ -434,7 +434,8 @@ def test_every_page_is_in_the_menu() -> None:
     named = set(re.findall(r"'([\w/-]+\.md)'", str(setup["project"]["nav"])))
     docs = ROOT / "docs"
     pages = {p.relative_to(docs).as_posix() for p in docs.rglob("*.md")}
-    made = {f"reference/{name}.md" for name in ("fields", "rules", "cli")}
+    names = ("fields", "if-you-know-databases", "rules", "cli")
+    made = {f"reference/{name}.md" for name in names}
     assert named == pages | made
 
 

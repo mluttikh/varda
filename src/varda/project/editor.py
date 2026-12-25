@@ -205,6 +205,7 @@ class Editor:
                 part: [_field(f) for f in found.values()]
                 for part, found in core.items()
             },
+            "kinds": {n: _field(f) for n, f in fields.kinds().items()},
             "groups": [
                 {
                     "name": g.name,

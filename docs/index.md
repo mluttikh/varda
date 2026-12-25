@@ -41,6 +41,7 @@ $ varda check examples/retail
 ```
 
 [Get started](getting-started.md){ .md-button .md-button--primary }
+[If you know databases](reference/if-you-know-databases.md){ .md-button }
 [See every field](reference/fields.md){ .md-button }
 
 ## Two ways to write it
