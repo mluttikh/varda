@@ -90,6 +90,14 @@ A decimal measure without digits gets [`V707`](reference/rules.md#v707), because
 the database would choose them for you: DuckDB stores a price of 0.123456 in a
 bare `NUMERIC` as 0.123, and says nothing.
 
+### The length of a text
+
+`text(60)` is a text of at most 60 characters. PostgreSQL, Snowflake and SQL
+Server refuse a longer one. DuckDB doesn't: it stores the text whole, and you
+find out when you move the data to another database. With `--dialect duckdb`,
+`sql/assertions.sql` therefore has a query for each text with a length, which
+returns the values that are too long.
+
 ### Bounds
 
 `minimum` and `maximum` say the lowest and the highest value a number may have.

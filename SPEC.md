@@ -68,15 +68,15 @@ table files*, has the reasoning.
 | `project/` | ~11400 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**27,522 lines of source**: 19,014 of code, 3,637 of docstrings, 1,219 of
-comment, 3,652 blank. The prose share is deliberate and is house style —
+**27,573 lines of source**: 19,049 of code, 3,646 of docstrings, 1,223 of
+comment, 3,655 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,165 tests in
-17,439 lines.
+checks and the reference page are all made from it. And 1,166 tests in
+17,471 lines.
 
 ### The five seams
 
@@ -271,6 +271,13 @@ example rows against every key, of a dimension too. The form has a control for
 alternate keys, which it left to the file before; and a choice under *More* no
 longer closes *More*. `varda convert` keeps the unique keys of a fact.
 *`test_a_fact_can_have_a_second_key`*
+
+**0.7 — a text that is too long.** The width of a type was left out of
+`assertions.sql`, as no level drops it. DuckDB does, on its own: it accepts
+`VARCHAR(20)` and stores a longer text. So `Dialect` says how an engine that
+does that measures a text, and for DuckDB the file has a query for each text
+with a length. The other engines' files are as they were.
+*`test_a_text_that_duckdb_lets_through_is_too_long`*
 
 **0.6 — the mart as RDF.** A ninth generator, `r2rml`, writes how an RDF
 tool reads the tables as things of the vocabulary, in the W3C's R2RML. It needs

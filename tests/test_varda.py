@@ -4539,6 +4539,38 @@ def test_every_check_of_an_empty_mart_returns_no_row() -> None:
     }
 
 
+def test_a_text_that_duckdb_lets_through_is_too_long(
+    tmp_path: pathlib.Path,
+) -> None:
+    """DuckDB reads the length of a `VARCHAR` and stores any text.
+
+    Counted in characters, and a null has no length. The other engines hold
+    the length themselves, so for them the file says nothing of it; nor of a
+    text without a length, or a column of codes.
+    """
+    table = dimension()
+    table["attributes"].update(
+        {
+            "town": _attribute(),
+            "note": _attribute(),
+        }
+    )
+    table["attributes"]["town"]["annotations"]["varda:max_length"] = 4
+    model = build(tmp_path, {"DimPlace": table})
+    for engine in ("postgres", "snowflake", "sqlserver", "of my own"):
+        made = generate_assertions(model, dialect_name=engine)
+        assert "characters" not in made, engine
+    checks = generate_assertions(model, dialect_name="duckdb")
+    assert checks.count(" characters\n") == 1
+    con = duckdb.connect()
+    con.execute(generate_sql(model, "mart", "duckdb"))
+    insert = "INSERT INTO mart.dim_place (d_key, d_id, town) VALUES (?, ?, ?)"
+    for key, town in enumerate(("Mörs", None, "Emmen", "Emmen", "Ede"), 1):
+        con.execute(insert, [key, str(key), town])
+    query = checks.split("has at most 4 characters\n")[1].split(";")[0]
+    assert con.execute(query).fetchall() == [("Emmen", 5, 2)]
+
+
 def test_the_assertions_read_nulls_the_way_the_constraint_does(
     tmp_path: pathlib.Path,
 ) -> None:

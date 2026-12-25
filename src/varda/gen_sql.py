@@ -112,6 +112,10 @@ class Dialect:
     #: Whether a code list can be a type of its own, `CREATE TYPE … AS
     #: ENUM`. Where it cannot, `--enums native` stores it as `check` does.
     native_enums: bool = False
+    #: How long a text is, given `{name}`, in an engine whose `VARCHAR(20)`
+    #: takes a longer one all the same. Empty where the type holds what it
+    #: says, and `assertions.sql` has nothing to add.
+    text_length: str = ""
 
     def type_of(self, rng: str) -> str | None:
         """Give this dialect's name for a range, or ``None`` if it has none."""
@@ -124,8 +128,11 @@ DIALECTS: dict[str, Dialect] = {
     # claim being made and a reader should be able to see it.
     "postgres": Dialect("postgres", native_enums=True),
     # Accepts every spelling in the base table, `DOUBLE PRECISION` and `UUID`
-    # included, and is the engine the test suite executes against.
-    "duckdb": Dialect("duckdb", native_enums=True),
+    # included, and is the engine the test suite executes against. It reads
+    # the length of a `VARCHAR` and forgets it: every text is stored whole.
+    "duckdb": Dialect(
+        "duckdb", native_enums=True, text_length="length({name})"
+    ),
     # Also accepts the base table. `UUID` is a real type here as of its
     # general availability, so a key that arrives as one stays 16 bytes
     # rather than becoming a 36-character string.
