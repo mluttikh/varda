@@ -37,7 +37,7 @@ request and [publishes the website](publishing.md).
 ```console
 $ varda check
 
-0 tables checked against 52 rules (varda 0.6.1): 0 errors, 0 warnings
+0 tables checked against 52 rules (varda 0.6.2): 0 errors, 0 warnings
 $ varda serve
 ```
 
@@ -133,7 +133,7 @@ a type or a field of your own.
 
 ```console
 $ varda check
-2 tables checked against 52 rules (varda 0.6.1): 0 errors, 0 warnings
+2 tables checked against 52 rules (varda 0.6.2): 0 errors, 0 warnings
 ```
 
 Make a mistake, such as `addditive` for the additivity of `quantity` and
@@ -147,7 +147,7 @@ ERROR P001  tables/order_line.yaml:5 grain_columns
 ERROR P001  tables/order_line.yaml:15 quantity.additivity
         addditive is not a choice here; did you mean additive?
 
-2 tables checked against 52 rules (varda 0.6.1): 2 errors, 0 warnings
+2 tables checked against 52 rules (varda 0.6.2): 2 errors, 0 warnings
 ```
 
 `--strict` also fails on warnings. `varda rules -v` lists every rule with the
