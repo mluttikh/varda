@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 226" role="img" aria-label="Van Dijk bought for 100. Multiplied by the weight 0.5, Gardeners get 50 and Online buyers get 50, together 100. Without the weight both get 100, together 200, which is wrong.">
+  <rect class="area" x="1" y="54" width="96" height="52" rx="8"/>
+  <text class="name mid" x="49" y="76">Van Dijk</text>
+  <text class="mid" x="49" y="95">100</text>
+  <path class="line" d="M97 74C140 74 140 32 180 32M97 86C140 86 140 128 180 128"/>
+  <text class="note mid" x="122" y="42">× 0.5</text>
+  <text class="note mid" x="122" y="128">× 0.5</text>
+  <rect class="area in" x="180" y="10" width="179" height="44" rx="8"/>
+  <text class="name" x="194" y="37">Gardeners</text>
+  <text class="end" x="345" y="37">50</text>
+  <rect class="area in" x="180" y="106" width="179" height="44" rx="8"/>
+  <text class="name" x="194" y="133">Online buyers</text>
+  <text class="end" x="345" y="133">50</text>
+  <text x="2" y="186">With the weight</text>
+  <text class="end good" x="345" y="186">50 + 50 = 100</text>
+  <path class="line thin" d="M1 198H359"/>
+  <text x="2" y="218">Without it</text>
+  <text class="end bad" x="345" y="218">100 + 100 = 200</text>
+</svg>

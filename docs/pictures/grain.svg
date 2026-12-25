@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 218" role="img" aria-label="Receipt 1001 has three products and one delivery of 5.00. In the table it becomes three rows. With the delivery on each row, the delivery costs add up to 15.00.">
+  <text class="name" x="2" y="16">Receipt 1001</text>
+  <path class="area" d="M1 28H141V186L129 178L117 186L105 178L94 186L82 178L71 186L59 178L48 186L36 178L24 186L12 178L1 186Z"/>
+  <text x="12" y="53">Tulip bulbs</text>
+  <text x="12" y="85">Watering can</text>
+  <text x="12" y="117">Gloves</text>
+  <path class="line thin" d="M12 134H130"/>
+  <text x="12" y="157">Delivery</text>
+  <text class="end" x="130" y="157">5.00</text>
+  <path class="line" d="M141 48H186M141 80H186M141 112H186"/>
+  <text class="name" x="188" y="16">Rows of Sale</text>
+  <rect class="area in" x="186" y="34" width="173" height="28" rx="4"/>
+  <text x="196" y="53">Tulip bulbs</text>
+  <text class="end" x="349" y="53">5.00</text>
+  <rect class="area in" x="186" y="66" width="173" height="28" rx="4"/>
+  <text x="196" y="85">Watering can</text>
+  <text class="end" x="349" y="85">5.00</text>
+  <rect class="area in" x="186" y="98" width="173" height="28" rx="4"/>
+  <text x="196" y="117">Gloves</text>
+  <text class="end" x="349" y="117">5.00</text>
+  <path class="line thin" d="M186 138H359"/>
+  <text x="196" y="157">Delivery</text>
+  <text class="end bad" x="349" y="157">15.00</text>
+  <text class="note" x="2" y="212">Three rows, so the delivery counts three times.</text>
+</svg>

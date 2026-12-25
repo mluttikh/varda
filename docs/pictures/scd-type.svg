@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 216" role="img" aria-label="A customer moves in June, and buys in March and in July. Type 0 keeps the Netherlands for both sales. Type 1 has Belgium for both. Type 2 has the Netherlands for the sale in March, and Belgium for the one in July.">
+  <text class="note mid" x="116" y="14">March: buys</text>
+  <text class="mid" x="116" y="32">90</text>
+  <text class="note mid" x="292" y="14">July: buys</text>
+  <text class="mid" x="292" y="32">40</text>
+  <text class="note mid" x="206" y="32">June: moves</text>
+  <text class="name" x="2" y="73">Type 0</text>
+  <rect class="area in" x="60" y="52" width="299" height="34" rx="6"/>
+  <text class="mid" x="206" y="74">Netherlands</text>
+  <text class="name" x="2" y="123">Type 1</text>
+  <rect class="area other" x="60" y="102" width="299" height="34" rx="6"/>
+  <text class="mid" x="206" y="124">Belgium</text>
+  <text class="name" x="2" y="173">Type 2</text>
+  <rect class="area in" x="60" y="152" width="144" height="34" rx="6"/>
+  <text x="70" y="174">NL</text>
+  <rect class="area other" x="208" y="152" width="151" height="34" rx="6"/>
+  <text class="end" x="349" y="174">BE</text>
+  <path class="line dashed" d="M206 38V50M206 88V100M206 138V150"/>
+  <circle class="dot" cx="116" cy="69" r="6"/>
+  <circle class="dot" cx="292" cy="69" r="6"/>
+  <circle class="dot" cx="116" cy="119" r="6"/>
+  <circle class="dot" cx="292" cy="119" r="6"/>
+  <circle class="dot" cx="116" cy="169" r="6"/>
+  <circle class="dot" cx="292" cy="169" r="6"/>
+  <text class="note" x="60" y="210">Each dot is a sale, with the country it gets.</text>
+</svg>
