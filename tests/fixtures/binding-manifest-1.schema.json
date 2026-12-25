@@ -37,6 +37,44 @@
           "type": "string",
           "description": "The version of the data package this manifest is of."
         },
+        "license": {
+          "type": "object",
+          "required": [
+            "title"
+          ],
+          "description": "The license others may use the data under. Since varda 0.7.",
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "Its name, such as CC BY 4.0."
+            },
+            "url": {
+              "type": "string",
+              "description": "Its address."
+            }
+          }
+        },
+        "sources": {
+          "type": "array",
+          "description": "Where the data comes from, such as an open data set that asks for credit. Since varda 0.7.",
+          "items": {
+            "type": "object",
+            "required": [
+              "title"
+            ],
+            "description": "One of them.",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Its name."
+              },
+              "url": {
+                "type": "string",
+                "description": "Its address."
+              }
+            }
+          }
+        },
         "engine": {
           "type": "string",
           "description": "The database it is built for: postgres, duckdb, snowflake, sqlserver."
@@ -52,6 +90,16 @@
         "site": {
           "type": "string",
           "description": "Its website for people, ending in /. The page of a table or column starts there."
+        },
+        "links": {
+          "type": "object",
+          "description": "How to open something in the editor on its website, by link relation (RFC 6861). Each is a URI template (RFC 6570), relative to site. Only when the website has an editor. Since varda 0.6.",
+          "properties": {
+            "edit-form": {
+              "type": "string",
+              "description": "Opens a table or column. Its variable: place, its name as in this file, such as mart.dim_party.country_code."
+            }
+          }
         },
         "producer": {
           "type": "string",

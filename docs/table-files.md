@@ -72,6 +72,7 @@ it is what the editor completes from.
 | Setting | What it is for |
 |---|---|
 | `name`, `title`, `description`, `version` | What the model is called. Only `name` is needed |
+| `license`, `sources` | [What others may do with the data, and where it comes from](publishing.md#give-the-license-and-the-source) |
 | `iri` | What identifies the model outside this folder |
 | `site` | [Where its documentation site is published](binding.md#link-to-your-site), so that the vocabulary's website can link to each table |
 | `web_editor` | `true` puts [the editor on that site](publishing.md#let-people-propose-changes-on-the-site) too, so that anybody can propose a change. With `sign_in:` below it, [people sign in to GitHub without a token](publishing.md#sign-in-without-a-token) |

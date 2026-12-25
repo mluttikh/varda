@@ -447,6 +447,11 @@ class Digest:
     links: Mapping[str, Any] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    #: The license its texts may be used under, as the file has it
+    #: (``license``, since termloom 0.15).
+    license: Mapping[str, Any] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     @classmethod
     def load(cls, name: str, path: pathlib.Path) -> Digest:
@@ -508,6 +513,7 @@ class Digest:
                 r for r in raw.get("requests") or [] if isinstance(r, dict)
             ),
             links=MappingProxyType(dict(ontology.get("links") or {})),
+            license=MappingProxyType(dict(ontology.get("license") or {})),
         )
 
     def thing(self, iri: str) -> Mapping[str, Any] | None:
