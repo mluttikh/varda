@@ -445,7 +445,13 @@
       // one that says how much it is asked for.
       const level = finding.missing && place.dataset.path === finding.path.join(".") && place.querySelector(".level");
       if (level) level.classList.add("missing");
-      else place.append(h("p", { class: `finding ${look}` }, finding.message));
+      else {
+        // Above the help, so that it stays beside the field it is about.
+        const words = place.matches(".field") && place.querySelector(":scope > .about");
+        const said = h("p", { class: `finding ${look}` }, finding.message);
+        if (words) words.before(said);
+        else place.append(said);
+      }
       place.closest("details.more:not([open])")?.setAttribute("open", "");
       const card = place.closest(".entry");
       if (card && finding.severity !== "info") {
@@ -512,16 +518,27 @@
 
   // The label is the term a modeler knows. What it means is one click away,
   // and stays open for whoever wants to read along.
+  // The help of a choice that matters is open until somebody closes it, which
+  // is kept as its key with a "!".
+  const DOCS = "https://mluttikh.github.io/varda/";
   const explained = new Set(recall("help", []));
-  const about = (key, title, text) => {
-    if (!text) return [null, null];
-    const words = h("p", { class: "help", id: `h${++ids}`, hidden: !explained.has(key) }, text);
+  const about = (key, { title, help, like, but, read, open }) => {
+    if (!help) return [null, null];
+    const shown = explained.has(key) || Boolean(open && !explained.has(`!${key}`));
+    const words = h("div", { class: "help about", id: `h${++ids}`, hidden: !shown, "data-help": key }, h("p", {}, help),
+      like ? h("dl", {}, h("dt", {}, "You may know it as"), h("dd", {}, like), h("dt", {}, "The difference"), h("dd", {}, but)) : null,
+      read ? h("a", { href: DOCS + read.replace(/\.md\b/, "/"), target: "_blank", rel: "noopener" }, "Read more") : null);
     // Tab goes from field to field; F1 in a field does what the button does.
     const ask = h("button", { type: "button", class: "ask", tabindex: -1, title: "Explain (F1)", "aria-label": `What is ${title}?`, "aria-controls": words.id,
-      "aria-expanded": String(explained.has(key)), onclick: () => {
-        words.hidden = !words.hidden;
-        ask.setAttribute("aria-expanded", String(!words.hidden));
-        explained[words.hidden ? "delete" : "add"](key);
+      "aria-expanded": String(shown), onclick: () => {
+        const hide = !words.hidden;
+        // Each measure has the same fields, so the same help.
+        view.querySelectorAll(`[data-help="${CSS.escape(key)}"]`).forEach((same) => {
+          same.hidden = hide;
+          view.querySelector(`[aria-controls="${same.id}"]`).setAttribute("aria-expanded", String(!hide));
+        });
+        explained.delete(hide ? key : `!${key}`);
+        explained.add(hide ? `!${key}` : key);
         remember("help", [...explained]);
       } }, "?");
     return [ask, words];
@@ -548,11 +565,11 @@
   const box = (declared, path, control) => {
     const field = titled(declared);
     const id = control.id || control.querySelector?.("input, select, textarea")?.id;
-    const [ask, words] = about(`${path[0] in SECTIONS ? path[0] : ""}.${field.name || field.title}`, field.title, field.help);
+    const [ask, words] = about(`${path[0] in SECTIONS ? path[0] : ""}.${field.name || field.title}`, field);
     if (words && id) (control.id ? control : control.querySelector(`#${id}`)).setAttribute("aria-describedby", words.id);
     return h("div", { class: "field", "data-path": path.join(".") },
       h("div", { class: "label" }, h(id ? "label" : "span", { for: id }, field.title), ask, mark(field.level === "none" ? "" : levelOf(path))),
-      words, control);
+      control, words);
   };
 
   const slot = (holder, key) => ({
@@ -989,16 +1006,16 @@
 
   const ADD = { dimensions: "Add a dimension", degenerate_dimensions: "Add a degenerate dimension", attributes: "Add an attribute",
     measures: "Add a measure", values: "Add a code" };
-  const headed = (key, title, help, level) => {
-    const [ask, words] = about(key, title, help);
-    return [h("div", { class: "head" }, h("h2", {}, title), ask, mark(level)), words];
+  const headed = (key, field, level) => {
+    const [ask, words] = about(key, field);
+    return [h("div", { class: "head" }, h("h2", {}, field.title), ask, mark(level)), words];
   };
   const entries = (declared) => {
     const section = declared.name;
     const field = titled(declared);
     const now = S.data[section] || [];
     return h("section", { "data-path": section },
-      headed(section, field.title, field.help, levelOf([section])),
+      headed(section, field, levelOf([section])),
       now.length ? h("div", { class: "entries", ...droppable(section) }, now.map((pair) => entry(pair, section))) : null,
       h("button", { type: "button", onclick: () => {
         const pair = ["", {}];
@@ -1023,7 +1040,7 @@
     if (path.length && !inFolder) return h("div", { class: "field" }, drawn);
     return h("section", { "data-path": [...path, g.name].join(".") },
       inFolder ? h("h3", {}, g.title)
-        : headed(g.name, g.title, `${g.help} This project chose these fields itself, in fields/${g.name}.yaml.`.trim()), drawn);
+        : headed(g.name, { title: g.title, help: `${g.help} This project chose these fields itself, in fields/${g.name}.yaml.`.trim() }), drawn);
   };
 
   const scalar = (text) => {
@@ -1348,10 +1365,13 @@
     const at = row?.closest("section") || active.closest?.(".form [data-path]");
     const nth = row ? [...at.querySelectorAll(".entry")].indexOf(row) : -1;
     const focus = at ? [...(row || at).querySelectorAll(CONTROLS)].indexOf(active) : -1;
+    const [ask, words] = about("kind", P.kinds[S.kind] || {});
+    ask?.removeAttribute("tabindex"); // no field to press F1 in
+    ask?.setAttribute("title", "Explain");
     const form = h("div", { class: `form ${S.kind}` },
-      h("p", { class: "kind" }, S.kind !== "requirements" && h("span", { class: `badge ${S.kind}` }, KIND_NAMES[S.kind]),
+      h("p", { class: "kind" }, S.kind !== "requirements" && h("span", { class: `badge ${S.kind}` }, KIND_NAMES[S.kind]), ask,
         S.data.draft && h("span", { class: "badge wanted" }, "Draft"),
-        S.file && h("code", {}, S.file), actions()),
+        S.file && h("code", {}, S.file), actions()), words,
       { rename: renaming, delete: deleting }[S.asking]?.() || null,
       { folder, requirements: policy }[S.kind]?.() || table());
     const old = view.querySelector(".form");

@@ -162,6 +162,25 @@ class Field:
     show: str = ""
     #: Whether it may hold several values.
     many: bool = False
+    #: What somebody who knows databases may know it as, where that likeness
+    #: ends, and the page of the documentation that says more.
+    like: str = ""
+    but: str = ""
+    read: str = ""
+    #: Whether the form shows the help until somebody closes it.
+    open: bool = False
+
+    def explained(self) -> str:
+        """Say all of the help in one text, for where there is no form."""
+        said = self.help or self.title
+        if self.example:
+            said = f"{said} For example: {self.example}"
+        if self.like:
+            said = (
+                f"{said}\n\nYou may know it as: {self.like}"
+                f"\n\nThe difference: {self.but}"
+            )
+        return said
 
     def values(self, raw: Any) -> list[Any]:
         """List what is written here, however many that is, without the ``@``.
@@ -216,17 +235,30 @@ def _field(name: str, raw: Mapping[str, Any]) -> Field:
         on=raw.get("on") or {},
         show=str(raw.get("show") or ""),
         many=raw.get("many") is True,
+        like=str(raw.get("like") or ""),
+        but=str(raw.get("but") or ""),
+        read=str(raw.get("read") or ""),
+        open=raw.get("open") is True,
     )
 
 
 @functools.cache
-def core() -> dict[str, dict[str, Field]]:
-    """Read varda's own fields, by what they are on."""
+def _core() -> dict[str, dict[str, Field]]:
     data = source.read(CORE).data
     return {
         part: {name: _field(name, raw) for name, raw in fields.items()}
         for part, fields in data.items()
     }
+
+
+def core() -> dict[str, dict[str, Field]]:
+    """Read varda's own fields, by what they are on."""
+    return {p: found for p, found in _core().items() if p != "kind"}
+
+
+def kinds() -> dict[str, Field]:
+    """Read what each kind of table is, explained as the fields are."""
+    return _core()["kind"]
 
 
 def given(ext: Extension) -> Group:

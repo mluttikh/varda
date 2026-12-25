@@ -182,15 +182,10 @@ class _Builder:
     def _table(self) -> dict[str, Any]:
         core = fields.core()["table"]
         out = self._fields(core, "table")
-        heads = {
-            "dimension": "The context of a fact: who, what, where, when.",
-            "fact": "The measurements or events of a business process.",
-            "bridge": "A many-to-many relation between dimensions.",
-        }
         out["properties"] = {
             **{
-                kind: {"type": "string", "description": text}
-                for kind, text in heads.items()
+                kind: {"type": "string", "description": found.explained()}
+                for kind, found in fields.kinds().items()
             },
             **out["properties"],
         }
@@ -406,10 +401,10 @@ class _Builder:
         return out
 
     def _field(self, declared: Field) -> dict[str, Any]:
-        said = declared.help or declared.title
-        if declared.example:
-            said = f"{said} For example: {declared.example}"
-        return {"description": said, **self._shape(declared)}
+        return {
+            "description": declared.explained(),
+            **self._shape(declared),
+        }
 
     def _shape(self, declared: Field) -> dict[str, Any]:
         if declared.many:
