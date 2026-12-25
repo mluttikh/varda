@@ -648,6 +648,15 @@ def test_what_a_number_determines_is_checked_and_shown(
         [("T 1", 2)],
     ]
     connection.close()
+    said = json.loads(made["bindings.json"])
+    table = next(t for t in said["tables"] if t["model"] == "Scan")
+    of = {c["name"]: c.get("of") for c in table["columns"]}
+    assert of.pop("carrier_key") == {
+        "column": "trip_number",
+        "is": f"{ONT}Trip",
+    }
+    # The day means nothing yet, so there is nothing to be about.
+    assert not any(of.values())
     line = "The same in every row with one value: day_key, carrier_key."
     assert line in made["sql/comments.sql"]
     assert '"determines": ["day_key", "carrier_key"]' in made["python/mart.py"]

@@ -335,7 +335,16 @@
         },
         "is": {
           "type": "string",
-          "description": "The property it is (slot_uri): its values are that property's values for the row's thing, or for a foreign key the things it links to."
+          "description": "The property it is (slot_uri): its values are that property's values for the row's thing, or for a foreign key the things it links to. With of, for that thing instead of the row's."
+        },
+        "of": {
+          "type": "object",
+          "required": ["column", "is"],
+          "description": "What the column is about, when that isn't the row: the thing that a number in another column of the row stands for, and that has no table of its own or another one. The train service in a table of stops, whose operator is the same in each of its stops. Since varda 0.8.",
+          "properties": {
+            "column": {"type": "string", "description": "The column with the number."},
+            "is": {"type": "string", "description": "The class of the thing."}
+          }
         },
         "about": {
           "type": "array",

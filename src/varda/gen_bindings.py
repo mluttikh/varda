@@ -299,6 +299,7 @@ def _column(
         "joins": place.dotted(joined.table) if joined else None,
         "on": joined.key.physical if joined else None,
         "is": _iri(model, column.uri),
+        "of": _of(model, column),
         "about": _about(model, column.mappings),
         "codes": column.enum.name if column.enum else None,
         "unit": column.unit,
@@ -315,6 +316,18 @@ def _column(
         ),
         "unbound": _reason(column.unbound),
     }
+
+
+def _of(model: Model, column: Column) -> dict[str, str] | None:
+    """Say what a column is about, when that isn't the row.
+
+    The train service whose operator is in each of its stops: what the
+    number in another column stands for.
+    """
+    thing = relation.owner(model, column)
+    if thing is None:
+        return None
+    return {"column": thing.column.physical, "is": thing.kind}
 
 
 def _lists(model: Model) -> list[tuple[Enumeration, Column]]:

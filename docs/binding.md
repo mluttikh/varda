@@ -111,6 +111,9 @@ degenerate_dimensions:
 Varda [checks in the rows](concepts.md#what-goes-with-a-number) that what you list
 is the same. In the RDF, each service becomes a thing of its own.
 
+The [file for the vocabulary](#publish-what-the-model-means) says it too, in `of`
+at each of those columns. termloom reads that since 0.17.
+
 If the services do have a table, with this number as its whole key by the same name
 and type, then the number names a row of it. `determines:` isn't needed for that.
 
