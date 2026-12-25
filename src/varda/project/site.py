@@ -35,7 +35,7 @@ from . import words
 
 if TYPE_CHECKING:
     from .fields import Field, Group
-    from .reader import Folder
+    from .reader import Credit, Folder
 
 STATIC = pathlib.Path(__file__).parent / "static"
 #: A copy of termloom's design kit: its colours, shared parts and icons.
@@ -151,6 +151,14 @@ def build(model: Model, *, editor: bool = False) -> dict[str, str]:
     With an ``editor`` beside it (:mod:`.web`), its pages lead there.
     """
     return Site(model, editor=editor).files()
+
+
+def _credit(said: Credit, rel: str = "") -> str:
+    """Write a license or a source, as a link when it has an address."""
+    if not said.url:
+        return _e(said.title)
+    how = f' rel="{rel}"' if rel else ""
+    return f'<a href="{_e(said.url)}"{how}>{_e(said.title)}</a>'
 
 
 def _e(text: object) -> str:
@@ -344,6 +352,19 @@ class Site:
             f"{'' if there else mark}>Data</a></nav>"
         )
 
+    def _credits(self) -> str:
+        """Say what the data may be used under, and where it comes from."""
+        project = self.model.project
+        if project is None:
+            return ""
+        said = []
+        if project.license:
+            said.append(f"License: {_credit(project.license, 'license')}")
+        if project.sources:
+            named = ", ".join(map(_credit, project.sources))
+            said.append(f"Data from {named}")
+        return f"<br>{' · '.join(said)}" if said else ""
+
     def _foot(self) -> str:
         """End each page with the versions of what it was made from."""
         from varda import __version__  # noqa: PLC0415 — it imports this module
@@ -356,10 +377,12 @@ class Site:
         made += [
             f"meaning from {digest.title}"
             + (f" {digest.version}" if digest.version else "")
+            + (f" ({said})" if (said := digest.license.get("title")) else "")
             for digest in (pinned.digests if pinned else ())
         ]
         return (
-            f'<footer class="wrap foot"><span>{_e(" · ".join(made))}</span>'
+            f'<footer class="wrap foot"><span>{_e(" · ".join(made))}'
+            f"{self._credits()}</span>"
             f"{_theme_switch()}<span>made with varda {__version__}</span>"
             "</footer>"
         )

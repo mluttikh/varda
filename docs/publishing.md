@@ -38,6 +38,27 @@ only the example rows and the codes you wrote in the files yourself.
 `varda.yaml` puts `bindings.json` somewhere else, `varda site` writes a copy
 beside the site too.
 
+## Give the license and the source
+
+Open data often asks for credit, and people who find your mart want to know
+what they may do with it. Say both in `varda.yaml`:
+
+```yaml
+license:
+  title: CC BY 4.0
+  url: https://creativecommons.org/licenses/by/4.0/
+sources:
+  - title: Port calls of the harbour office
+    url: https://data.example.org/port-calls
+```
+
+They are at the foot of every page of the site, and in `bindings.json`, as
+`dcterms:license` and `dcterms:source` for a tool that reads it as RDF. The
+`url` may be left out, as in `title: For use inside Acme only`.
+
+This is about the data. The license of a vocabulary you pin comes with its
+digest (since termloom 0.15), and stands behind its name at the foot too.
+
 ## Let people propose changes on the site
 
 The form of `varda edit` can be on the site too. Then somebody who misses a

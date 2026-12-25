@@ -120,6 +120,7 @@ def generate(
                 "name": given.get("source") or model.name,
                 "title": given.get("title") or model.title,
                 "version": given.get("version") or model.version,
+                **_credits(model),
                 "engine": engine,
                 "schema": schema or None,
                 "repository": given.get("repository"),
@@ -197,6 +198,18 @@ def _physical(table: Table, name: str) -> str:
 def _site(model: Model) -> str | None:
     """Say where the project's documentation site is, if it has one."""
     return (model.project.site or None) if model.project else None
+
+
+def _credits(model: Model) -> dict[str, Any]:
+    """Give the license of the data, and the sources it comes from."""
+    project = model.project
+    if project is None:
+        return {}
+    said = project.license
+    return {
+        "license": said.data() if said else None,
+        "sources": [source.data() for source in project.sources],
+    }
 
 
 def _links(model: Model) -> dict[str, str] | None:

@@ -125,6 +125,19 @@ def test_a_converted_model_generates_the_same_files(
         assert short.replace("retail.yaml", "varda.yaml") == after[rel], rel
 
 
+def test_a_converted_model_keeps_its_license(tmp_path: pathlib.Path) -> None:
+    """LinkML has it as one text."""
+    text = (LINKML / "retail.yaml").read_text(encoding="utf-8")
+    model = tmp_path / "licensed.yaml"
+    model.write_text(f"license: CC0-1.0\n{text}", encoding="utf-8")
+    out = tmp_path / "out"
+    assert cli.main(["convert", str(model), "--out", str(out)]) == 0
+    found = api.load(out).project
+    assert found is not None
+    assert found.license is not None
+    assert found.license.title == "CC0-1.0"
+
+
 def test_a_harder_model_converts_without_an_error(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -318,6 +331,68 @@ def test_without_a_site_the_manifest_has_no_pages(
     manifest = published(project)
     assert "site" not in manifest["source"]
     assert "page" not in json.dumps(manifest["tables"])
+
+
+def test_the_license_and_the_sources_are_given(
+    project: pathlib.Path,
+) -> None:
+    """At the foot of every page, and in the manifest: as links, as text.
+
+    The license of the vocabulary's texts comes with its digest.
+    """
+    said_of = """
+license: {title: CC BY 4.0, url: "https://example.org/by"}
+sources:
+  - {title: Ports <all>, url: "https://example.org/ports?a=1&b=2"}
+  - title: Our own desk
+"""
+    with (project / "varda.yaml").open("a", encoding="utf-8") as file:
+        file.write(said_of)
+    digest = next((project / "meaning").glob("*.json"))
+    raw = json.loads(digest.read_text(encoding="utf-8"))
+    raw["ontology"]["license"] = {"title": "CC0"}
+    digest.write_text(json.dumps(raw), encoding="utf-8")
+    foot = (
+        '<br>License: <a href="https://example.org/by" rel="license">'
+        'CC BY 4.0</a> · Data from <a href="https://example.org/ports?a=1'
+        '&amp;b=2">Ports &lt;all&gt;</a>, Our own desk</span>'
+    )
+    built = site.build(api.load(project))
+    pages = {k: v for k, v in built.items() if '<footer class="wrap' in v}
+    assert len(pages) > 5
+    for name, page in pages.items():
+        assert foot in page, name
+        assert "(CC0)<br>" in page, name
+    source = published(project)["source"]
+    assert source["license"] == {
+        "title": "CC BY 4.0",
+        "url": "https://example.org/by",
+    }
+    assert source["sources"][1] == {"title": "Our own desk"}
+
+
+@pytest.mark.parametrize(
+    ("setting", "message"),
+    [
+        ("license: CC-BY-4.0", "license: write a title and a url, as in"),
+        ("license: {url: 'https://e.org/'}", "license: write a title and"),
+        ("license: {title: X, url: e.org}", "write the whole address"),
+        ("sources: Ports", "sources: write a list here"),
+        ("sources: [Ports]", "write a title and a url"),
+        ("sources: [{title: X, link: Y}]", "write a title and a url"),
+    ],
+)
+def test_a_license_that_is_none_is_said(
+    project: pathlib.Path, setting: str, message: str
+) -> None:
+    """And the project is read all the same."""
+    with (project / "varda.yaml").open("a", encoding="utf-8") as file:
+        file.write(f"\n{setting}\n")
+    assert any(message in x for x in said(project)), said(project)
+    found = api.load(project).project
+    assert found is not None
+    assert not any(x.url for x in found.sources)
+    assert found.license is None or not found.license.url
 
 
 def test_the_manifest_calls_a_table_what_people_call_it() -> None:

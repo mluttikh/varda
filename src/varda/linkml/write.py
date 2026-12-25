@@ -191,6 +191,8 @@ class _Converter:
         out["iri"] = model.schema_id
         if model.version:
             out["version"] = model.version
+        if licensed := read.schema(model.source).schema.license:
+            out["license"] = {"title": str(licensed)}
         used = {p for p in model.prefixes if self._uses(p)}
         if used:
             out["prefixes"] = {p: model.prefixes[p] for p in sorted(used)}

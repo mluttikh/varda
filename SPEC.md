@@ -68,15 +68,15 @@ table files*, has the reasoning.
 | `project/` | ~11400 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**27,573 lines of source**: 19,049 of code, 3,646 of docstrings, 1,223 of
-comment, 3,655 blank. The prose share is deliberate and is house style —
+**27,704 lines of source**: 19,151 of code, 3,656 of docstrings, 1,226 of
+comment, 3,671 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,166 tests in
-17,471 lines.
+checks and the reference page are all made from it. And 1,174 tests in
+17,546 lines.
 
 ### The five seams
 
@@ -271,6 +271,14 @@ example rows against every key, of a dimension too. The form has a control for
 alternate keys, which it left to the file before; and a choice under *More* no
 longer closes *More*. `varda convert` keeps the unique keys of a fact.
 *`test_a_fact_can_have_a_second_key`*
+
+**0.7 — the license and the source.** Data that asks for credit had no place
+to give it. `license:` and `sources:` in `varda.yaml` each have a title and an
+address, and are at the foot of the site and in `bindings.json`, whose context
+calls them `dcterms:license` and `dcterms:source`. termloom has the same two
+settings, so the license of a pinned vocabulary comes with its digest and
+stands behind its name.
+*`test_the_license_and_the_sources_are_given`*
 
 **0.7 — a text that is too long.** The width of a type was left out of
 `assertions.sql`, as no level drops it. DuckDB does, on its own: it accepts

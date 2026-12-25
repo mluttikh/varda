@@ -131,6 +131,8 @@ PROJECT_KEYS = (
     "description",
     "iri",
     "version",
+    "license",
+    "sources",
     "site",
     "web_editor",
     "naming",
@@ -155,7 +157,10 @@ ADDRESS = re.compile(r"https?://[^\s/]+")
 
 #: What a setting has to hold, for those everything here is read with.
 SETTING_SHAPES: tuple[tuple[Path, str], ...] = (
-    *(((key,), "text") for key in PROJECT_KEYS[:6]),
+    *(
+        ((key,), "text")
+        for key in ("name", "title", "description", "iri", "version", "site")
+    ),
     *(
         ((key,), "names")
         for key in ("naming", "types", "vocabulary", "prefixes", "rules")
@@ -173,6 +178,30 @@ _SHAPES = {
     "list": "write a list here, as in [one, two]",
     "names": "write names here, each with what it is, as in {name: value}",
 }
+
+
+@dataclass(frozen=True)
+class Credit:
+    """The license of the data, or one of the sources it comes from."""
+
+    title: str
+    #: Its address, or ``""``.
+    url: str = ""
+
+    @classmethod
+    def read(cls, said: Any) -> Credit | None:
+        """Read one as it is written, or ``None`` when it isn't one."""
+        if not isinstance(said, Mapping) or not said.get("title"):
+            return None
+        url = str(said.get("url") or "").strip()
+        return cls(
+            " ".join(str(said["title"]).split()),
+            url if ADDRESS.match(url) else "",
+        )
+
+    def data(self) -> dict[str, str]:
+        """Give it as ``bindings.json`` has it."""
+        return {"title": self.title} | ({"url": self.url} if self.url else {})
 
 
 @dataclass(frozen=True)
@@ -238,6 +267,18 @@ class Project:
         """The address of its documentation site, ending in ``/``, or ``""``."""
         said = str(self.settings.data.get("site") or "").strip()
         return f"{said.rstrip('/')}/" if ADDRESS.match(said) else ""
+
+    @property
+    def license(self) -> Credit | None:
+        """What others may use the data under."""
+        return Credit.read(self.settings.data.get("license"))
+
+    @property
+    def sources(self) -> tuple[Credit, ...]:
+        """Where the data comes from, for a source that asks for credit."""
+        said = self.settings.data.get("sources")
+        found = map(Credit.read, said if isinstance(said, list) else ())
+        return tuple(x for x in found if x)
 
     @property
     def web_editor(self) -> bool:
@@ -600,6 +641,39 @@ def _web_editor(said: Any) -> Iterator[Problem]:
         )
 
 
+def _credit(at: Path, said: Any, example: str) -> Iterator[Problem]:
+    """Check ``license``, or one of ``sources``: a title, and an address."""
+    if (
+        not isinstance(said, Mapping)
+        or not said.get("title")
+        or not _is("text", said["title"])
+        or set(said) - {"title", "url"}
+    ):
+        yield Problem(at, f"write a title and a url, as in {example}")
+    elif said.get("url") and not ADDRESS.match(str(said["url"]).strip()):
+        yield Problem(
+            (*at, "url"), "write the whole address, starting with https://"
+        )
+
+
+def _credits(data: Mapping[str, Any]) -> Iterator[Problem]:
+    """Check what the project says of its license and its sources."""
+    if data.get("license"):
+        yield from _credit(
+            ("license",),
+            data["license"],
+            "{title: CC BY 4.0, "
+            "url: https://creativecommons.org/licenses/by/4.0/}",
+        )
+    source = "{title: Port calls, url: https://data.example.org/ports}"
+    said = data.get("sources") or []
+    if not isinstance(said, list):
+        yield Problem(("sources",), f"write a list here, as in [{source}]")
+        return
+    for at, one in enumerate(said):
+        yield from _credit(("sources", str(at)), one, source)
+
+
 def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
     """Check ``varda.yaml``'s own keys."""
     out = [
@@ -621,6 +695,7 @@ def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
             )
         )
     out += _web_editor(data.get("web_editor", False))
+    out += _credits(data)
     for name, raw in (data.get("types") or {}).items():
         written = raw.get("type") if isinstance(raw, Mapping) else raw
         found = fields.DATATYPE.fullmatch(str(written))

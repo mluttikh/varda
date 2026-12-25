@@ -276,6 +276,7 @@ class _Builder:
 
     def _settings(self) -> dict[str, Any]:
         text = {"type": "string"}
+        credit = _object({"title": text, "url": text}, ["title"])
         return _object(
             {
                 "name": {**text, "description": "The model's name."},
@@ -283,6 +284,17 @@ class _Builder:
                 "description": text,
                 "iri": {**text, "description": "What identifies the model."},
                 "version": {"type": ["string", "number"]},
+                "license": {
+                    **credit,
+                    "description": "The license others may use the data "
+                    "under. The site and bindings.json say it.",
+                },
+                "sources": {
+                    "type": "array",
+                    "items": credit,
+                    "description": "Where the data comes from, such as an "
+                    "open data set that asks for credit.",
+                },
                 "site": {
                     **text,
                     "description": "The address its documentation site is "
