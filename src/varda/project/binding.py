@@ -90,6 +90,10 @@ class Done:
     said: list[str] = field(default_factory=list)
     #: What somebody has to decide.
     left: list[str] = field(default_factory=list)
+    #: Codes with another name than their term, which somebody may have chosen.
+    named: list[str] = field(default_factory=list)
+    #: Codes that went, which loaded rows can still hold.
+    gone: list[str] = field(default_factory=list)
 
     def write(self, root: pathlib.Path) -> None:
         """Write the files."""
@@ -189,6 +193,8 @@ class _Synced:
     said: list[str] = field(default_factory=list)
     #: What is in the file and not in the vocabulary. Never taken away.
     left: list[str] = field(default_factory=list)
+    named: list[str] = field(default_factory=list)
+    gone: list[str] = field(default_factory=list)
 
 
 def codes(
@@ -225,10 +231,15 @@ def _bring(  # noqa: PLR0913 — one file, and what to do with it
     out: Done,
     *,
     system: str | None = None,
+    was: Mapping[str, str] | None = None,
 ) -> None:
-    """Bring one code list up to date, and say what that took."""
+    """Bring one code list up to date, and say what that took.
+
+    ``was`` has the names that the codes' terms had. A code that still has
+    that name follows the term to its new one.
+    """
     try:
-        found = _synced(project, data, system)
+        found = _synced(project, data, system, was)
     except BindError as exc:
         if system is not None or not text:
             raise
@@ -237,6 +248,8 @@ def _bring(  # noqa: PLR0913 — one file, and what to do with it
     label = str(data["codes"])
     out.said += [f"{label}: {line}" for line in found.said]
     out.left += [f"{label}: {line}" for line in found.left]
+    out.named += [f"{label}: {line}" for line in found.named]
+    out.gone += [f"{label} {code}" for code in found.gone]
     new = editor.rewritten(text, {**data, "values": found.values})
     if new != text:
         out.texts[rel] = new
@@ -252,8 +265,21 @@ def _term_of(project: Project, data: Mapping[str, Any]) -> str | None:
     return iri if pinned.kind(iri) in {"term", "group"} else None
 
 
+def _names(project: Project, data: Mapping[str, Any]) -> dict[str, str]:
+    """Give the name that the vocabulary has for each code of a list."""
+    iri = _term_of(project, data) or ""
+    pinned = _pinned(project)
+    system = pinned.code_system(iri, _codes_in(data))
+    wanted = bind.CodeList(str(data["codes"]), pinned.curie(iri), system)
+    found = bind.resolve(pinned.digests, wanted).codes
+    return {c.code: c.name for c in found}
+
+
 def _synced(
-    project: Project, data: Mapping[str, Any], system: str | None = None
+    project: Project,
+    data: Mapping[str, Any],
+    system: str | None = None,
+    was: Mapping[str, str] | None = None,
 ) -> _Synced:
     """Work out a code list from its term; keep what people wrote in it."""
     pinned = _pinned(project)
@@ -277,6 +303,15 @@ def _synced(
             out.said.append(f"+ {code} {found.name}")
         else:
             had[code] = _meaning(project, code, had[code], term, out)
+            title = _title_of(had[code])
+            if title is not None and title != found.name:
+                if was and title == was.get(code):
+                    had[code] = {**had[code], "title": found.name}
+                    out.said.append(f"{code} is now called {found.name}")
+                else:
+                    out.named.append(
+                        f"{code} is {title} here, and {found.name} there"
+                    )
         before = names.index(code)
     for code in names:
         meant = _means_of(had[code])
@@ -287,12 +322,18 @@ def _synced(
             out.values[code] = had[code]
         elif status in bind.RETIRED:
             out.said.append(f"- {code}, as {meant} is {status}")
+            out.gone.append(code)
         else:
             out.values[code] = had[code]
             out.left.append(
                 f"{code} is not a code of {wanted.term} in the vocabulary"
             )
     return out
+
+
+def _title_of(details: Any) -> str | None:
+    title = details.get("title") if isinstance(details, Mapping) else None
+    return title if isinstance(title, str) else None
 
 
 def _means_of(details: Any) -> str | None:
@@ -419,7 +460,8 @@ def pull(root: pathlib.Path, name: str, where: str) -> tuple[pin.Pulled, Done]:
     """Pin another release, and keep the code lists that were up to date so.
 
     A list that differed from the vocabulary before is left as it is, since
-    somebody may have had a reason.
+    somebody may have had a reason. So is a code's name that isn't the one its
+    term had.
     """
     project = reader.load(root)
     vocabulary = project.settings.data.get("vocabulary") or {}
@@ -442,7 +484,7 @@ def pull(root: pathlib.Path, name: str, where: str) -> tuple[pin.Pulled, Done]:
         )
         raise BindError(msg)
     fresh = {
-        rel
+        rel: _names(project, doc.data)
         for rel, doc in project.codes.items()
         if _term_of(project, doc.data) and _is_fresh(project, doc.data)
     }
@@ -453,7 +495,7 @@ def pull(root: pathlib.Path, name: str, where: str) -> tuple[pin.Pulled, Done]:
     now = reader.load(root)
     for rel, doc in now.codes.items():
         if rel in fresh:
-            _bring(now, rel, doc.text, doc.data, out)
+            _bring(now, rel, doc.text, doc.data, out, was=fresh[rel])
     out.write(root)
     return pulled, out
 
