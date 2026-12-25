@@ -80,6 +80,49 @@ the first column of the grain does. If an end is missing or unclear,
 Other columns of such a table can still have a meaning of their own, but the RDF
 has only the relation.
 
+### A number of a thing without a table
+
+A table of train stops has the number of the train service, and also who runs the
+service and with what type of train. There is no table of services. Still, the
+vocabulary says that an operator runs a *service* and not a stop. Say what the
+number stands for, and what goes with it:
+
+```yaml
+fact: TrainStop
+grain_columns: [stop_number]
+means: railo:Stop
+dimensions:
+  operator: {to: Operator, means: railo:runBy}
+  train_type: {to: TrainType, means: railo:hasTrainType}
+degenerate_dimensions:
+  stop_number: {type: integer, means: dcterms:identifier}
+  service_number:
+    type: integer
+    means: railo:partOfService
+    determines: [operator, train_type]
+```
+
+- `means:` names the relation from the row to the thing. The vocabulary says that
+  *part of service* leads to a train service, so that is what the number stands for.
+- `determines:` lists the columns that are the same in every row with this number.
+  What they mean is about the service. A property that the vocabulary gives to
+  stops stays the stop's.
+
+Varda [checks in the rows](concepts.md#what-goes-with-a-number) that what you list
+is the same. In the RDF, each service becomes a thing of its own.
+
+If the services do have a table, with this number as its whole key by the same name
+and type, then the number names a row of it. `determines:` isn't needed for that.
+
+Three things to know:
+
+- One number is one thing, in every table where it stands for the same kind of
+  thing. If two systems each have an order 4711, put the system in the number, or
+  make a table with both as its key.
+- The relation has to lead to one kind of thing.
+- A thing's address is made of its kind, as in `train-service/4711`. Name a table
+  that you add later the same, `TrainService`, and the addresses stay as they are.
+
 Nobody asks for a meaning until you do. In `varda.yaml`, or in one folder's
 `_folder.yaml`:
 
@@ -365,7 +408,7 @@ With a digest pinned, `varda check` holds every meaning to it:
 | --- | --- | --- |
 | [V901](reference/rules.md#v901) | error | A term the vocabulary doesn't have, with a guess at what was meant |
 | [V902](reference/rules.md#v902) | error | The wrong kind of thing, such as a term on a table |
-| [V903](reference/rules.md#v903) | warning | A property that belongs to another kind of thing than the table's rows |
+| [V903](reference/rules.md#v903) | warning | A property that belongs to another kind of thing than the table's rows, or than what a number that determines the column stands for |
 | [V904](reference/rules.md#v904) | warning | A referenced dimension that means no relation, or one that leads to something else |
 | [V905](reference/rules.md#v905) | error | A referenced dimension that means a value its natural key doesn't hold |
 | [V906](reference/rules.md#v906) | error | A column that means a relation, or a property with another kind of value |
@@ -621,6 +664,8 @@ comment in the file says what is left out, and why:
   natural key of that row.
 - **A table whose rows are links** makes no things of its own. Each row is one
   statement, such as *disruption 4711 affects station Utrecht Centraal*.
+- **A [number of a thing without a table](#a-number-of-a-thing-without-a-table)**
+  becomes its relation, to a thing with the properties that the number determines.
 - **A column of codes** becomes the term each code means, if the column says by
   which property. `dcterms:type` says that a row is of that kind:
 

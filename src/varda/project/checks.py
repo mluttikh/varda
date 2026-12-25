@@ -275,6 +275,7 @@ ABOUT = {
         "means",
     ),
     "V204": "grain_columns",
+    "V208": "determines",
     "V401": "dimensions",
     "V706": "measures",
     "V707": "type",
@@ -308,6 +309,8 @@ def placed(model: Model, issues: Iterable[Issue]) -> list[Issue]:
             continue
         about = ABOUT.get(issue.code)
         if about and isinstance(subject, (Table, Column)):
+            if (at.file, (*at.path, about)) in broken:
+                continue  # the same
             at = place(project, at.file, (*at.path, about))
         out.append(dataclasses.replace(issue, subject=at))
     return sorted(out, key=_order)

@@ -234,7 +234,7 @@ class Site:
                 self._inside(table),
             )
         for enum in model.enums:
-            out[f"codes/{_slug(enum.name)}.html"] = self._page(
+            out[f"codes/{slug(enum.name)}.html"] = self._page(
                 "../",
                 words.spoken(enum.name),
                 self.codes(enum),
@@ -417,7 +417,7 @@ class Site:
             (
                 "Code lists",
                 [
-                    item(f"codes/{_slug(e.name)}.html", _short(e), e.name)
+                    item(f"codes/{slug(e.name)}.html", _short(e), e.name)
                     for e in model.enums
                 ],
             ),
@@ -663,7 +663,7 @@ can be compared by it; a number says it is used in several roles.</p>
             value = table.annotations.get(f"{group.name}:{field.name}")
             at = f"../fields/{group.name}-{field.name}.html"
             links = ", ".join(
-                f'<a href="{at}#{_slug(str(one))}">{_e(_named(field, one))}</a>'
+                f'<a href="{at}#{slug(str(one))}">{_e(_named(field, one))}</a>'
                 for one in field.values(value)
             )
             if links:
@@ -701,7 +701,7 @@ can be compared by it; a number says it is used in several roles.</p>
             value = table.annotations.get(f"{group.name}:{field.name}")
             at = f"{up}fields/{group.name}-{field.name}.html"
             out += [
-                f'<li><a class="chip" href="{at}#{_slug(str(one))}">'
+                f'<li><a class="chip" href="{at}#{slug(str(one))}">'
                 f"<span>{_e(field.title)}</span> {_e(_named(field, one))}"
                 "</a></li>"
                 for one in field.values(value)
@@ -743,6 +743,11 @@ can be compared by it; a number says it is used in several roles.</p>
                 ("Also unique", words.titles(k.columns), k.description)
                 for k in table.unique_keys
             ]
+            out += [
+                ("Goes together", self._goes_together(c), "")
+                for c in table.columns
+                if c.determines
+            ]
             if table.fact_type:
                 found = words.choice("fact_type", table.fact_type)
                 out.append(("Fact type", *found))
@@ -766,6 +771,19 @@ can be compared by it; a number says it is used in several roles.</p>
                 meaning += f'<span class="definition">{_e(said)}</span>'
             rows.append(f"<dt>Meaning</dt><dd>{meaning}</dd>")
         return f'<dl class="facts">{_join(rows)}</dl>' if rows else ""
+
+    def _goes_together(self, column: Column) -> str:
+        """Say what is the same in every row with one number."""
+        found = [words.title(r.target) for r in column.determines if r.target]
+        said = (
+            f"Rows with the same {words.title(column)} have the same "
+            f"{words.listed(found)}."
+        )
+        named = relation.number(self.model, column)
+        if not isinstance(named, relation.Named):
+            return said
+        kind = words.meanings(self.model, _Bound(named.kind))[0]["name"]
+        return f"{said} Each number is one {kind[:1].lower()}{kind[1:]}."
 
     def _meaning(self, element: Any, *, long: bool = False) -> str:
         """Write the terms an element is bound to, or why it has none."""
@@ -1004,7 +1022,7 @@ can be compared by it; a number says it is used in several roles.</p>
                 target = column.references.target
                 holds = self._link(target)
             elif column.enum is not None:
-                at = f"../codes/{_slug(column.enum.name)}.html"
+                at = f"../codes/{slug(column.enum.name)}.html"
                 codes = ", ".join(column.enum.codes[:4])
                 more = ", …" if len(column.enum.codes) > 4 else ""  # noqa: PLR2004
                 holds = f'<a href="{at}">{_e(codes)}{more}</a>'
@@ -1216,7 +1234,7 @@ can be compared by it; a number says it is used in several roles.</p>
         if "" in found:
             order.append("")
         sections = _join(
-            f'<section id="{_slug(value)}"><h2>'
+            f'<section id="{slug(value)}"><h2>'
             f"{_e(_named(field, value) if value else 'Nothing filled in')}"
             "</h2>"
             + (
@@ -1334,7 +1352,7 @@ holds what each one means.</p></div></header>
             {
                 "n": _short(e),
                 "k": "Code list",
-                "u": f"codes/{_slug(e.name)}.html",
+                "u": f"codes/{slug(e.name)}.html",
                 "a": " ".join([*e.codes, *(v.title or "" for v in e.values)]),
                 "d": _first(e.description),
             }
@@ -1454,7 +1472,7 @@ class _Bound:
 
 def page_of(table: Table) -> str:
     """Say where a table's page is in the site."""
-    return f"tables/{_slug(table.name)}.html"
+    return f"tables/{slug(table.name)}.html"
 
 
 def place_of(column: Column) -> str | None:
@@ -1488,7 +1506,7 @@ def _contents(body: str, taken: set[str]) -> tuple[str, str]:
     parts: list[tuple[str, str]] = []
 
     def named(found: re.Match[str]) -> str:
-        at = _slug(html.unescape(found[2]))
+        at = slug(html.unescape(found[2]))
         while at in taken or at in dict(parts):
             at += "-part"
         parts.append((at, found[2]))
@@ -1523,7 +1541,7 @@ def _by_kind(tables: Iterable[Table]) -> list[Table]:
 
 
 def _folder_page(folder: Folder) -> str:
-    return f"folders/{_slug(folder.path)}.html"
+    return f"folders/{slug(folder.path)}.html"
 
 
 def _chip(table: Table) -> str:
@@ -1549,7 +1567,8 @@ def _named(field: Field, value: Any) -> str:
     return f"@{value}" if field.type == "github" else str(value)
 
 
-def _slug(name: str) -> str:
+def slug(name: str) -> str:
+    """Write a name as part of an address: ``train-service``."""
     text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", name)
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "none"
 

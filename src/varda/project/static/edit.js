@@ -619,7 +619,7 @@
     datatype: (f, at) => typeField(at),
     meaning: (f, at, path) => meaning(at, path),
     roles: (f, at) => chips(at, ["dimensions"], true),
-    columns: (f, at) => (f.name === "natural_key" ? chips(at, ["attributes"], true) : chips(at, ["dimensions", ownSection()])),
+    columns: (f, at, path) => (f.name === "determines" ? chips(at, ["dimensions", ownSection()], false, path[1]) : f.name === "natural_key" ? chips(at, ["attributes"], true) : chips(at, ["dimensions", ownSection()])),
     column: (f, at) => select(at, [["", "None"], ...(S.data[ownSection()] || []).map(([n, d]) => [n, d.title || spoken(n)])]),
     dimension: (f, at) =>
       select(at, [["", "Choose…"], ...P.tables.filter((t) => t.kind === "dimension").map((t) => [t.name, t.title]),
@@ -683,8 +683,8 @@
     }));
 
   const NAMES = { dimensions: "dimensions", degenerate_dimensions: "degenerate dimensions", attributes: "attributes" };
-  const chips = (at, sections, short = false) => {
-    const options = sections.flatMap((s) => (S.data[s] || []).map(([n, d]) => [n, d.title || spoken(n)])).filter(([n]) => n);
+  const chips = (at, sections, short = false, self = "") => {
+    const options = sections.flatMap((s) => (S.data[s] || []).map(([n, d]) => [n, d.title || spoken(n)])).filter(([n]) => n && n !== self);
     if (!options.length) return h("p", { class: "help" }, `Add ${sections.map((s) => NAMES[s]).join(" or ")} first, then choose here.`);
     const known = options.map(([n]) => n);
     const single = [at.get() ?? []].flat();
@@ -819,6 +819,11 @@
     }
     S.data.examples = S.data.examples?.map((row) =>
       Object.fromEntries(Object.entries(row).map(([k, v]) => [swapped(k), v]).filter(([k]) => k)));
+    for (const [, d] of S.data.degenerate_dimensions || []) {
+      if (!d.determines) continue;
+      d.determines = [d.determines].flat().map(swapped).filter(Boolean);
+      if (!d.determines.length) delete d.determines;
+    }
     for (const [, m] of S.data.measures || []) {
       if (!m.not_additive_over) continue;
       const over = [m.not_additive_over].flat().map(swapped).filter(Boolean);

@@ -37,7 +37,7 @@ measures:
 
 ```console
 $ varda check examples/retail
-8 tables checked against 54 rules (varda 0.7.0): 0 errors, 0 warnings
+8 tables checked against 55 rules (varda 0.7.0): 0 errors, 0 warnings
 ```
 
 [Get started](getting-started.md){ .md-button .md-button--primary }
@@ -87,7 +87,7 @@ code lists from it, and says what a new release changes. See
 that writes SQL: the grain, the joins, what each code stands for, and whether a
 measure may be summed. See [Give AI assistants the tables](agents.md).
 
-## Fifty-four rules
+## Fifty-five rules
 
 A code says where to look:
 
@@ -95,7 +95,7 @@ A code says where to look:
 | --- | --- |
 | `P001`–`P003` | The files — a word that doesn't exist, a grain naming no column, a measure without its additivity, and what is still missing |
 | `P101`–`P102` | The example rows — two with the same grain, a value that doesn't fit its column |
-| `V204`–`V207` | Grain — a column that locates no row, or that may be empty |
+| `V204`–`V208` | Grain — a column that locates no row or may be empty, and a number that determines nothing it could |
 | `V304`–`V309` | Identity — a business key that repeats, two identities with nothing to tell them apart |
 | `V401`–`V409` | References — a fact without dimensions, a foreign key pointing at a fact, one typed unlike the key it names |
 | `V503`–`V509` | History — a version column on a dimension that keeps no versions, a previous value of nothing |

@@ -73,6 +73,7 @@ SELDOM = frozenset(
     }
     | {"alternate_keys", "version_columns", "default_additivity", "required"}
     | {"previous_of", "minimum", "maximum", "not_additive_over", "aggregate"}
+    | {"determines"}
 )
 #: What the parts of a project are called where one says what they need.
 PARTS = {

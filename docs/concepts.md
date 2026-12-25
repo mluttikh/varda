@@ -369,6 +369,41 @@ doesn't check, and the page of the table shows it. A row where one of the column
 is empty isn't compared with any other, so make them `required` if every row has
 them.
 
+### What goes with a number
+
+A table of order lines has the order number, and also the order's customer and
+date. Those two are the same in every line of one order, and nothing in the table
+says so. Say it at the number:
+
+```yaml
+fact: OrderLine
+grain: one row per product in an order
+grain_columns: [order_number, product]
+dimensions:
+  product: Product
+  customer: Customer
+  order_date: Date
+degenerate_dimensions:
+  order_number:
+    type: code
+    determines: [customer, order_date]
+```
+
+Varda writes a query for each in `sql/expectations.sql`. It returns the order
+numbers with two customers or two dates, so none is what you want to see. Rows
+where the number or the other column is empty aren't compared. The page of the
+table says that these columns go together.
+
+The columns are dimensions and other degenerate dimensions, never a measure. An
+amount for the whole order that is repeated on each line counts once for every
+line in a sum. It belongs in a table with one row for each order.
+
+You decide what a number determines. Varda doesn't look for it in your rows: that
+something is the same in every row today doesn't make it a rule.
+
+With a vocabulary, the number can also stand for the order itself. See
+[A number of a thing without a table](binding.md#a-number-of-a-thing-without-a-table).
+
 ## Hierarchies: how a dimension is drilled
 
 `hierarchies` names the paths people drill down, from coarse to fine:

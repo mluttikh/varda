@@ -734,11 +734,28 @@ def _is_columns(
             for k in table.get(section) or {}
         ]
         what = f"dimension or {own[:-1].replace('_', ' ')}"
+    elif declared.name == "determines":
+        own = columns_in(table)
+        allowed = [
+            str(k) for s in ("dimensions", own) for k in table.get(s) or {}
+        ]
+        what = "dimension or degenerate dimension"
     article = "an" if what == "attribute" else "a"
     seen: set[str] = set()
     for name in map(str, listed):
         if name in seen:
             yield Problem(path, f"{name} is listed twice")
+        elif declared.name == "determines" and name == path[-2]:
+            yield Problem(path, f"{name} is this column itself")
+        elif declared.name == "determines" and name in (
+            table.get("measures") or {}
+        ):
+            yield Problem(
+                path,
+                f"{name} is a measure, and one that is the same in several "
+                f"rows is counted more than once; it belongs in a table with "
+                f"one row for each {path[-2]}",
+            )
         elif name not in allowed:
             yield Problem(
                 path,

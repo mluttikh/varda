@@ -196,6 +196,11 @@ class _Words:
         parts += self._about(column.mappings)
         if column.unbound == UnboundReason.PENDING:
             parts.append("Its term is not in the ontology yet.")
+        if column.determines:
+            same = ", ".join(
+                analysis.physical(ref) or ref.name for ref in column.determines
+            )
+            parts.append(f"The same in every row with one value: {same}.")
         if column.enum is not None:
             parts.append(self._codes(column.enum))
         if column.unit:

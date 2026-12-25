@@ -157,11 +157,12 @@ def _named(data: Mapping[str, Any], what: _Name) -> Iterator[Path]:
             yield from _listed(held.get("columns"), (*at, "columns"), what.old)
         else:
             yield from _listed(held, at, what.old)
-    holders = {
-        fields.columns_in(data): "previous_of",
-        "measures": "not_additive_over",
-    }
-    for part, key in holders.items():
+    own = fields.columns_in(data)
+    for part, key in (
+        (own, "previous_of"),
+        (own, "determines"),
+        ("measures", "not_additive_over"),
+    ):
         found = data.get(part)
         for name, held in found.items() if isinstance(found, Mapping) else ():
             if isinstance(held, Mapping):
