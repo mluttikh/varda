@@ -40,6 +40,7 @@ import datetime as dt
 import keyword
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -141,6 +142,7 @@ COLUMN_INFO = (
     "lands_on",
     "previous_of",
     "determines",
+    "natural_key",
     "additivity",
     "semi_additive_over",
     "semi_additive_aggregate",
@@ -181,6 +183,8 @@ def _column_info(column: Column, run: _Run) -> list[tuple[str, object]]:
         "determines": [
             analysis.physical(ref) for ref in column.determines if ref.name
         ],
+        # A link's role is FOREIGN_KEY, also where a member is known by it.
+        "natural_key": True if column.identifies else None,
         "additivity": column.additivity,
         # Always a list, one name or several, so a consumer reads one type.
         "semi_additive_over": [
@@ -860,14 +864,14 @@ def _members(codes: tuple[str, ...]) -> list[tuple[str, str]]:
     """Name each code as a member of its Python enum, in order.
 
     The code itself wherever Python takes it as a member name, which is a
-    code like `SEA`. Otherwise `V_` and the code with anything but an ASCII
-    letter, digit or `_` made `_`: `road freight` is `V_road_freight` and
-    `01` is `V_01`. Not a leading `_` either way, because an `Enum`
-    reserves `_name_` and makes `__name__` a plain attribute rather than a
-    member, and not `mro`, which it refuses. ASCII, because Python
-    normalizes the names it reads, and `ﬁ` and `fi` are then one member.
-    Two codes that come to one name are told apart by `_2`, `_3`, in the
-    order the schema wrote them.
+    code like `SEA`. Otherwise `V_` and the code without its accents, with
+    anything but an ASCII letter, digit or `_` made `_`: `road freight` is
+    `V_road_freight` and `01` is `V_01`. Not a leading `_` either way,
+    because an `Enum` reserves `_name_` and makes `__name__` a plain
+    attribute rather than a member, and not `mro`, which it refuses. ASCII,
+    because Python normalizes the names it reads, and `ﬁ` and `fi` are then
+    one member. Two codes that come to one name are told apart by `_2`,
+    `_3`, in the order the schema wrote them.
     """
     out: list[tuple[str, str]] = []
     taken: set[str] = set()
@@ -879,7 +883,11 @@ def _members(codes: tuple[str, ...]) -> list[tuple[str, str]]:
             and not code.startswith("_")
             and code != "mro"
         )
-        base = code if plain else "V_" + re.sub(r"[^0-9A-Za-z_]", "_", code)
+        base = code
+        if not plain:
+            bare = unicodedata.normalize("NFD", code)
+            bare = "".join(c for c in bare if not unicodedata.combining(c))
+            base = "V_" + re.sub(r"[^0-9A-Za-z_]", "_", bare)
         name, n = base, 2
         while name in taken:
             name, n = f"{base}_{n}", n + 1

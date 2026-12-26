@@ -37,7 +37,7 @@ measures:
 
 ```console
 $ varda check examples/retail
-8 tables checked against 56 rules (varda 0.8.0): 0 errors, 0 warnings
+8 tables checked against 57 rules (varda 0.8.0): 0 errors, 0 warnings
 ```
 
 [Get started](getting-started.md){ .md-button .md-button--primary }
@@ -56,7 +56,7 @@ your comments and layout stay. See [Table files](table-files.md).
 **A documentation site.** `varda site` writes a page per table, the bus matrix,
 the vocabulary and your own metadata.
 
-**Nine generators** — `sql`, `docs`, `assertions`, `expectations`,
+**Ten generators** — `sql`, `docs`, `assertions`, `expectations`, `hints`,
 `sqlalchemy`, `bindings`, `comments`, `binding_assertions` and `r2rml`. All
 deterministic: the same model gives the same bytes, so the output can be
 committed and compared.
@@ -73,7 +73,8 @@ database to check it on every write. The checking is most of the cost of a bulk
 load, and a lakehouse can't do it at all. The weaker levels stop the checking
 without losing the claim, which moves into `sql/assertions.sql`. What no
 constraint can state, such as a type-2 history without overlaps, is in
-`sql/expectations.sql`, as queries of the same kind.
+`sql/expectations.sql`, as queries of the same kind. What only looks wrong, such
+as an amount that is repeated on each part of a whole, is in `sql/hints.sql`.
 
 **Four dialects** for the DDL — `postgres` (the default), `duckdb`,
 `snowflake`, `sqlserver`. Named rather than assumed, because there is no
@@ -88,7 +89,7 @@ code lists from it, and says what a new release changes. See
 that writes SQL: the grain, the joins, what each code stands for, and whether a
 measure may be summed. See [Give AI assistants the tables](agents.md).
 
-## Fifty-six rules
+## Fifty-seven rules
 
 A code says where to look:
 
@@ -96,8 +97,8 @@ A code says where to look:
 | --- | --- |
 | `P001`–`P003` | The files — a word that doesn't exist, a grain naming no column, a measure without its additivity, and what is still missing |
 | `P101`–`P102` | The example rows — two with the same grain, a value that doesn't fit its column |
-| `V204`–`V208` | Grain — a column that locates no row or may be empty, and a number that determines nothing it could |
-| `V304`–`V309` | Identity — a business key that repeats, two identities with nothing to tell them apart |
+| `V204`–`V208` | Grain — a column that locates no row or may be empty, and a number or link that determines nothing it could |
+| `V304`–`V310` | Identity — a business key that repeats, two identities with nothing to tell them apart, a key that leads to a version |
 | `V401`–`V409` | References — a fact without dimensions, a foreign key pointing at a fact, one typed unlike the key it names |
 | `V503`–`V509` | History — a version column on a dimension that keeps no versions, a previous value of nothing |
 | `V602`–`V610` | Hierarchies — a path of one level, a level nobody can read, a tree whose parent is no key into its own table |

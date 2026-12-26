@@ -425,7 +425,9 @@ known. The facts use `product_key`, a number that Varda adds. So the source can
 change its numbers without touching millions of sales.
 
 **Choose** the identifier that the source itself uses. It can be several columns
-together, such as a chain and a store number.
+together, such as a chain and a store number. One of them can be another dimension
+that this one refers to: each warehouse numbers its docks from 1, so a dock is known
+by its warehouse and a number.
 
 **The mistake to watch for** is something that identifies people today but can
 change, such as an e-mail address or a name. A customer with a new address becomes
@@ -434,7 +436,8 @@ source gives.
 
 **How to do it:** [Kinds of column](concepts.md#kinds-of-column). If two sources
 each have their own number, see [When one thing has two
-identities](concepts.md#when-one-thing-has-two-identities).
+identities](concepts.md#when-one-thing-has-two-identities). See also [A key with another
+dimension in it](concepts.md#a-key-with-another-dimension-in-it).
 
 !!! abstract "Formal definition (Kimball: natural key)"
 
@@ -810,7 +813,8 @@ degenerate_dimensions:
 ```
 
 **Use it** if the number stands for a thing without a table of its own, such as an
-order, and other columns say something about that thing.
+order, and other columns say something about that thing. A dimension can have it too:
+a delivery's dock determines its warehouse.
 
 **The mistake to watch for** is to declare what happens to be so in today's rows.
 Until now every order came from one store, so somebody adds the store. A year later
@@ -914,7 +918,8 @@ so say them in its description.
     warning ([V707](reference/rules.md#v707)), as the database would then choose how
     much it rounds. Varda
     warns about a unit that is none, such as `currency` ([V712](reference/rules.md#v712)),
-    but doesn't check that a value has the unit you say.
+    but doesn't check that a value has the unit you say. If each row has its own,
+    it writes a query that finds amounts without one.
 
     Source: [Kimball, facts for
     measurement](https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/facts-for-measurement/)

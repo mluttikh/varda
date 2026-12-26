@@ -2281,7 +2281,9 @@ def test_verify_passes_on_what_generate_wrote(
     args, _ = _committed(tmp_path)
     capsys.readouterr()
     assert cli.main(["verify", *args]) == 0
-    assert "8 artifacts from 9 generators up to date" in capsys.readouterr().out
+    assert (
+        "9 artifacts from 10 generators up to date" in capsys.readouterr().out
+    )
 
 
 def test_verify_fails_on_a_file_that_drifted(
@@ -2296,7 +2298,7 @@ def test_verify_fails_on_a_file_that_drifted(
     assert cli.main(["verify", *args]) == 1
     printed = capsys.readouterr().out
     assert f"{ddl} differs" in printed
-    assert "1 of 8 artifacts" in printed
+    assert "1 of 9 artifacts" in printed
     assert "-- edited" not in printed  # no diff unless asked
 
 
@@ -5418,7 +5420,13 @@ def test_a_tree_and_its_closure_are_checked_against_the_data(
 @pytest.mark.parametrize(
     ("parent", "message"),
     [
-        ("nobody", "parent names 'nobody', which is not a column there"),
+        (
+            "nobody",
+            (
+                "parent names 'nobody', which is no dimension there; add it "
+                "under dimensions:, as in nobody: DimStaff"
+            ),
+        ),
         (
             "d_id",
             (

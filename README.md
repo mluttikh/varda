@@ -47,7 +47,7 @@ generates from it:
 
 ```console
 $ varda check examples/retail
-8 tables checked against 56 rules (varda 0.8.0): 0 errors, 0 warnings
+8 tables checked against 57 rules (varda 0.8.0): 0 errors, 0 warnings
 
 $ varda generate examples/retail --out out/
 wrote out/bindings.json
@@ -57,9 +57,10 @@ wrote out/sql/assertions.sql
 wrote out/sql/binding_assertions.sql
 wrote out/sql/comments.sql
 wrote out/sql/expectations.sql
+wrote out/sql/hints.sql
 wrote out/sql/mart.sql
 
-8 artifacts from 9 generators
+9 artifacts from 10 generators
 ```
 
 Full documentation: **<https://mluttikh.github.io/varda/>**
@@ -106,7 +107,7 @@ See [Give AI assistants the tables](https://mluttikh.github.io/varda/agents/).
 **Conformed dimensions, shared.** A mart names another project's folder under
 `shared:` and uses its dimensions as if they were its own.
 
-**Fifty-six rules** that catch the mistakes worth catching. The code says where
+**Fifty-seven rules** that catch the mistakes worth catching. The code says where
 to look:
 
 | | |
@@ -114,7 +115,7 @@ to look:
 | `P001`–`P003` | the files — a word that doesn't exist, a grain naming no column, a measure without its additivity, and what is still missing |
 | `P101`–`P102` | the example rows — two with the same grain, a value that doesn't fit its column |
 | `V204`–`V208` | grain — a column that locates no row or may be empty, and a number that determines nothing it could |
-| `V304`–`V309` | identity — a business key that repeats, two identities with nothing to tell them apart |
+| `V304`–`V310` | identity — a business key that repeats, two identities with nothing to tell them apart |
 | `V401`–`V409` | references — a fact without dimensions, a foreign key pointing at a fact, one typed unlike the key it names |
 | `V503`–`V509` | history — a version column on a dimension that keeps no versions, a previous value of nothing |
 | `V602`–`V610` | hierarchies — a path of one level, a level nobody can read, a tree whose parent is no key into its own table |
@@ -127,13 +128,15 @@ errors live. A structural mistake usually breaks a query. An additivity mistake
 returns a number that looks reasonable and is wrong, to someone who will act on
 it.
 
-**Eight generators** — `sql`, `docs`, `assertions`, `expectations`,
-`sqlalchemy`, `bindings`, `comments` and `binding_assertions` — producing
-runnable DDL, a Markdown reference, the model's claims as queries over the
-data, SQLAlchemy Core tables, a manifest of what each table and column means,
-the same meanings as the database's own comments, and queries for where the
-data has not caught up with the vocabulary. All deterministic: the same model
-gives the same bytes, so the output can be committed and compared.
+**Ten generators** — `sql`, `docs`, `assertions`, `expectations`, `hints`,
+`sqlalchemy`, `bindings`, `comments`, `binding_assertions` and `r2rml` —
+producing runnable DDL, a Markdown reference, the model's claims as queries
+over the data, questions about amounts that may be counted twice, SQLAlchemy
+Core tables, a manifest of what each table and column means, the same meanings
+as the database's own comments, queries for where the data has not caught up
+with the vocabulary, and a mapping to read the rows as RDF. All deterministic:
+the same model gives the same bytes, so the output can be committed and
+compared.
 
 **The model reaches runtime.** `sqlalchemy` writes one `sa.Table` per table,
 with what the model says in the `info` that SQLAlchemy stores and never

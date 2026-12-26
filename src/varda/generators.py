@@ -14,6 +14,7 @@ from . import (
     gen_comments,
     gen_docs,
     gen_expectations,
+    gen_hints,
     gen_r2rml,
     gen_sql,
     gen_sqlalchemy,
@@ -46,6 +47,13 @@ BUILTIN: tuple[Generator, ...] = (
         name="expectations",
         artifacts=(gen_expectations.ARTIFACT,),
         run=gen_expectations.run,
+    ),
+    # What the data makes you ask, in a file that no pipeline fails on: a row
+    # in either file above is a mistake, and one here may be right.
+    Generator(
+        name="hints",
+        artifacts=(gen_hints.ARTIFACT,),
+        run=gen_hints.run,
     ),
     Generator(
         name="docs",

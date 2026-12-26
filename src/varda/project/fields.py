@@ -744,34 +744,34 @@ def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else [value]
 
 
+def _choice_of(declared: Field, table: Any) -> tuple[list[str], str]:
+    """List the names a field of columns can take, and say what they are."""
+    own = columns_in(table)
+    plain = [str(k) for k in table.get(own) or {}]
+    links = [str(k) for k in table.get("dimensions") or {}]
+    word = own[:-1].replace("_", " ")
+    match declared.name:
+        case "previous_of":
+            return plain, "attribute"
+        case "natural_key":
+            return [*plain, *links], "attribute or referenced dimension"
+        case "not_additive_over":
+            return links, "dimension"
+        case "alternate_keys":
+            # A fact's. What a row measures doesn't say which row it is (V204).
+            return [*links, *plain], f"dimension or {word}"
+        case "determines":
+            return [*links, *plain], "dimension or degenerate dimension"
+        case _:
+            return names_in(table), "column"
+
+
 def _is_columns(
     value: Any, declared: Field, path: Path, names: Names, table: Any
 ) -> Iterator[Problem]:
     listed = value if isinstance(value, list) else [value]
-    allowed = names_in(table)
-    what = "column"
-    if declared.name in {"natural_key", "previous_of"}:
-        allowed = [str(k) for k in table.get(columns_in(table)) or {}]
-        what = "attribute"
-    elif declared.name == "not_additive_over":
-        allowed = [str(k) for k in table.get("dimensions") or {}]
-        what = "dimension"
-    elif declared.name == "alternate_keys":
-        # A fact's. What a row measures doesn't say which row it is (V204).
-        own = columns_in(table)
-        allowed = [
-            str(k)
-            for section in ("dimensions", own)
-            for k in table.get(section) or {}
-        ]
-        what = f"dimension or {own[:-1].replace('_', ' ')}"
-    elif declared.name == "determines":
-        own = columns_in(table)
-        allowed = [
-            str(k) for s in ("dimensions", own) for k in table.get(s) or {}
-        ]
-        what = "dimension or degenerate dimension"
-    article = "an" if what == "attribute" else "a"
+    allowed, what = _choice_of(declared, table)
+    article = "an" if what.startswith("attribute") else "a"
     seen: set[str] = set()
     for name in map(str, listed):
         if name in seen:
@@ -841,7 +841,10 @@ def _is_meaning(
     reason = value.get("nothing")
     if reason is not None and reason not in REASONS:
         yield Problem(
-            (*path, "nothing"), _not_one_of(str(reason), REASONS, "a reason")
+            (*path, "nothing"),
+            _not_one_of(str(reason), REASONS, "a reason")
+            + ". If the vocabulary has no term for it yet, write "
+            "{wanted: what it should mean}",
         )
 
 

@@ -241,10 +241,11 @@ The query says who claimed it:
 ```
 
 The shapes are closed: `Determines`, `PeriodNonEmpty`, `PeriodsDisjoint`,
-`AtMostOneFlagged`, `FlaggedIsLatest`, `Requires`, `Differs`, `Reflexive` and
-`Distance`. Each has a `subject`, the table, column or hierarchy it is about,
+`AtMostOneFlagged`, `FlaggedIsLatest`, `Requires`, `Differs`, `Reflexive`,
+`Distance` and `Agrees`. Each has a `subject`, the table, column or hierarchy it is about,
 and a `statement`, the sentence a report shows. Every claim is about one table
-and names only its columns. One that doesn't, or names a table of another model,
+and names only its columns. `Agrees` also names one of a table that a foreign key
+leads to. One that doesn't, or names a table of another model,
 stops the run with a `ClaimError` naming the extension: the query would
 otherwise fail in the warehouse, long after the run that wrote it. Varda's own
 are `claims.implied(model)`.

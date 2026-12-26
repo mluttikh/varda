@@ -1324,6 +1324,20 @@ can be compared by it; a number says it is used in several roles.</p>
                     said = _e(_first(_wish(element)))
                     answer = self._answer(answers.get(str(element)))
                     wanted.append(f"<li>{said} <br>{where}{answer}</li>")
+        # A code list and its codes mean terms too, wherever a table uses it.
+        for enum in self.model.enums:
+            at = f'<a href="codes/{slug(enum.name)}.html">'
+            listed = f"{at}{_e(_short(enum))}</a>"
+            for uri, code in (
+                (enum.uri, ""),
+                *((v.meaning, v.text) for v in enum.values),
+            ):
+                if uri is None:
+                    continue
+                for term in words.meanings(self.model, _Bound(uri)):
+                    entry = used.setdefault(term["iri"], (term, []))
+                    own = f", code {_e(code)}" if code else ", the code list"
+                    entry[1].append(listed + own)
         rows = _join(
             f"<tr><th scope=row>{_term(term)}"
             f"{_said(term['definition'])}"
@@ -1340,8 +1354,8 @@ for them yet.</p><ul class="wanted">{_join(wanted)}</ul></section>"""
             else ""
         )
         return f"""<header class="intro"><h1>Terms used</h1>
-<div class="lead"><p>The terms these tables use, and which table or column
-holds what each one means.</p></div></header>
+<div class="lead"><p>The terms these tables use, and which table, column or
+code holds what each one means.</p></div></header>
 {missing}
 <section><h2>Terms in use</h2>
 <table class="columns"><thead><tr><th>Term</th><th>Used by</th></tr></thead>

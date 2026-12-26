@@ -37,7 +37,7 @@ request and [publishes the website](publishing.md).
 ```console
 $ varda check
 
-0 tables checked against 56 rules (varda 0.8.0): 0 errors, 0 warnings
+0 tables checked against 57 rules (varda 0.8.0): 0 errors, 0 warnings
 $ varda serve
 ```
 
@@ -139,7 +139,7 @@ a type or a field of your own.
 
 ```console
 $ varda check
-2 tables checked against 56 rules (varda 0.8.0): 0 errors, 0 warnings
+2 tables checked against 57 rules (varda 0.8.0): 0 errors, 0 warnings
 ```
 
 Make a mistake, such as `addditive` for the additivity of `quantity` and
@@ -153,7 +153,7 @@ ERROR P001  tables/order_line.yaml:5 grain_columns
 ERROR P001  tables/order_line.yaml:15 quantity.additivity
         addditive is not a choice here; did you mean additive?
 
-2 tables checked against 56 rules (varda 0.8.0): 2 errors, 0 warnings
+2 tables checked against 57 rules (varda 0.8.0): 2 errors, 0 warnings
 ```
 
 `--strict` also fails on warnings. `varda explain V204` says what one rule is
@@ -170,12 +170,13 @@ wrote out/sql/assertions.sql
 wrote out/sql/binding_assertions.sql
 wrote out/sql/comments.sql
 wrote out/sql/expectations.sql
+wrote out/sql/hints.sql
 wrote out/sql/mart.sql
 
-8 artifacts from 9 generators
+9 artifacts from 10 generators
 ```
 
-The ninth, `r2rml`, writes a file only when a project
+The tenth, `r2rml`, writes a file only when a project
 [says where its rows have an address](binding.md#read-the-mart-as-rdf).
 
 `sql/mart.sql` creates the tables:
@@ -311,7 +312,7 @@ missing, or is left over from a run that no longer produces it:
 $ varda verify --out out
 out/sql/mart.sql differs
 
-1 of 8 artifacts from 9 generators out of date; run `varda generate` with the same options to update them
+1 of 9 artifacts from 10 generators out of date; run `varda generate` with the same options to update them
 ```
 
 `--diff` shows how each file would change. Line endings are not compared, and a
