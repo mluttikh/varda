@@ -127,16 +127,28 @@ def _sums(data: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
     }
     if not over:
         return
+    every = over
+    own = _entries(data, fields.columns_in(data))
     for name, details in _entries(data, "measures").items():
         number = _number(data, name)
         unit = _unit(details.get("unit"))
+        # Two rows in different currencies never have a right total, so the
+        # question is about two in the same one.
+        per_row = fields.unit_from(details.get("unit"))
+        over = {role: t for role, t in every.items() if role != per_row}
+        if not over:
+            continue
+        alike = ""
+        if per_row:
+            entry = links.get(per_row) or own.get(per_row) or {}
+            alike = f" with the same {_inside(_called(per_row, entry))}"
         said = str(
             details.get("additivity") or data.get("default_additivity") or ""
         )
         yield (
             f"measures.{name}.additivity",
             {
-                "say": f"Take two rows that both say {number:f}{unit}.",
+                "say": f"Take two rows{alike} that both say {number:f}{unit}.",
                 "ask": (
                     f"Is {number * 2:f}{unit} the right total when they "
                     "differ only in their:"

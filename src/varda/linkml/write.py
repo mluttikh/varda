@@ -81,7 +81,7 @@ _CARRIED = frozenset(
         *("role", "grain", "grain_statement", "hierarchies", "fact_type"),
         *("scd", "default_additivity", "physical_name", "unbound"),
         *("references", "lands_on", "previous_of", "additivity"),
-        "determines",
+        *("determines", "unit_from"),
         *("semi_additive_over", "semi_additive_aggregate"),
         *("max_length", "precision", "scale"),
     )
@@ -495,6 +495,10 @@ class _Converter:
         details = {"type": self._type(column), **self._common(column)}
         if column.unit_of_measure is not None:
             details["unit"] = _unit(column.unit_of_measure)
+        if column.unit_from is not None:
+            unit = column.unit_from
+            named = self._short(unit.target) if unit.target else unit.name
+            details["unit"] = {"from": named}
         name = _word(column.name)
         by_itself = False
         if name in self.alternates or column.role == ColumnRole.NATURAL_KEY:
@@ -521,6 +525,10 @@ class _Converter:
         details: dict[str, Any] = {"type": self._type(column)}
         if column.unit_of_measure is not None:
             details["unit"] = _unit(column.unit_of_measure)
+        if column.unit_from is not None:
+            unit = column.unit_from
+            named = self._short(unit.target) if unit.target else unit.name
+            details["unit"] = {"from": named}
         if column.additivity == Additivity.SEMI_ADDITIVE:
             over = [
                 self._short(r.target) if r.target else r.name

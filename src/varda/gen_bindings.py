@@ -303,11 +303,18 @@ def _column(
         "about": _about(model, column.mappings),
         "codes": column.enum.name if column.enum else None,
         "unit": column.unit,
+        "unit_from": (
+            _physical(column.table, column.unit_from.name)
+            if column.unit_from
+            else None
+        ),
         "additivity": (
             column.additivity.value.lower() if column.additivity else None
         ),
         "not_summed_over": [
-            _physical(column.table, r.name) for r in column.semi_additive_keys
+            _physical(column.table, r.name)
+            for r in (*column.semi_additive_keys, column.unit_from)
+            if r is not None
         ],
         "aggregate": (
             column.semi_additive_aggregate.value.lower()

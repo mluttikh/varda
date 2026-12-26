@@ -367,12 +367,14 @@ class Answers:
         """Describe one column."""
         plain = (
             *("name", "title", "type", "required", "role", "description"),
-            *("unit", "additivity", "not_summed_over", "aggregate"),
+            *("unit", "unit_from", "additivity", "not_summed_over"),
+            "aggregate",
             *("joins", "on", "unbound"),
         )
         out = {key: said.get(key) for key in plain}
         out["also_called"] = column.aliases and list(column.aliases)
-        if column.additivity not in {None, Additivity.ADDITIVE}:
+        summed = column.additivity not in {None, Additivity.ADDITIVE}
+        if summed or column.unit_from is not None:
             out["summing"] = words.sums(column)[2]
         out.update(self._meaning(said))
         out["relationship"] = self._relationship(column)

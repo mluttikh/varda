@@ -659,11 +659,24 @@
       return select({ get: () => now, set: (v) => at.set(plainly(v)) }, [["", from(usual) || "Choose…"],
         ...f.choices.map(([value, label, said]) => [value, said && said !== label ? `${label}: ${said}` : label])]);
     },
-    unit: (f, at) => {
+    unit: (f, at, path, usual, holder) => {
       const now = at.get();
       const deep = now && typeof now === "object";
-      return input({ get: () => (deep ? now.symbol || now.ucum_code : now), set: (v) => at.set(deep ? { ...now, symbol: v } : v) },
-        { placeholder: "kg, EUR, count" });
+      const perRow = deep && "from" in now;
+      const others = ["dimensions", ownSection()].flatMap((s) => (S.data[s] || []).map(([n, d]) => [n, d.title || spoken(n), d]))
+        .filter(([n, , d]) => n && d !== holder);
+      const one = perRow
+        ? select({ get: () => now.from, set: (v) => at.set({ from: v }) },
+          [["", others.length ? "Which one holds it?" : "Add a dimension for it first"], ...others.map(([n, title]) => [n, title])],
+          { "aria-label": "The column that holds the unit" })
+        : input({ get: () => (deep ? now.symbol || now.ucum_code : now), set: (v) => at.set(deep ? { ...now, symbol: v } : v) },
+          { placeholder: "kg, EUR, count" });
+      // The likely one is filled in: a dimension named after what it holds.
+      const likely = others.find(([n]) => /currency|unit/.test(n))?.[0] || "";
+      return h("div", { class: "pair" }, one,
+        h("label", { class: "per-row" },
+          h("input", { type: "checkbox", checked: perRow, onchange: (e) => { at.set(e.target.checked ? { from: likely } : ""); draw(); } }),
+          h("span", {}, "It differs per row")));
     },
     datatype: (f, at) => typeField(at),
     meaning: (f, at, path) => meaning(at, path),
@@ -700,7 +713,7 @@
   const control = (field, holder, path, usual) => {
     const at = slot(holder, field.name);
     const build = field.many ? several : field.choices.length ? controls.choice : controls[field.type];
-    return build ? build(field, at, path, usual) : h("p", { class: "help" }, "Change this one in the file.");
+    return build ? build(field, at, path, usual, holder) : h("p", { class: "help" }, "Change this one in the file.");
   };
 
   const typeField = (at) => {
@@ -879,6 +892,11 @@
       if (over.length) m.not_additive_over = over.length > 1 ? over : over[0];
       else delete m.not_additive_over;
     }
+    for (const [, d] of [...(S.data[ownSection()] || []), ...(S.data.measures || [])]) {
+      if (d.unit?.from !== from) continue;
+      if (to) d.unit = { from: to };
+      else delete d.unit;
+    }
   };
 
   const nameField = (pair, section) => {
@@ -920,6 +938,11 @@
     } });
   };
 
+  const unitOf = (unit) => {
+    if (typeof unit !== "object") return unit;
+    return unit.from ? `per ${spoken(unit.from).toLowerCase()}` : unit.symbol;
+  };
+
   const summary = (pair, section) => {
     const [name, d] = pair;
     const type = String(d.type || "");
@@ -928,7 +951,7 @@
     const parts = {
       dimensions: [dimension === (d.title || spoken(name)) ? "" : dimension],
       values: [d.title],
-    }[section] || [of?.title || type, typeof d.unit === "object" ? d.unit.symbol : d.unit, d.description];
+    }[section] || [of?.title || type, unitOf(d.unit), d.description];
     return [h("strong", {}, section === "values" ? name || "New code" : d.title || (name ? spoken(name) : "New")),
       h("span", { class: "muted" }, parts.filter(Boolean).join(" · "))];
   };

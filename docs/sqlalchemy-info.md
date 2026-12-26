@@ -68,6 +68,7 @@ Rules that hold for every key:
 | `semi_additive_over` | The columns the measure may not be summed across, always a list | The measure says `not_additive_over` |
 | `semi_additive_aggregate` | What to take instead of the sum, `"LAST"`, `"FIRST"`, `"MIN"`, `"MAX"` or `"AVERAGE"` | The measure says `aggregate` |
 | `unit` | The unit of measure, as the label a reader would recognize | The column, or its type, has a `unit` |
+| `unit_from` | The column that holds the unit of each row, such as `"currency_key"`. Add up or compare only rows with the same one | The column has `unit: {from: …}`; then it has no `unit` |
 | `minimum_value` | The lowest value the column may hold, a number | A number column, or its type, has a `minimum` |
 | `maximum_value` | The highest value the column may hold, a number | A number column, or its type, has a `maximum` |
 | `codes` | The module's enum class holding the column's codes, by name, such as `"TransportMode"` | The column's type is a code list |

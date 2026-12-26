@@ -28,6 +28,7 @@ rules (:mod:`varda.project.checks`).
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 from . import analysis, bind, relation, standard
@@ -62,6 +63,26 @@ def _declares(element: Table | Column, name: str) -> bool:
 
 #: One level is a column, not a path: nothing rolls up into anything.
 HIERARCHY_MIN_LEVELS = 2
+
+#: What a unit measures, which is easy to write where the unit belongs, and
+#: a unit it might have been. Words that also count things, such as number,
+#: stay out: nobody is helped by a rule that is sometimes wrong.
+KINDS_OF_QUANTITY = {
+    "amount": "EUR",
+    "area": "m2",
+    "currency": "EUR",
+    "distance": "km",
+    "duration": "minutes",
+    "height": "m",
+    "length": "m",
+    "mass": "kg",
+    "money": "EUR",
+    "speed": "km/h",
+    "temperature": "°C",
+    "volume": "m3",
+    "weight": "kg",
+    "width": "m",
+}
 
 #: Two claims on one physical name is the smallest collision there is.
 COLLIDING = 2
@@ -1068,13 +1089,36 @@ def v709(model: Model) -> Iterator[Finding]:
     for table in model.tables:
         for column in table.measures:
             chosen = column.semi_additive_aggregate
-            over = len(column.semi_additive_keys)
+            # The column of its unit doesn't count: nothing is taken there.
+            unit = column.unit_from and column.unit_from.name
+            over = sum(r.name != unit for r in column.semi_additive_keys)
             if chosen not in ORDERED_AGGREGATES or over <= 1:
                 continue
             yield Finding(
                 column,
                 "first and last need one dimension to go by; name one, or "
                 "take min, max or average",
+            )
+
+
+@RULES.rule("V712", "warning", "A unit is a unit, and not what it measures")
+def v712(model: Model) -> Iterator[Finding]:
+    """Flag a unit such as ``currency`` or ``weight``.
+
+    It fills in the field, so nothing asks for the unit any more, and no
+    reader learns whether the numbers are euros or dollars. Varda can't know
+    every unit there is, so it only names the words that are never one.
+    """
+    for table in model.tables:
+        for column in table.columns:
+            word = (column.unit or "").strip().casefold()
+            instead = KINDS_OF_QUANTITY.get(re.split(r"[\s_]+", word)[-1])
+            if instead is None:
+                continue
+            yield Finding(
+                column,
+                f"{column.unit} is what the numbers measure, not their unit; "
+                f"write the unit, such as {instead}",
             )
 
 

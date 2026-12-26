@@ -37,7 +37,7 @@ measures:
 
 ```console
 $ varda check examples/retail
-8 tables checked against 55 rules (varda 0.8.0): 0 errors, 0 warnings
+8 tables checked against 56 rules (varda 0.8.0): 0 errors, 0 warnings
 ```
 
 [Get started](getting-started.md){ .md-button .md-button--primary }
@@ -88,7 +88,7 @@ code lists from it, and says what a new release changes. See
 that writes SQL: the grain, the joins, what each code stands for, and whether a
 measure may be summed. See [Give AI assistants the tables](agents.md).
 
-## Fifty-five rules
+## Fifty-six rules
 
 A code says where to look:
 
@@ -101,7 +101,7 @@ A code says where to look:
 | `V401`–`V409` | References — a fact without dimensions, a foreign key pointing at a fact, one typed unlike the key it names |
 | `V503`–`V509` | History — a version column on a dimension that keeps no versions, a previous value of nothing |
 | `V602`–`V610` | Hierarchies — a path of one level, a level nobody can read, a tree whose parent is no key into its own table |
-| `V704`–`V709` | Measures — a decimal without its precision, a last value over two dimensions at once |
+| `V704`–`V712` | Measures — a decimal without its precision, a last value over two dimensions at once, a unit that is none |
 | `V801`–`V807` | Names and types — two tables with one name in the database, a column narrower than its codes, bounds in the wrong order |
 | `V901`–`V913` | The vocabulary — a term it doesn't have, a retired one, a property of another kind of thing, a code list that disagrees with it |
 
