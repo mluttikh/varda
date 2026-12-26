@@ -1566,7 +1566,8 @@ def v903(model: Model) -> Iterator[Finding]:
 
     What a number `determines` is about the thing with that number. `run by`
     applies to a train service, so in a table of stops it is right for a
-    column that the number of the service determines.
+    column that the number of the service determines. A dimension can
+    determine others in the same way, and then they are about its member.
     """
     pinned = model.registry.pinned
     if pinned is None:
@@ -1597,15 +1598,25 @@ def v903(model: Model) -> Iterator[Finding]:
 def _could_determine(
     model: Model, pinned: bind.Pinned, column: Column, domain: set[str]
 ) -> str:
-    """Name the number whose thing a property applies to, if there is one."""
-    for other in column.table.degenerates:
-        kinds = relation.leads(model, other)
+    """Name the column whose thing a property applies to, if there is one."""
+    if column.table.is_dimension:
+        return ""  # where a link can't have determines
+    for other in (*column.table.degenerates, *column.table.foreign_keys):
+        named = relation.stands(model, other) if other.references else None
+        kinds = (
+            (named.kind,)
+            if isinstance(named, relation.Named)
+            else relation.leads(model, other)
+        )
         if other is not column and any(
             pinned.above(kind) & domain for kind in kinds
         ):
+            name = other.name
+            if other.references is not None:
+                name = name.removesuffix("_key")
             return (
-                f"; if it is the same in every row with one {other.name}, "
-                f"list it under determines: of {other.name}"
+                f"; if it is the same in every row with one {name}, "
+                f"list it under determines: of {name}"
             )
     return ""
 
