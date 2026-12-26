@@ -156,7 +156,7 @@ def test_a_member_can_be_recognized_by_another_one(
     assert not found(harbor)
     table = api.load(harbor).table("Berth")
     assert table is not None
-    assert [c.name for c in table.natural_keys] == ["berth_number", "port_key"]
+    assert [c.name for c in table.natural_keys] == ["port_key", "berth_number"]
     files = made(harbor)
     assert 'UNIQUE ("port_key", "berth_number")' in files["sql/mart.sql"]
     # What a loader reads: a link is a link, and also a part of the key.

@@ -315,7 +315,12 @@ class _Mapping:
             return self.links(table)
         kind = self.kind(table)
         query = _Query(self.place, table)
-        subject = self.template(table, query.key(table, "t"))
+        link = relation.same_thing(self.model, table)
+        subject = (
+            self.template(table, query.key(table, "t"))
+            if link is None
+            else self.end(query, link)
+        )
         said: list[str] = []
         without: list[tuple[str, str]] = []
         things: dict[str, _Thing] = {}
@@ -345,7 +350,7 @@ class _Mapping:
         maps = ["\n".join([*notes, rows])]
         maps += [
             f"# The {self.pinned.label(thing.named.kind)} that each "
-            f"{column} stands for.\n"
+            f"{column} {'leads to' if thing.named.table else 'stands for'}.\n"
             + self.triples(
                 f"{table.name}-{column}",
                 thing.query,
@@ -385,13 +390,15 @@ class _Mapping:
         return things[name]
 
     def numbered(self, query: _Query, named: relation.Named) -> str:
-        """Write the address of the thing a number stands for.
+        """Write the address of the thing a number or a link stands for.
 
         That of its row, where a table has one. Otherwise one made of the
         kind of thing and the number, the same from every table: two tables
         with the number of one train service point to one train service.
         """
         column = named.column
+        if column.references is not None:
+            return self.end(query, column)
         keys = [query.take(f"t.{quoted(column.physical)}", column.physical)]
         if named.table is not None:
             return self.template(named.table, keys)
@@ -417,7 +424,8 @@ class _Mapping:
             raise _LeftOut(found)
         query = _Query(self.place, table)
         subject, goal = (
-            self.end(query, end) for end in (found.subject, found.object)
+            self.end(query, end.column, end.table)
+            for end in (found.subject, found.object)
         )
         without = [
             (c.physical, "a row says one relation, and this is no part of it")
@@ -440,17 +448,23 @@ class _Mapping:
         notes = _noted("Left out:", without)
         return "\n".join([*notes, " ;\n".join(parts) + " ."])
 
-    def end(self, query: _Query, end: relation.End) -> str:
-        """Write the address of the row that one end of a relation names."""
-        self.addressed(end.table, ())
-        column = end.column
+    def end(
+        self, query: _Query, column: Column, table: Table | None = None
+    ) -> str:
+        """Write the address of the row that a column names."""
+        found = analysis.reference(column)
+        table = table or (found.table if found else None)
+        if table is None:
+            msg = "it joins no table"
+            raise _LeftOut(msg)
+        self.addressed(table, ())
         if column.references is None:
             named = f"t.{quoted(column.physical)}"
             keys = [query.take(named, column.physical)]
         else:
             joined = query.join("t", column)
             keys = query.key(*joined, f"{column.physical}__")
-        return self.template(end.table, keys)
+        return self.template(table, keys)
 
     def kind(self, table: Table) -> str:
         """Say what a table's rows are, or why it is not in the file."""

@@ -519,9 +519,8 @@ class Proposer:
     def column(self, table: Table, column: Column) -> Suggestion | None:
         """Propose what a column holds."""
         cls = self.classes.get(table.name)
-        thing = relation.holder(self.model, column)
-        if thing is not None:
-            # About what the number stands for, before the row itself.
+        for thing in relation.holders(self.model, column):
+            # About what determines it, before the row itself.
             other = (thing.kind, False)
             found = (
                 self.foreign_key(table, column, other)

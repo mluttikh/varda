@@ -117,6 +117,11 @@ at each of those columns. termloom reads that since 0.17.
 If the services do have a table, with this number as its whole key by the same name
 and type, then the number names a row of it. `determines:` isn't needed for that.
 
+A dimension can have `determines:` too. If a delivery's dock determines its
+warehouse, the warehouse is about the dock and not about the delivery. A property
+that the vocabulary gives to docks is then right for it. In the RDF, the dock gets
+the relation to the warehouse.
+
 Three things to know:
 
 - One number is one thing, in every table where it stands for the same kind of

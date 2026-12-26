@@ -703,12 +703,20 @@ class Table:
 
     @property
     def natural_keys(self) -> tuple[Column, ...]:
-        """What a member is recognized by, a dimension it links to included."""
-        return tuple(
+        """What a member is recognized by, a dimension it links to included.
+
+        In the order the file has them, where they are one key together.
+        """
+        found = tuple(
             c
             for c in self.columns
             if c.role == ColumnRole.NATURAL_KEY or c.identifies
         )
+        for key in self.unique_keys:
+            named = tuple(c for c in key.columns if c in found)
+            if key.name == "natural_key" and len(named) == len(found):
+                return named
+        return found
 
     @property
     def durable_keys(self) -> tuple[Column, ...]:

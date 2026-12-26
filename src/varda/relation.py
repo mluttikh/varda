@@ -20,7 +20,8 @@ service with this number. The number then stands for a thing, whose kind is
 what the relation leads to. That thing is a row of the table that has the
 number as its whole key. Or it has no table at all, and then what the number
 ``determines`` says that it stands for something: a name or a remark doesn't.
-What is determined is about that thing, and not about the row.
+What is determined is about that thing, and not about the row. A link can
+determine others too, and they are about the row it joins.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 from .snapshot import ColumnRole
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
     from .bind import Pinned
     from .snapshot import Column, Model, Table
@@ -155,7 +156,7 @@ def _class(model: Model, pinned: Pinned, table: Table) -> str | None:
 
 @dataclass(frozen=True)
 class Named:
-    """The thing a number of a fact stands for."""
+    """The thing that a number of a fact stands for, or a link leads to."""
 
     column: Column
     #: The kind of thing it is: a class of the vocabulary.
@@ -226,25 +227,56 @@ def _tableless(
     return "the vocabulary doesn't say what kind of thing it leads to"
 
 
-def holder(
-    model: Model, column: Column, domain: Iterable[str] = ()
-) -> Named | None:
-    """Find the thing a column is about, when a number determines it.
+def stands(model: Model, column: Column) -> Named | str | None:
+    """Say what a column names: a row it joins, or what a number stands for.
 
-    The first number that stands for something the ``domain`` allows.
+    For a foreign key it is enough that the other table says what its rows
+    are. The link itself may mean nothing.
+    """
+    pinned = model.registry.pinned
+    if pinned is None or column.references is None:
+        return number(model, column)
+    target = column.references.target
+    kind = _class(model, pinned, target) if target is not None else None
+    return Named(column, kind, target) if kind else None
+
+
+def holders(
+    model: Model, column: Column, domain: Iterable[str] = ()
+) -> Iterator[Named]:
+    """Find the things a column is about, when another one determines it.
+
+    Those whose kind the ``domain`` allows: the lot that an award is for
+    determines the tender, and the tender its buyer.
     """
     pinned = model.registry.pinned
     if pinned is None:
-        return None
+        return
     wanted = {*domain}
     for other in column.table.columns:
         if any(ref.target is column for ref in other.determines):
-            found = number(model, other)
+            found = stands(model, other)
             if isinstance(found, Named) and (
                 not wanted or pinned.above(found.kind) & wanted
             ):
-                return found
-    return None
+                yield found
+
+
+def same_thing(model: Model, table: Table) -> Column | None:
+    """Find the link whose row a fact's own row is, seen again.
+
+    One row for each lot, with a link to the lot, and both say that their
+    rows are lots: then it says more about that lot, and is no other one.
+    """
+    pinned, grain = model.registry.pinned, table.grain_columns
+    if pinned is None or not table.is_fact or len(grain) != 1:
+        return None
+    link = grain[0]
+    target = link.references.target if link.references else None
+    kind = _class(model, pinned, table)
+    if target is None or kind is None:
+        return None
+    return link if _class(model, pinned, target) == kind else None
 
 
 def owner(model: Model, column: Column) -> Named | None:
@@ -256,7 +288,7 @@ def owner(model: Model, column: Column) -> Named | None:
     if not column.uri:
         return None
     entity = _entity(model, column) or {}
-    return holder(model, column, entity.get("domain") or ())
+    return next(holders(model, column, entity.get("domain") or ()), None)
 
 
 def _entity(model: Model, column: Column) -> Mapping[str, Any] | None:

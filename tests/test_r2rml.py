@@ -794,3 +794,87 @@ def test_a_meaning_is_proposed_for_what_a_number_determines(
     model = api.load(scans)
     proposed = {s.where: s.written for s in suggest.plan(model).found}
     assert proposed["Scan.carrier_key"] == "acmeo:drivenBy"
+
+
+LINKED_SCAN = """\
+fact: Scan
+description: A scan of a pallet on the way.
+fact_type: factless
+grain: one row per scan
+grain_columns: [scan_number]
+means: acmeo:Scan
+dimensions:
+  trip: {to: Trip, means: acmeo:duringTrip, determines: [carrier]}
+  carrier: {to: Carrier, means: acmeo:drivenBy}
+degenerate_dimensions:
+  scan_number: {type: text(10), means: dcterms:identifier}
+"""
+
+
+@pytest.fixture
+def linked(scans: pathlib.Path) -> pathlib.Path:
+    """Let a scan link to its trip, and not only have its number."""
+    (scans / TRIP).write_text(TRIPS, encoding="utf-8")
+    (scans / SCAN).write_text(LINKED_SCAN, encoding="utf-8")
+    return scans
+
+
+def test_what_a_link_determines_is_about_its_member(
+    linked: pathlib.Path,
+) -> None:
+    """The carrier drives the trip, and not the scan."""
+    assert not found(linked, "V903", "V904", "V208")
+    model = api.load(linked)
+    text = mapping(linked)
+    row, trip = map_of(text, "Scan"), map_of(text, "Scan-trip_key")
+    assert "acmeo:drivenBy" not in row
+    assert "acmeo:drivenBy" in trip
+    at = f'rr:template "{ID}trip/{{\\"trip_key__trip_number\\"}}"'
+    assert at in row
+    assert f"rr:subjectMap [ {at} ; rr:class acmeo:Trip ]" in trip
+    said = json.loads(api.generate(model, DUCKDB).artifacts["bindings.json"])
+    table = next(t for t in said["tables"] if t["model"] == "Scan")
+    of = {c["name"]: c.get("of") for c in table["columns"] if c.get("of")}
+    assert of == {"carrier_key": {"column": "trip_key", "is": f"{ONT}Trip"}}
+
+
+def test_v903_names_the_link_that_could_determine_it(
+    linked: pathlib.Path,
+) -> None:
+    change(linked, SCAN, ", determines: [carrier]", "")
+    [one] = found(linked, "V903")
+    assert one.endswith(
+        "if it is the same in every row with one trip, list it under "
+        "determines: of trip"
+    )
+
+
+def test_a_fact_about_each_member_is_about_the_same_thing(
+    linked: pathlib.Path,
+) -> None:
+    """One row for each trip says more about it, and is no second trip."""
+    (linked / "tables/transport/trip_result.yaml").write_text(
+        LINKED_SCAN.replace("fact: Scan", "fact: TripResult")
+        .replace("grain_columns: [scan_number]", "grain_columns: [trip]")
+        .replace("per scan", "per trip")
+        .replace("means: acmeo:Scan", "means: acmeo:Trip")
+        .replace("means: acmeo:duringTrip, ", ""),
+        encoding="utf-8",
+    )
+    text = mapping(linked)
+    assert "trip-result/" not in text
+    own = map_of(text, "TripResult")
+    assert f'rr:subjectMap [ rr:template "{ID}trip/' in own
+
+
+def test_an_address_has_the_order_of_the_key(linked: pathlib.Path) -> None:
+    """As the file has it, and not as the table has its columns."""
+    change(
+        linked,
+        TRIP,
+        "natural_key: trip_number\n",
+        "natural_key: [carrier, trip_number]\n"
+        "dimensions: {carrier: {to: Carrier, means: acmeo:drivenBy}}\n",
+    )
+    at = 'trip/{\\"carrier_key__scac\\"}/{\\"trip_number\\"}'
+    assert at in map_of(mapping(linked), "Trip")
