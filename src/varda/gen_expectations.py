@@ -55,6 +55,13 @@ bridge is a closure: every descendant is listed as its own ancestor, and
 the depth is zero there and nowhere else. These are about the bridge, the
 table holding every column they name.
 
+**What goes together does so in both tables.** Where a lot determines the
+tender, every row with one lot has one tender, and it is the one the lot
+itself links to.
+
+**An amount says what it is in.** Where each row has its own currency, a row
+with an amount and no currency is one nobody can add up.
+
 Nulls follow SQL's reading, as in the assertions: a row whose key is null
 is not part of any claim about that key.
 """
@@ -65,6 +72,7 @@ from typing import TYPE_CHECKING, assert_never
 
 from . import analysis, claims
 from .claims import (
+    Agrees,
     AtMostOneFlagged,
     Determines,
     Differs,
@@ -77,7 +85,7 @@ from .claims import (
 )
 from .ext import ClaimError
 from .gen_assertions import ANY, LABEL
-from .gen_sql import qualified, quoted
+from .gen_sql import located, qualified, quoted
 from .snapshot import Column, Hierarchy, Table, UniqueKey, table_of
 
 if TYPE_CHECKING:
@@ -289,8 +297,36 @@ def _misplaced(claim: Distance, relation: str) -> list[str]:
     ]
 
 
-def render(claim: Claim, schema: str = "mart", claimant: str = "") -> str:
+def _disagrees(
+    claim: Agrees, table: Table, place: analysis.Placement
+) -> list[str]:
+    """Render the rows whose own key isn't the one of the member they name."""
+    via, own = quoted(claim.via.physical), quoted(claim.column.physical)
+    theirs = quoted(claim.theirs.physical)
+    found = analysis.reference(claim.via)
+    if found is None:  # `claims.fault` has looked
+        msg = f"{claim.via} leads nowhere"
+        raise ClaimError(msg)
+    return [
+        f'SELECT "a".{via}, "a".{own}, "b".{theirs} AS "expected",',
+        '  count(*) AS "row_count"',
+        f'FROM {located(place, table)} AS "a"',
+        f'JOIN {located(place, found.table)} AS "b"',
+        f'  ON "b".{quoted(found.key.physical)} = "a".{via}',
+        f'WHERE "b".{theirs} <> "a".{own}',
+        f'GROUP BY "a".{via}, "a".{own}, "b".{theirs};',
+    ]
+
+
+def render(  # noqa: C901 — a case for each shape
+    claim: Claim,
+    schema: str = "mart",
+    claimant: str = "",
+    place: analysis.Placement | None = None,
+) -> str:
     """Render one claim as a labelled query for the rows that break it.
+
+    ``place`` says where a second table is, when the run doesn't create it.
 
     ``claimant`` names the extension that made the claim, shown on the
     label so a violation found by running the file can be traced to who
@@ -317,6 +353,10 @@ def render(claim: Claim, schema: str = "mart", claimant: str = "") -> str:
             query = _unlisted(claim, table, schema)
         case Distance():
             query = _misplaced(claim, relation)
+        case Agrees():
+            query = _disagrees(
+                claim, table, place or analysis.Placement(schema)
+            )
         case _:
             assert_never(claim)
     by = f" (claimed by {claimant})" if claimant else ""
@@ -367,8 +407,8 @@ def generate(
     """Render every expectation in the model as one runnable script.
 
     About the tables the run creates: a claim about one ``imported`` names
-    as elsewhere is the creating run's to check, and each claim is about
-    one table alone, so none reaches across.
+    as elsewhere is the creating run's to check. A query that follows a key
+    into such a table names it where it is.
     """
     place = analysis.Placement(schema, imported)
     header = [
@@ -385,7 +425,7 @@ def generate(
         "",
     ]
     blocks = [
-        render(c, schema, who)
+        render(c, schema, who, place)
         for who, c in collected(model)
         if place.creates(table_of(c.subject))
     ]

@@ -17,7 +17,8 @@ others silently skip.
 Every claim is about one table — the one its ``subject`` belongs to — and
 every column it names is a column of that table. A claim spanning two
 tables is a join, and a join is where a check starts to encode a model of
-its own.
+its own. :class:`Agrees` is the one exception, and it follows a foreign key
+that the model declares.
 
 ``statement`` is the claim as a sentence, the one a violation report
 shows. Varda's own name the columns as the SQL quotes them, so a report can
@@ -37,6 +38,7 @@ from . import analysis
 from .gen_sql import quoted
 from .snapshot import (
     VERSIONING_ROLES,
+    ColumnRole,
     HierarchyKind,
     SlowlyChangingType,
     table_of,
@@ -169,6 +171,22 @@ class Distance:
     distance: Column
 
 
+@dataclass(frozen=True, eq=False)
+class Agrees:
+    """What ``via`` leads to names the same ``column`` as the row itself.
+
+    A row of awards names its lot and its tender, and the lot has a tender
+    too: ``theirs``. The one shape that looks in a second table, because
+    the row and the member it names are each sound alone.
+    """
+
+    subject: TableElement
+    statement: str
+    via: Column
+    column: Column
+    theirs: Column
+
+
 #: Every shape a claim may take. A renderer matches on this and ends in
 #: `assert_never`, so a shape added here is a type error until handled.
 Claim = (
@@ -181,6 +199,7 @@ Claim = (
     | Differs
     | Reflexive
     | Distance
+    | Agrees
 )
 
 
@@ -203,6 +222,8 @@ def columns(claim: Claim) -> tuple[Column, ...]:
             named = (claim.left, claim.right)
         case Distance():
             named = (claim.start, claim.end, claim.distance)
+        case Agrees():
+            named = (claim.via, claim.column)
         case _:
             assert_never(claim)
     return named
@@ -227,6 +248,10 @@ def fault(claim: Claim, model: Model) -> str | None:
             f"names {stray[0]}, which is not a column of {table.name}; a "
             "claim is about one table"
         )
+    if isinstance(claim, Agrees):
+        found = analysis.reference(claim.via)
+        if found is None or claim.theirs.table is not found.table:
+            return f"names {claim.theirs}, which {claim.via} doesn't lead to"
     return _empty(claim)
 
 
@@ -536,8 +561,74 @@ def _hierarchies(table: Table) -> list[Claim]:
     return out
 
 
+def _units(table: Table) -> list[Claim]:
+    """Every amount whose row has to say what it is in.
+
+    Without its currency an amount can't be added up or compared, and
+    nobody sees that it is missing.
+    """
+    out: list[Claim] = []
+    for column in table.columns:
+        held = column.unit_from.target if column.unit_from else None
+        if held is None or held.required or held is column:
+            continue  # V712 says what is wrong with one that isn't there
+        out.append(
+            Requires(
+                column,
+                f"every {quoted(column.physical)} has a "
+                f"{quoted(held.physical)}, which says what it is in",
+                (column,),
+                (held,),
+            )
+        )
+    return out
+
+
+def agreeing(table: Table) -> list[Agrees]:
+    """Every dimension of a row that a member it names links to as well.
+
+    Only where ``determines`` says they are the same: a row may name a lot
+    and, on purpose, the tender that took its place. And only where the two
+    keys can be compared: one link from the member to that dimension, and
+    no versions, for the row and the member may have met it at other times.
+    """
+    out: list[Agrees] = []
+    for column in table.foreign_keys:
+        found = analysis.reference(column)
+        if found is None:
+            continue
+        for ref in column.determines:
+            own = ref.target
+            goal = analysis.reference(own) if own is not None else None
+            if own is None or goal is None or own is column:
+                continue
+            if goal.key.role == ColumnRole.SURROGATE_KEY and (
+                goal.table.scd == SlowlyChangingType.TYPE_2
+            ):
+                continue
+            links = [
+                c
+                for c in found.table.foreign_keys
+                if (other := analysis.reference(c)) and other.key is goal.key
+            ]
+            if len(links) != 1 or found.key.role != ColumnRole.SURROGATE_KEY:
+                continue
+            out.append(
+                Agrees(
+                    column,
+                    f"{quoted(own.physical)} is the "
+                    f"{quoted(links[0].physical)} of its "
+                    f"{quoted(column.physical)}",
+                    column,
+                    own,
+                    links[0],
+                )
+            )
+    return out
+
+
 def _determined(table: Table) -> list[Claim]:
-    """Every column a number says is the same in each of its rows.
+    """Every column a number or a member says is the same in its rows.
 
     A claim for each, so that a query names the one that differs.
     """
@@ -550,6 +641,7 @@ def _determined(table: Table) -> list[Claim]:
             (ref.target,),
         )
         for column in table.columns
+        if table.grain_columns != (column,)  # one row says one thing
         for ref in column.determines
         if ref.target is not None and ref.target is not column  # V208
     ]
@@ -560,7 +652,8 @@ def implied(model: Model) -> tuple[Claim, ...]:
 
     In creation order of the table each claim is about, so the queries read
     in the order the DDL creates the tables; within a table, its history
-    before what its numbers determine, and then its hierarchies. A bridged
+    before what its numbers and links determine, then what its amounts are
+    in, and then its hierarchies. A bridged
     hierarchy's claims are about its bridge, and sit with the bridge's.
     """
     tables = analysis.creation_order(model)
@@ -571,6 +664,8 @@ def implied(model: Model) -> tuple[Claim, ...]:
         for claim in (
             *_history(table),
             *_determined(table),
+            *agreeing(table),
+            *_units(table),
             *_hierarchies(table),
         )
     ]

@@ -413,8 +413,8 @@ class _Converter:
             listed = ", ".join(c.name for c in key.columns)
             self.left.append(
                 f"left behind: the unique key {key.name} of {table} "
-                f"({listed}); only a dimension's attributes can be one, or "
-                "a fact's dimensions and degenerate dimensions"
+                f"({listed}); a key of a dimension's attributes comes over, "
+                "or one of a fact's dimensions and degenerate dimensions"
             )
         if len(natural) == 1 and [names for _, names, _ in out] == [natural]:
             return []
@@ -451,6 +451,13 @@ class _Converter:
             return name.removesuffix("_key")
         return name
 
+    def _determined(self, column: Column) -> list[str]:
+        """Name what is the same in every row with one value."""
+        return [
+            self._short(ref.target) if ref.target else _word(ref.name)
+            for ref in column.determines
+        ]
+
     def _type(self, column: Column) -> str:
         """Write a column's type: a code list, a named type, or one of ours."""
         if column.enum is not None:
@@ -484,6 +491,8 @@ class _Converter:
         if column.lands_on is not None and "DURABLE" in column.lands_on:
             details["joins_on"] = "durable_key"
         details |= self._common(column)
+        if column.determines:
+            details["determines"] = self._determined(column)  # type: ignore[assignment]
         if not column.required:
             details["required"] = False  # type: ignore[assignment]
         plain = link_column(self._short(column))
@@ -513,10 +522,7 @@ class _Converter:
         if column.previous_of is not None:
             details["previous_of"] = _word(column.previous_of.name)
         if column.determines:
-            details["determines"] = [
-                self._short(ref.target) if ref.target else _word(ref.name)
-                for ref in column.determines
-            ]
+            details["determines"] = self._determined(column)
         if column.physical != name:
             details["physical_name"] = column.physical
         return _slim(details, "type")

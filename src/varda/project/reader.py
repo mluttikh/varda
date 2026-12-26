@@ -1276,7 +1276,7 @@ class _Reader:
         """
         given = _section(data, fields.columns_in(data), "type")
         links = [
-            self._link(table, name, details)
+            self._link(table, name, details, data)
             for name, details in _section(data, "dimensions", "to").items()
         ]
         keys: list[Column] = []
@@ -1353,13 +1353,17 @@ class _Reader:
         return [*keys, *middle, *measures, *versions]
 
     def _link(
-        self, table: Table, name: str, details: Mapping[str, Any]
+        self,
+        table: Table,
+        name: str,
+        details: Mapping[str, Any],
+        data: Mapping[str, Any],
     ) -> Column:
         target = str(details.get("to") or "")
-        extra: dict[str, Any] = {"varda:references": target}
+        extra = {"varda:references": target, **_others(data, details)}
         if details.get("joins_on") == "durable_key":
             extra["varda:lands_on"] = "DURABLE_KEY"
-        return self._column(
+        column = self._column(
             table,
             link_column(name),
             {**details, "type": "integer"},
@@ -1367,6 +1371,9 @@ class _Reader:
             required=True,
             extra=extra,
         )
+        if table.is_dimension and name in _natural(data):
+            _set(column, identifies=True)
+        return column
 
     def _column(  # noqa: PLR0913
         self,
@@ -1559,23 +1566,21 @@ def _unique_keys(
     versions = [
         n for n in _versions(data) if n in {"valid_from", "version_number"}
     ][:1]
-    # A fact names its dimensions as the file does, as in its grain.
-    links = {} if table.is_dimension else data.get("dimensions") or {}
+    # A file names a dimension by its role, in a key as in a fact's grain.
+    links = data.get("dimensions") or {}
+
+    def called(names: Any) -> list[str]:
+        return [link_column(n) if n in links else n for n in _listed(names)]
+
     found: list[tuple[str, list[str], str]] = [
         (
             name,
-            [
-                *(
-                    link_column(c) if c in links else c
-                    for c in _listed(details.get("columns"))
-                ),
-                *versions,
-            ],
+            [*called(details.get("columns")), *versions],
             str(details.get("description") or ""),
         )
         for name, details in _section(data, "alternate_keys", "columns").items()
     ]
-    key = _listed(data.get("natural_key"))
+    key = called(data.get("natural_key"))
     if len(key) > 1:
         found.append(("natural_key", [*key, *versions], ""))
     out = []

@@ -38,7 +38,9 @@ from .snapshot import (
     ORDERED_AGGREGATES,
     VERSIONING_ROLES,
     ColumnRole,
+    FactType,
     HierarchyKind,
+    Place,
 )
 
 if TYPE_CHECKING:
@@ -121,17 +123,21 @@ def v204(model: Model) -> Iterator[Finding]:
                 )
 
 
-@RULES.rule("V208", "error", "A number determines other columns of its row")
+@RULES.rule(
+    "V208", "error", "A number or a link determines other columns of its row"
+)
 def v208(model: Model) -> Iterator[Finding]:
     """Flag ``determines`` where it says nothing a check could look at.
 
     An order number in a table of order lines determines the customer and
-    the date: they are the same in every line of the order. So it is a
-    degenerate dimension that determines, and dimensions or other degenerate
-    dimensions that are determined. A measure is not: an amount for the
-    whole order, repeated on each line, is counted once for every line, and
-    belongs in a table with a row for each order. And the number that is the
-    whole grain has one row, which determines everything in it already.
+    the date: they are the same in every line of the order. A dimension can
+    determine too, as a lot determines the tender it is a part of. What is
+    determined are other dimensions and degenerate dimensions. A measure is
+    not: an amount for the whole order, repeated on each line, is counted once
+    for every line, and belongs in a table with a row for each order. And a
+    number that is the whole grain has one row, which determines everything in
+    it already. A dimension that is the whole grain can still say it: its own
+    table has a link too, and the two have to agree.
     """
     for table in model.tables:
         for column in table.columns:
@@ -145,14 +151,14 @@ def v208(model: Model) -> Iterator[Finding]:
 def _determines_problem(column: Column) -> str | None:
     """Say why what a column determines is no claim, if it isn't."""
     table = column.table
-    if column.role != ColumnRole.DEGENERATE_DIMENSION:
-        return "only a degenerate dimension can have determines"
-    if table.grain_columns == (column,):
+    allowed = {ColumnRole.FOREIGN_KEY, ColumnRole.DEGENERATE_DIMENSION}
+    if column.role not in allowed:
+        return "only a dimension or a degenerate dimension can have determines"
+    if table.grain_columns == (column,) and column.references is None:
         return (
             f"{column.name} alone is the grain, so each has one row; leave "
             "determines out"
         )
-    allowed = {ColumnRole.FOREIGN_KEY, ColumnRole.DEGENERATE_DIMENSION}
     for ref in column.determines:
         if ref.target is None:
             return (
@@ -377,6 +383,50 @@ def v309(model: Model) -> Iterator[Finding]:
             )
 
 
+@RULES.rule("V310", "error", "A natural key leads to one member")
+def v310(model: Model) -> Iterator[Finding]:
+    """Flag a natural key with a link that can't tell members apart.
+
+    A dimension can be recognized by another one it links to: a lot is known
+    by its tender and a number. If the tender keeps its history (type 2), the
+    link leads to one version of it. Then each change of the tender would
+    give it new lots. A link that joins on the durable key leads to the
+    tender itself.
+
+    And the tender can't be recognized by its lots in turn. To know the one,
+    you would first have to know the other, without end.
+    """
+    for table in model.dimensions:
+        for column in table.natural_keys:
+            target = column.references.target if column.references else None
+            if target is None:
+                continue
+            if table in _known_by(target):
+                yield Finding(
+                    column,
+                    f"{table.name} would be recognized by itself; leave this "
+                    "link out of the key",
+                )
+            elif target.scd == "TYPE_2" and column.lands_on != "DURABLE_KEY":
+                yield Finding(
+                    column,
+                    f"{target.name} has a row for each version, so this leads "
+                    "to a version and not to the member; give it a "
+                    "durable_key and say joins_on: durable_key here",
+                )
+
+
+def _known_by(table: Table) -> list[Table]:
+    """List a table and all that its natural key leads to, each once."""
+    found = [table]
+    for one in found:
+        for column in one.natural_keys:
+            target = column.references.target if column.references else None
+            if target is not None and target not in found:
+                found.append(target)
+    return found
+
+
 # -------------------------------------------------------------------------
 # V4xx — references between tables
 #
@@ -500,6 +550,13 @@ def v407(model: Model) -> Iterator[Finding]:
             )
 
 
+def _is_day(column: Column) -> bool:
+    """Say whether a foreign key joins a calendar: a table of days."""
+    target = column.references.target if column.references else None
+    keys = target.natural_keys if target is not None else ()
+    return len(keys) == 1 and keys[0].type_chain[-1] == "date"
+
+
 @RULES.rule("V408", "warning", "Fact foreign keys are required")
 def v408(model: Model) -> Iterator[Finding]:
     """Flag a fact's foreign key that may be absent.
@@ -515,11 +572,18 @@ def v408(model: Model) -> Iterator[Finding]:
     a source up may not have that row yet. Foreign keys in the grain are
     V207's, which asks the same of them for a different reason, and are not
     reported twice.
+
+    Nor is a date of an accumulating snapshot. A tender that isn't awarded
+    yet has no award date, and that isn't unknown: the empty date says which
+    step comes next.
     """
     for table in model.facts:
         grain = set(table.grain_columns)
+        steps = table.fact_type == FactType.ACCUMULATING_SNAPSHOT
         for column in table.foreign_keys:
             if column.required or column in grain:
+                continue
+            if steps and _is_day(column):
                 continue
             yield Finding(
                 column,
@@ -892,7 +956,11 @@ def _into(ref: Ref[Column] | None, home: Table, what: str) -> str | None:
         return None
     column = ref.target
     if column is None:
-        return f"{what} names {ref.name!r}, which is not a column there"
+        role = ref.name.removesuffix("_key")
+        return (
+            f"{what} names {role!r}, which is no dimension there; add it "
+            f"under dimensions:, as in {role}: {home.name}"
+        )
     if column.role != "FOREIGN_KEY":
         return (
             f"{what} names {ref.name!r}, which references nothing; it has to "
@@ -1361,6 +1429,13 @@ def v901(model: Model) -> Iterator[Finding]:
             if guess
             else ""
         )
+        known = standard.split(bound.iri)
+        if not hint and known is not None and known[2] in known[1].names:
+            hint = (
+                f"; it is a term of {known[1].title}, so add "
+                f"{bound.written.partition(':')[0]} under vocabulary: "
+                "standard: in varda.yaml"
+            )
         yield Finding(
             bound.element,
             f"{bound.said} is not in the vocabulary ({labels}){hint}",
@@ -1846,17 +1921,46 @@ def v910(model: Model) -> Iterator[Finding]:
     Not wrong — a draft is how a term is proposed, and naming it in a model
     is often why — but it may still change, and whoever reads the model
     should know the meaning is not settled.
+
+    Each one is said where it stands, unless most of the terms in use are
+    drafts. Then it is the vocabulary that isn't settled, and saying so once
+    leaves the other findings in sight.
     """
     pinned = model.registry.pinned
     if pinned is None:
         return
-    for bound in bind.bindings(model):
-        entity = _found(pinned, bound)
-        if entity is not None and entity.get("status") == "draft":
-            yield Finding(
-                bound.element,
-                f"{bound.said} is still a draft in the vocabulary",
-            )
+    named = [(b, _found(pinned, b)) for b in bind.bindings(model)]
+    drafts = [
+        b for b, e in named if e is not None and e.get("status") == "draft"
+    ]
+    several = {b.iri for b in drafts}
+    used = {b.iri for b, e in named if e is not None}
+    if len(several) >= MANY_DRAFTS and 2 * len(several) > len(used):
+        yield Finding(
+            _vocabulary_setting(model) or drafts[0].element,
+            f"{len(several)} of the {len(used)} terms in use are still a "
+            "draft in the vocabulary",
+        )
+        return
+    for bound in drafts:
+        yield Finding(
+            bound.element,
+            f"{bound.said} is still a draft in the vocabulary",
+        )
+
+
+#: From how many drafts on they are counted rather than listed.
+MANY_DRAFTS = 5
+
+
+def _vocabulary_setting(model: Model) -> Place | None:
+    """Point at where the project pins its vocabulary."""
+    project = model.project
+    if project is None:
+        return None
+    settings = project.settings
+    path = ("vocabulary", "pinned")
+    return Place(settings.path.name, settings.line(path), path, "vocabulary")
 
 
 @RULES.rule("V911", "info", "An answered request is said")

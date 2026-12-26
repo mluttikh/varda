@@ -958,6 +958,16 @@ sentinel has no current row a query could find without guessing the
 sentinel. The overlap check still catches two open versions, sentinel or
 null.
 
+## Why hints are a third file
+
+`additive` is a claim about the world, and no query can prove it. But an amount of
+the whole that is repeated on each part leaves a trace: rows that differ only in
+one column of the grain, all with the same amount. That is worth asking about and
+is no mistake by itself. A row from `assertions.sql` or `expectations.sql` is one,
+which is what makes it safe to stop a load on them. One query that may be wrong
+would end that, so `hints.sql` stands apart. It is generated from `additivity`
+alone, takes no threshold, and gives counts for a person to judge.
+
 ## Why the grain sentence is not checked against the columns
 
 A fact declares its grain twice — as columns and as a sentence — and nothing

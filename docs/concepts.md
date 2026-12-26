@@ -238,8 +238,33 @@ such as `paid_amount_eur`, with `unit: EUR`. Kimball advises both, because peopl
 want one total, and only the original amount can be checked against its source.
 The conversion belongs in the program that loads the data.
 
+A row with an amount and no currency can't be added up with any other. If the
+currency may be empty, `sql/expectations.sql` has a query that finds those rows.
+
 An amount whose currency is not known still needs a row to point at, such as an
 *unknown* member of the dimension ([`V408`](reference/rules.md#v408)).
+
+### An amount that is counted twice
+
+`additive` says that a sum is right, and Varda can't know whether it is. The usual
+mistake is an amount for the whole that is repeated on each part: the freight
+charge of an order on each of its lines. `sql/hints.sql` looks for that. For each
+additive amount, and each column of the grain, it takes the rows that differ in
+that column only. If a column names a part of something, as a dock is known by its
+warehouse, and `determines` that warehouse, it does the same for the docks of one
+warehouse:
+
+| with_several | all_the_same | counted_again |
+| --- | --- | --- |
+| 1204 | 1187 | 58310.50 |
+
+Of 1204 orders with several lines, 1187 have the same freight charge on every
+line, and a sum over the lines counts 58,310.50 too much. So the charge belongs to
+the order, in a table with one row for each.
+
+A row here is a question and not a mistake: two lines can have the same price. So
+the file is separate from `sql/expectations.sql`, and a load shouldn't stop on it.
+Counts and zeros are left out, as those are often equal by chance.
 
 ## History: what happens when a value changes
 
@@ -353,6 +378,30 @@ Most dimensions need only a `natural_key`. Varda makes the constraint from it:
 unique on those columns, plus the version for type 2. Several columns are one
 compound key, as in `natural_key: [chain_code, store_number]`.
 
+### A key with another dimension in it
+
+Some things are only known within another one. Each warehouse numbers its docks
+from 1, so dock 7 says nothing until you know the warehouse. Name the dimension in
+the key:
+
+```yaml
+dimension: Dock
+scd_type: 1
+natural_key: [warehouse, dock_number]
+dimensions:
+  warehouse: Warehouse
+attributes:
+  dock_number: integer
+```
+
+The key is unique on `warehouse_key` and `dock_number`. So the warehouse has to be
+loaded first, and its code isn't repeated in the table of docks. If *Warehouse* is
+of type 2, it has a row for each version. Then give it a `durable_key`, and let the
+link join on that with `joins_on: durable_key`. Otherwise each change of a
+warehouse would give it new docks ([`V310`](reference/rules.md#v310)).
+
+### More than one key
+
 A dimension loaded from several sources often has two *alternative* identities,
 because each source identifies the thing its own way. Those are
 `alternate_keys`, used instead of a natural key:
@@ -433,6 +482,21 @@ line in a sum. It belongs in a table with one row for each order.
 
 You decide what a number determines. Varda doesn't look for it in your rows: that
 something is the same in every row today doesn't make it a rule.
+
+A dimension can say it too. In a table of deliveries, the dock determines the
+warehouse:
+
+```yaml
+dimensions:
+  dock: {to: Dock, determines: [warehouse]}
+  warehouse: Warehouse
+```
+
+This keeps the warehouse in the fact, where people filter on it, and says why it
+can't be just any warehouse. *Dock* has a link to *Warehouse* as well, so Varda
+writes a second query, which finds deliveries with another warehouse than their
+dock has. It doesn't if the link leads to one version of a warehouse, because the
+delivery and the dock can have met it at different times.
 
 With a vocabulary, the number can also stand for the order itself. See
 [A number of a thing without a table](binding.md#a-number-of-a-thing-without-a-table).

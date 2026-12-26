@@ -214,6 +214,12 @@ link:
     read: building-blocks.md#joins-on
     choices:
       durable_key: {title: Durable key, help: "The member, across all its versions."}
+  determines:
+    title: Goes with it
+    for: fact
+    type: columns
+    help: "What is the same in every row with this member, such as the tender of a lot. Varda writes a query that finds exceptions."
+    read: building-blocks.md#goes-with-it
   means: {title: Meaning, type: meaning, help: "The relation it stands for, in the vocabulary."}
   also_called: {title: Also called, type: list}
   physical_name: {title: Physical name, type: text}

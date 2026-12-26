@@ -476,6 +476,9 @@ class Column:
     #: The column of this table that holds each row's unit, such as the
     #: currency of an amount, or ``None``. Then :attr:`unit` is ``None``.
     unit_from: Ref[Column] | None = None
+    #: Whether this foreign key is a part of what its dimension's members are
+    #: recognized by, as a lot is by its tender and a number.
+    identifies: bool = False
     table: Table = field(init=False, repr=False)
 
     @property
@@ -700,7 +703,12 @@ class Table:
 
     @property
     def natural_keys(self) -> tuple[Column, ...]:
-        return self.by_role(ColumnRole.NATURAL_KEY)
+        """What a member is recognized by, a dimension it links to included."""
+        return tuple(
+            c
+            for c in self.columns
+            if c.role == ColumnRole.NATURAL_KEY or c.identifies
+        )
 
     @property
     def durable_keys(self) -> tuple[Column, ...]:

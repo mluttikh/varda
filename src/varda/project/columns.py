@@ -161,6 +161,7 @@ def _named(data: Mapping[str, Any], what: _Name) -> Iterator[Path]:
     for part, key in (
         (own, "previous_of"),
         (own, "determines"),
+        ("dimensions", "determines"),
         ("measures", "not_additive_over"),
     ):
         found = data.get(part)

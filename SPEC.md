@@ -46,7 +46,7 @@ table files*, has the reasoning.
 | `vocabulary.py` | ~63 | The metadata around a table and a column: what each extension and a project's `fields/` declare. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `output:` that cannot work are refused. |
 | `api.py` | ~480 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~1900 | The 51 `V` rules. The five `P` rules are in `project/checks.py`, which makes the 56 rules there are. |
+| `rules.py` | ~1900 | The 52 `V` rules. The five `P` rules are in `project/checks.py`, which makes the 57 rules there are. |
 | `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~340 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying what the model says to runtime under the `info` contract in `docs/sqlalchemy-info.md`. |
@@ -69,7 +69,7 @@ table files*, has the reasoning.
 | `project/` | ~12100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**29,259 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
+**29,691 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
 comment, 3,847 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -77,7 +77,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 1,238 tests in
-18,702 lines.
+19,197 lines.
 
 ### The five seams
 
@@ -95,7 +95,7 @@ An extension plugs in at exactly five places. Everything else is internal.
 4. **Claims** — a function from the model to what it claims about its
    data, built from the closed shapes in `varda.claims` and rendered beside
    Varda's own in `sql/expectations.sql`. A claim is about one table of the
-   model being generated from, and one that is not stops the run with a
+   model being generated from (`Agrees` follows one of its foreign keys), and one that is not stops the run with a
    `ClaimError` naming the extension.
 5. **Distribution** — a `varda.extensions` entry point, or a module named under
    `extensions:` in `varda.yaml`.
@@ -282,6 +282,32 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.9 — what the tenders showed.** The first tables of a year of Dutch tenders
+gave thirteen findings, and most ask for a sentence and not for a feature. Four
+change what a model can say.
+
+*A key can name a dimension.* A lot is known by its tender and a number, and the
+tender had to be copied into the lot as text to say so. `natural_key` and a
+dimension's `alternate_keys` take a role now. The column's role stays
+`FOREIGN_KEY`, and `Column.identifies` says that it is in the key, so
+`Table.natural_keys` has both. V310 refuses a link to one version, and a key that
+leads back to its own table: naming a row in RDF follows the keys.
+*A dimension determines too.* `lot: {to: Lot, determines: [tender]}`. Beside the
+query within the fact there is `Agrees`, the one claim that reads a second table:
+every row of a lot can agree on the wrong tender. It is only made where the two
+keys are the same kind of key and no versions are between them.
+*An amount needs its unit.* `unit: {from: currency}` with a currency that may be
+empty claims, as a `Requires`, that an amount has one.
+*Hints.* The value of a lot stood on each winner's row, and a sum was too high by
+billions, with every check content. No rule can know, but the rows show it.
+It asks it for the parts of one whole too, where the grain names a lot and the lot
+its tender. `sql/hints.sql` is a file of its own because an expectation's promise is that a row
+is a mistake, and this one is a question.
+
+V910 says once that a vocabulary is mostly drafts, instead of on every column. V408
+leaves an accumulating snapshot's dates alone: an empty one is a step to come.
+*`tests/test_links_and_amounts.py`*
 
 **0.9 — a unit that differs per row.** Dutch tenders are awarded in euros, dollars
 and pounds in one column, and `unit:` took one label. Calling the amount
