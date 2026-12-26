@@ -168,6 +168,12 @@ def _named(data: Mapping[str, Any], what: _Name) -> Iterator[Path]:
             if isinstance(held, Mapping):
                 at = (part, str(name), key)
                 yield from _listed(held.get(key), at, what.old)
+    for part in (own, "measures"):
+        found = data.get(part)
+        for name, held in found.items() if isinstance(found, Mapping) else ():
+            unit = held.get("unit") if isinstance(held, Mapping) else None
+            if fields.unit_from(unit) == what.old:
+                yield (part, str(name), "unit", "from")
 
 
 def _listed(value: Any, path: Path, name: str) -> Iterator[Path]:

@@ -435,6 +435,14 @@ manifest carries the rest.
 Varda does recommend one on every measure: two measures in different currencies
 add up cleanly and wrongly.
 
+One measure can have that problem by itself, when each row has its own currency.
+`unit: {from: currency}` names the column that holds it. It is one field with two
+forms, and not a second field, because a measure has one answer to the question
+what its numbers are in. A bare `unit: currency` couldn't be told from a label.
+The unit rules out adding up across currencies, so `additivity` is only about the
+other dimensions. Varda says it wherever the measure is described and leaves the
+conversion to the load: a rate is data.
+
 ## Why a size is part of the type
 
 `text(20)` and `decimal(18,2)` are types with their size, and Varda asks for the

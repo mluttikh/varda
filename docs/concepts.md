@@ -207,7 +207,39 @@ semi-additive over the date.
     both easy to make and invisible afterwards.
 
 A measure should also have a `unit`. Two measures in different currencies add up
-without complaint, and wrongly.
+without complaint, and wrongly. The unit is `EUR` or `kg`, not `currency` or
+`weight` ([`V712`](reference/rules.md#v712)).
+
+### When the unit differs per row
+
+A sale can be in euros in one row and in dollars in the next. Then name the
+dimension that holds the unit:
+
+```yaml
+dimensions:
+  currency: Currency
+measures:
+  paid_amount:
+    type: decimal(18,2)
+    unit: {from: currency}
+    additivity: additive
+```
+
+`from` takes a dimension or a degenerate dimension of the same table. `additive`
+now means: over every other dimension. You don't repeat the currency in
+`not_additive_over`. The website, the comments in the database, `bindings.json`
+and the MCP server all say to add up or compare only rows with the same
+currency. That holds for an average, a minimum and a maximum as well as for a
+sum. Counting rows is fine. Varda describes this; it doesn't stop a query that
+does it wrong.
+
+Also keep the amount in one currency, if you know the rate: a second measure
+such as `paid_amount_eur`, with `unit: EUR`. Kimball advises both, because people
+want one total, and only the original amount can be checked against its source.
+The conversion belongs in the program that loads the data.
+
+An amount whose currency is not known still needs a row to point at, such as an
+*unknown* member of the dimension ([`V408`](reference/rules.md#v408)).
 
 ## History: what happens when a value changes
 

@@ -473,6 +473,9 @@ class Column:
     #: The other columns that are the same in every row with one value of
     #: this one, in the order written: an order number's customer and date.
     determines: tuple[Ref[Column], ...] = ()
+    #: The column of this table that holds each row's unit, such as the
+    #: currency of an amount, or ``None``. Then :attr:`unit` is ``None``.
+    unit_from: Ref[Column] | None = None
     table: Table = field(init=False, repr=False)
 
     @property

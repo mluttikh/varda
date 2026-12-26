@@ -113,6 +113,8 @@ ul.changed { margin: 12px 0; }
 .pair { display: flex; gap: 8px; align-items: center; }
 .pair > input[type="number"] { width: 84px; flex: none; }
 .pair > span { color: var(--muted); font-size: var(--text-sm); white-space: nowrap; }
+.per-row { display: flex; gap: 6px; align-items: center; flex: none; font-size: var(--text-sm); white-space: nowrap; }
+.per-row input { width: auto; margin: 0; }
 
 /* One dimension, column or measure */
 .entries { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 8px; }

@@ -3606,3 +3606,169 @@ def test_the_editor_serves_the_manifest_with_the_way_in(
     assert answer.headers["Link-Template"] == '"/#/at/{place}"; rel="edit-form"'
     link.close()
     assert call(running, "/bindings.json", {"Host": "evil.example"}) == 403
+
+
+# --- a unit that differs per row -------------------------------------------
+
+CURRENCY = """\
+dimension: Currency
+description: A currency that amounts are in.
+scd_type: 1
+natural_key: code
+means: {nothing: external}
+attributes:
+  code:
+    type: text(3)
+    description: The ISO 4217 code.
+    means: {nothing: external}
+"""
+VALUE = """\
+  declared_value:
+    type: decimal(18,2)
+    unit: {from: currency}
+    additivity: additive
+    description: What the shipper says the goods are worth.
+    means: {nothing: external}
+"""
+
+
+@pytest.fixture
+def valued(project: pathlib.Path) -> pathlib.Path:
+    """Give a shipment a value, in the currency of its shipper."""
+    file = project / "tables" / "transport" / "currency.yaml"
+    file.write_text(CURRENCY, encoding="utf-8")
+    role = "  currency: {to: Currency, means: {nothing: external}}\n"
+    change(
+        project,
+        SHIPMENT,
+        "degenerate_dimensions:\n",
+        role + "degenerate_dimensions:\n",
+    )
+    change(project, SHIPMENT, "examples:\n", VALUE + "examples:\n")
+    return project
+
+
+def test_a_unit_can_differ_per_row(valued: pathlib.Path) -> None:
+    """Whoever reads of the amount reads which rows add up."""
+    assert not said(valued)
+    model = api.load(valued)
+    table = model.table("Shipment")
+    assert table is not None
+    column = table.column("declared_value")
+    assert column is not None
+    assert column.unit is None
+    assert column.unit_from is not None
+    assert column.unit_from.target is table.column("currency_key")
+    made = api.generate(model, Options(dialect="duckdb")).artifacts
+    comment = "only rows with the same currency_key."
+    assert (
+        f"in currency_key: add up or compare {comment}"
+        in made["sql/comments.sql"]
+    )
+    assert '"unit_from": "currency_key"' in made["python/mart.py"]
+    reference = next(x for r, x in made.items() if r.endswith("model.md"))
+    assert "unit: in `currency_key`; add up or compare only rows" in reference
+    manifest = json.loads(made["bindings.json"])
+    [value] = [
+        c
+        for t in manifest["tables"]
+        for c in t["columns"]
+        if c["name"] == "declared_value"
+    ]
+    assert value["additivity"] == "additive"
+    assert value["unit_from"] == "currency_key"
+    assert value["not_summed_over"] == ["currency_key"]
+    assert "unit" not in value
+    page = site.build(model)["tables/shipment.html"]
+    assert "in the row&#x27;s currency" in page
+    assert (
+        "Sum over every other dimension. Add up or compare only rows with "
+        "the same currency."
+    ) in page
+
+
+@pytest.mark.parametrize(
+    ("unit", "message"),
+    [
+        ("{from: curency}", "is not a dimension or degenerate dimension"),
+        ("{from: curency}", "currency"),
+        ("{from: unit_count}", "unit_count is a measure"),
+        ("{from: declared_value}", "is this column itself"),
+        ("{from: }", "say which column holds the unit"),
+        ("{from: currency, symbol: EUR}", "not both"),
+        ("{form: currency}", "from"),
+    ],
+)
+def test_a_wrong_column_for_a_unit_is_an_error(
+    valued: pathlib.Path, unit: str, message: str
+) -> None:
+    change(valued, SHIPMENT, "unit: {from: currency}", f"unit: {unit}")
+    [found] = [x for x in said(valued) if x.startswith("error")]
+    assert message in found
+
+
+def test_the_unit_of_a_row_is_said_once(valued: pathlib.Path) -> None:
+    """A stock's value has a date it is not summed over, and a currency."""
+    old = "    additivity: additive\n    description: What the shipper"
+    semi = (
+        "    additivity: semi_additive\n    not_additive_over: {}\n"
+        "    aggregate: last\n    description: What the shipper"
+    )
+    change(valued, SHIPMENT, old, semi.format("[shipped_date, currency]"))
+    [found] = said(valued)
+    assert "leave currency out" in found
+    change(valued, SHIPMENT, "[shipped_date, currency]", "shipped_date")
+    assert not said(valued)
+    page = site.build(api.load(valued))["tables/shipment.html"]
+    assert "take the last value there. Add up or compare only rows" in page
+
+
+def test_a_named_type_has_no_unit_of_a_row(valued: pathlib.Path) -> None:
+    text = (valued / "varda.yaml").read_text(encoding="utf-8")
+    assert "\ntypes:\n" in text
+    change(
+        valued,
+        "varda.yaml",
+        "\ntypes:\n",
+        "\ntypes:\n  money: {type: decimal, unit: {from: currency}}\n",
+    )
+    assert any("a type doesn't know the columns" in x for x in said(valued))
+
+
+def test_the_column_of_a_unit_follows_a_new_name(valued: pathlib.Path) -> None:
+    rename_column(valued, (SHIPMENT, "dimensions", "currency"), "paid_in")
+    text = (valued / SHIPMENT).read_text(encoding="utf-8")
+    assert "unit: {from: paid_in}" in text
+    assert not said(valued)
+
+
+def test_the_form_asks_about_rows_in_one_currency(
+    valued: pathlib.Path,
+) -> None:
+    found = tried(valued, SHIPMENT)["measures.declared_value.additivity"]
+    assert found["say"].startswith("Take two rows with the same currency that")
+    assert "currency" not in dict(found["over"])
+    other = tried(valued, SHIPMENT)["measures.unit_count.additivity"]
+    assert "currency" in dict(other["over"])
+
+
+def test_a_unit_that_differs_per_row_is_kept_from_linkml(
+    tmp_path: pathlib.Path,
+) -> None:
+    schema = yaml.safe_load(
+        (LINKML / "retail.yaml").read_text(encoding="utf-8")
+    )
+    slots = schema["classes"]["FctSale"]["attributes"]
+    name, slot = next(
+        (n, s)
+        for n, s in slots.items()
+        if (s.get("annotations") or {}).get("varda:role") == "MEASURE"
+    )
+    slot.pop("unit", None)
+    slot["annotations"]["varda:unit_from"] = "date_key"
+    model = tmp_path / "retail.yaml"
+    model.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    out = tmp_path / "mart"
+    assert cli.main(["convert", str(model), "--out", str(out)]) == 0
+    sale = files.read(out / "tables" / "sale.yaml").data
+    assert sale["measures"][name]["unit"] == {"from": "date"}

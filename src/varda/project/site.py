@@ -996,8 +996,8 @@ can be compared by it; a number says it is used in several roles.</p>
             # At the first of them only: it is the same word at each.
             ask = self._ask("additivity", asked)
             unit = (
-                f' <span class="unit">{_e(column.unit)}</span>'
-                if column.unit
+                f' <span class="unit">{_e(words.unit(column))}</span>'
+                if words.unit(column)
                 else ""
             )
             meaning = self._meaning(column)
@@ -1496,6 +1496,7 @@ holds what each one means.</p></div></header>
                     "required": c.required,
                     "references": c.references.name if c.references else None,
                     "unit": c.unit,
+                    "unit_from": c.unit_from.name if c.unit_from else None,
                     "means": words.meanings(self.model, c),
                     "fields": self._own_data(c),
                 }

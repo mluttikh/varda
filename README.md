@@ -47,7 +47,7 @@ generates from it:
 
 ```console
 $ varda check examples/retail
-8 tables checked against 55 rules (varda 0.8.0): 0 errors, 0 warnings
+8 tables checked against 56 rules (varda 0.8.0): 0 errors, 0 warnings
 
 $ varda generate examples/retail --out out/
 wrote out/bindings.json
@@ -106,7 +106,7 @@ See [Give AI assistants the tables](https://mluttikh.github.io/varda/agents/).
 **Conformed dimensions, shared.** A mart names another project's folder under
 `shared:` and uses its dimensions as if they were its own.
 
-**Fifty-five rules** that catch the mistakes worth catching. The code says where
+**Fifty-six rules** that catch the mistakes worth catching. The code says where
 to look:
 
 | | |
@@ -118,7 +118,7 @@ to look:
 | `V401`–`V409` | references — a fact without dimensions, a foreign key pointing at a fact, one typed unlike the key it names |
 | `V503`–`V509` | history — a version column on a dimension that keeps no versions, a previous value of nothing |
 | `V602`–`V610` | hierarchies — a path of one level, a level nobody can read, a tree whose parent is no key into its own table |
-| `V704`–`V709` | measures — a decimal without its precision, a last value over two dimensions at once |
+| `V704`–`V712` | measures — a decimal without its precision, a last value over two dimensions at once, a unit that is none |
 | `V801`–`V807` | names and types — two tables with one name in the database, a column narrower than its codes, bounds in the wrong order |
 | `V901`–`V913` | the vocabulary — a term it doesn't have, a retired one, a property of another kind of thing, a code list that disagrees with it |
 

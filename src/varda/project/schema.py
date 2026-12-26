@@ -448,7 +448,16 @@ class _Builder:
                 ]
             },
             "integer": {"type": "integer"},
-            "unit": {"type": ["string", "object"]},
+            "unit": {
+                "type": ["string", "object"],
+                "properties": {
+                    "from": {
+                        "type": "string",
+                        "description": "The dimension or column that holds "
+                        "the unit of each row, such as currency.",
+                    }
+                },
+            },
             "rows": {"type": "array", "items": {"type": "object"}},
             "drills": {"type": "object"},
             "keys": {"type": "object"},

@@ -870,9 +870,32 @@ group by, such as a size or a year, belongs in a dimension.
 
 **The mistake to watch for** is one column with two units. Some amounts are in euros
 and some in dollars, and their sum is a number without a meaning. No database
-complains. Convert the amounts in the load, and give the measure its unit. If you
-need the original amounts too, put them in a second measure, with the currency as a
-dimension.
+complains. Keep two amounts instead: the original one, which gets its unit from the
+currency in its row, and one in a single currency, converted in the load.
+
+```yaml
+fact: Sale
+degenerate_dimensions:
+  currency:
+    type: text(3)
+    required: true
+    description: The ISO 4217 code of the currency the customer paid in.
+measures:
+  paid_amount:
+    type: decimal(18,2)
+    unit: {from: currency}
+    additivity: additive
+    description: What the customer paid, in the currency of the sale.
+  paid_amount_eur:
+    type: decimal(18,2)
+    unit: EUR
+    additivity: additive
+    description: The same amount, at the exchange rate of the day of the sale.
+```
+
+The currency can be a dimension with a table of its own too. Add up or compare `paid_amount` only for rows with the same currency. Counting rows is
+always fine. The rate and the day you choose are part of what `paid_amount_eur` means,
+so say them in its description.
 
 **How to do it:** [`varda edit`](getting-started.md#write-it-in-a-form-instead), or
 [the fields of a measure](reference/fields.md#a-measure).
@@ -889,7 +912,9 @@ dimension.
 
     Each needs its [additivity](#additivity). A decimal number without digits gets a
     warning ([V707](reference/rules.md#v707)), as the database would then choose how
-    much it rounds. Varda doesn't check that a value has the unit you say.
+    much it rounds. Varda
+    warns about a unit that is none, such as `currency` ([V712](reference/rules.md#v712)),
+    but doesn't check that a value has the unit you say.
 
     Source: [Kimball, facts for
     measurement](https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/facts-for-measurement/)

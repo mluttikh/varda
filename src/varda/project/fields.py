@@ -848,8 +848,41 @@ def _is_meaning(
 def _is_unit(
     value: Any, declared: Field, path: Path, names: Names, table: Any
 ) -> Iterator[Problem]:
-    if isinstance(value, Mapping):
-        yield from _unknown(value, UNIT_KEYS, path, "in a unit")
+    if not isinstance(value, Mapping):
+        return
+    if "from" not in value:
+        yield from _unknown(value, (*UNIT_KEYS, "from"), path, "in a unit")
+        return
+    if len(value) > 1:
+        yield Problem(
+            path, "a unit is the same in every row, or it has from; not both"
+        )
+    name = unit_from(value)
+    own = columns_in(table)
+    allowed = [str(k) for s in ("dimensions", own) for k in table.get(s) or {}]
+    if not name:
+        yield Problem(
+            path, "say which column holds the unit, as in {from: currency}"
+        )
+    elif name == path[-2]:
+        yield Problem((*path, "from"), f"{name} is this column itself")
+    elif name in (table.get("measures") or {}):
+        yield Problem(
+            (*path, "from"), f"{name} is a measure, and can't hold a unit"
+        )
+    elif name not in allowed:
+        what = own[:-1].replace("_", " ")
+        yield Problem(
+            (*path, "from"),
+            f"{name} is not a dimension or {what} of this table"
+            f"{closest(name, allowed) or '; add it first'}",
+        )
+
+
+def unit_from(unit: Any) -> str:
+    """Name the column that holds the unit of each row, if one does."""
+    found = unit.get("from") if isinstance(unit, Mapping) else None
+    return found if isinstance(found, str) else ""
 
 
 def _entries(
@@ -926,6 +959,13 @@ def _said_elsewhere(
 def _additivity(details: Mapping[str, Any], at: Path) -> Iterator[Problem]:
     """Check that a semi-additive measure, and no other, names its limits."""
     semi = details.get("additivity") == "semi_additive"
+    unit = unit_from(details.get("unit"))
+    if unit and unit in _as_list(details.get("not_additive_over")):
+        yield Problem(
+            (*at, "not_additive_over"),
+            f"leave {unit} out: the unit is from there, which already says "
+            "that only rows with the same one add up",
+        )
     if semi and not details.get("not_additive_over"):
         yield Problem(
             at,

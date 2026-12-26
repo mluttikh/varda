@@ -703,6 +703,15 @@ def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
             out.append(
                 Problem(("types", str(name)), f"{written} is not a type")
             )
+        unit = raw.get("unit") if isinstance(raw, Mapping) else None
+        if isinstance(unit, Mapping) and "from" in unit:
+            out.append(
+                Problem(
+                    ("types", str(name), "unit"),
+                    "a type doesn't know the columns of a table; write "
+                    "unit: {from: …} at the measure",
+                )
+            )
     for name, iri in (data.get("prefixes") or {}).items():
         if not isinstance(iri, str):
             out.append(
@@ -897,16 +906,27 @@ def column_path(data: Mapping[str, Any], name: str) -> Path:
     return ()
 
 
-def _determines(
+def _others(
     data: Mapping[str, Any], details: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """Name the columns that are the same in every row with a number."""
+    """Name the other columns of the table that one refers to.
+
+    Those that are the same in every row with a number, and the one that
+    holds the unit of each row.
+    """
     links = data.get("dimensions") or {}
-    named = [
-        link_column(name) if name in links else name
-        for name in _listed(details.get("determines"))
-    ]
-    return {"varda:determines": named} if named else {}
+
+    def called(name: str) -> str:
+        return link_column(name) if name in links else name
+
+    out: dict[str, Any] = {}
+    named = [called(name) for name in _listed(details.get("determines"))]
+    if named:
+        out["varda:determines"] = named
+    per_row = fields.unit_from(details.get("unit"))
+    if per_row:
+        out["varda:unit_from"] = called(per_row)
+    return out
 
 
 def _listed(value: Any) -> list[str]:
@@ -1223,6 +1243,9 @@ class _Reader:
             raw = column.annotations.text("varda:previous_of")
             if raw is not None:
                 _set(column, previous_of=Ref(raw, table.column(raw)))
+            unit = column.annotations.text("varda:unit_from")
+            if unit is not None:
+                _set(column, unit_from=Ref(unit, table.column(unit)))
             over = column.annotations.get("varda:semi_additive_over") or ()
             _set(
                 column,
@@ -1311,13 +1334,18 @@ class _Reader:
                 details,
                 plain,
                 required=name in unique,
-                extra=_determines(data, details),
+                extra=_others(data, details),
             )
             for name, details in given.items()
         ]
         measures = [
             self._column(
-                table, name, details, ColumnRole.MEASURE, required=True
+                table,
+                name,
+                details,
+                ColumnRole.MEASURE,
+                required=True,
+                extra=_others(data, details),
             )
             for name, details in _section(data, "measures", "type").items()
         ]
@@ -1567,6 +1595,8 @@ def _unit(value: Any) -> Unit | None:
         return None
     if not isinstance(value, Mapping):
         return Unit(symbol=str(value))
+    if "from" in value:
+        return None  # each row has its own, in the column named there
     known = {k: v for k, v in value.items() if k in fields.UNIT_KEYS}
     known["exact_mappings"] = tuple(_listed(known.get("exact_mappings")))
     return Unit(**known)

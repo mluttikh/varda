@@ -167,6 +167,11 @@ def _columns(table: Table, vocabulary: Vocabulary) -> list[str]:
             notes.append(_summed(column, column.additivity))
         if column.unit:
             notes.append(f"unit: `{column.unit}`")
+        if column.unit_from is not None:
+            notes.append(
+                f"unit: in `{column.unit_from}`; add up or compare only rows "
+                "with the same one"
+            )
         if analysis.bounds(column) != (None, None):
             notes.append(analysis.within(column))
         # The width, for the person writing the query rather than the one

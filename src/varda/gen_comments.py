@@ -206,6 +206,12 @@ class _Words:
         if column.unit:
             parts.append(f"Unit: {column.unit}.")
         parts.append(_summing(column))
+        if column.unit_from is not None:
+            held = _physical(column, column.unit_from.name)
+            parts.append(
+                f"Each row has its own unit, in {held}: add up or compare "
+                f"only rows with the same {held}."
+            )
         joined = analysis.reference(column)
         if joined is not None:
             parts.append(

@@ -495,6 +495,10 @@ def _resolve_references(model: Model, table: Table, column: Column) -> None:
     if previous is not None:
         name = previous.strip()
         _set(column, previous_of=Ref(name, table.column(name)))
+    unit = column.annotations.text("varda:unit_from")
+    if unit is not None:
+        name = unit.strip()
+        _set(column, unit_from=Ref(name, table.column(name)))
     over = _strings(column.annotations.get("varda:semi_additive_over"))
     _set(
         column,

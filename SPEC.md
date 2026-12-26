@@ -46,7 +46,7 @@ table files*, has the reasoning.
 | `vocabulary.py` | ~63 | The metadata around a table and a column: what each extension and a project's `fields/` declare. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `output:` that cannot work are refused. |
 | `api.py` | ~480 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~1900 | The 50 `V` rules. The five `P` rules are in `project/checks.py`, which makes the 55 rules there are. |
+| `rules.py` | ~1900 | The 51 `V` rules. The five `P` rules are in `project/checks.py`, which makes the 56 rules there are. |
 | `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~340 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying what the model says to runtime under the `info` contract in `docs/sqlalchemy-info.md`. |
@@ -69,7 +69,7 @@ table files*, has the reasoning.
 | `project/` | ~12100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**29,051 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
+**29,259 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
 comment, 3,847 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -77,7 +77,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 1,238 tests in
-18,496 lines.
+18,702 lines.
 
 ### The five seams
 
@@ -282,6 +282,20 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.9 — a unit that differs per row.** Dutch tenders are awarded in euros, dollars
+and pounds in one column, and `unit:` took one label. Calling the amount
+semi-additive over the currency left two warnings nobody could solve: no unit,
+and nothing to take in place of the sum, as there is no last or highest of
+dollars and euros. `unit: {from: currency}` names a dimension or a column of the
+same table. `Column.unit_from` is that column, and `Column.unit` is then `None`.
+The additivity stays about the other dimensions, and naming the currency in
+`not_additive_over` too is refused. Everything that describes the measure says
+to add up or compare only rows with the same one; `bindings.json` has it in
+`unit_from` and in `not_summed_over`. A named type can't have one, since it
+knows no table. SAP's `@Semantics.amount.currencyCode` and OData's
+`ISOCurrency` point at a column in the same way. The conversion is the load's.
+*`test_a_unit_can_differ_per_row`*
 
 **0.8 — what goes with a number.** In that project a stop has the number of its
 train service, and also the service's operator and type of train. V903 rightly

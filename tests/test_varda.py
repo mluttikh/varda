@@ -1439,6 +1439,46 @@ def test_v709_a_first_or_last_across_two_orders(
     assert "need one dimension to go by" in on[0].message
 
 
+@pytest.mark.parametrize(
+    ("unit", "instead"),
+    [
+        ("currency", "EUR"),
+        ("Invoice currency", "EUR"),
+        ("gross_weight", "kg"),
+    ],
+)
+def test_v712_a_unit_that_is_none(
+    tmp_path: pathlib.Path, unit: str, instead: str
+) -> None:
+    """It would silence the question for a unit without an answer to it."""
+    table = dimension()
+    table["attributes"]["amount"] = {
+        "range": "integer",
+        "unit": {"symbol": unit},
+    }
+    fired = list(findings(build(tmp_path, {"DimThing": table})))
+    said = [f.message for f in fired if f.code == "V712"]
+    assert len(said) == 1
+    assert said[0].startswith(f"{unit} is what the numbers measure")
+    assert said[0].endswith(f"write the unit, such as {instead}")
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["EUR", "kg", "count", "ratio", "pallet", "number", "t", "%", "km/h"],
+)
+def test_v712_leaves_every_unit_alone(
+    tmp_path: pathlib.Path, unit: str
+) -> None:
+    table = dimension()
+    table["attributes"]["amount"] = {
+        "range": "integer",
+        "unit": {"symbol": unit},
+    }
+    fired = list(findings(build(tmp_path, {"DimThing": table})))
+    assert "V712" not in {f.code for f in fired}
+
+
 def test_the_docs_say_what_a_semi_additive_measure_takes(
     tmp_path: pathlib.Path,
 ) -> None:

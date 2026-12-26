@@ -147,8 +147,37 @@ def limits(column: Column) -> str:
     return f"maximum {high}" if high is not None else ""
 
 
+def unit_column(column: Column) -> str:
+    """Say what people call the column with each row's unit: "currency"."""
+    ref = column.unit_from
+    if ref is None:
+        return ""
+    return within(ref.target) if ref.target else ref.name
+
+
+def unit(column: Column) -> str:
+    """Say what a number is in: "EUR", or "in the row's currency"."""
+    per_row = unit_column(column)
+    return f"in the row's {per_row}" if per_row else column.unit or ""
+
+
 def sums(column: Column) -> tuple[str, str, str]:
     """Say over what a measure sums: how it looks, the term, and what it is."""
+    look, term, said = _sums(column)
+    per_row = unit_column(column)
+    if not per_row:
+        return look, term, said
+    if column.additivity == Additivity.ADDITIVE:
+        look, said = "partly", "Sum over every other dimension."
+    does = (
+        "Compare"
+        if column.additivity == Additivity.NON_ADDITIVE
+        else "Add up or compare"
+    )
+    return look, term, f"{said} {does} only rows with the same {per_row}."
+
+
+def _sums(column: Column) -> tuple[str, str, str]:
     if column.additivity == Additivity.ADDITIVE:
         return "yes", "Additive", "Sum over every dimension."
     if column.additivity == Additivity.SEMI_ADDITIVE:

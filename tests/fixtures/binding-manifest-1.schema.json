@@ -383,20 +383,24 @@
           "type": "string",
           "description": "The unit its numbers are in."
         },
+        "unit_from": {
+          "type": "string",
+          "description": "The column that holds each row's unit, when it differs per row: the currency of an amount. Add up or compare only rows with the same one; counting them is fine. It is in not_summed_over too, and aggregate doesn't apply to it. Since varda 0.9."
+        },
         "additivity": {
           "enum": [
             "additive",
             "semi_additive",
             "non_additive"
           ],
-          "description": "For a measure, whether it may be summed: across everything, across everything but not_summed_over, or not at all."
+          "description": "For a measure, whether it may be summed: across everything, across everything but not_summed_over, or not at all. An additive measure with a unit_from is summed across everything but that column."
         },
         "not_summed_over": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "For a semi-additive measure, the columns it must not be summed across (usually the date)."
+          "description": "The columns a measure must not be summed across: those of a semi-additive measure (usually the date), and the one in unit_from."
         },
         "aggregate": {
           "enum": [

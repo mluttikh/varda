@@ -268,7 +268,7 @@ measure:
     type: unit
     level: recommended
     essential: true
-    help: "EUR, kg, count. Two currencies add up without complaint, and wrongly."
+    help: "EUR, kg, count. Amounts in several currencies add up without complaint, and wrongly. Does the unit differ per row? Then choose the dimension that holds it, and also keep the amount in one currency if you know the rate."
   additivity:
     title: Additivity
     level: required
