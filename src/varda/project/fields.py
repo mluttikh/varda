@@ -723,7 +723,15 @@ def _is_choice(
     value: Any, declared: Field, path: Path, names: Names, table: Any
 ) -> Iterator[Problem]:
     said = source.as_text(value)
-    if said not in declared.choices:
+    if path == ("default_additivity",) and not said.startswith("non"):
+        # The nearest word is the opposite of what was meant.
+        yield Problem(
+            path,
+            "only non_additive can be a default: a measure that is wrongly "
+            "summed gives no error. Say additivity on each measure, or once "
+            "in a type of your own under types: in varda.yaml",
+        )
+    elif said not in declared.choices:
         yield Problem(
             path, _not_one_of(said, declared.choices, "a choice here")
         )
@@ -1273,6 +1281,10 @@ def _wanted(
             )
 
 
+#: What a type can say for every measure that has it.
+TYPED = frozenset({"additivity", "default_additivity"})
+
+
 def check_defaults(said: Any, groups: Sequence[Group]) -> Iterator[Problem]:
     """Check ``defaults:``, the values tables get unless they differ."""
     root = ("defaults",)
@@ -1282,7 +1294,20 @@ def check_defaults(said: Any, groups: Sequence[Group]) -> Iterator[Problem]:
         yield Problem(root, "name a group of your own fields, then its values")
         return
     known = {g.name: g for g in groups if g.table}
-    yield from _unknown(said, known, root, "of your own")
+    ours = {
+        k for k in said if k not in known and k in {*core()["table"], *TYPED}
+    }
+    for name in sorted(ours):
+        where = (
+            "say additivity in a type of your own, under types: in varda.yaml"
+            if name in TYPED
+            else f"say {name} in each table"
+        )
+        yield Problem(
+            (*root, name), f"defaults are for your own metadata only; {where}"
+        )
+    others = {k: v for k, v in said.items() if k not in ours}
+    yield from _unknown(others, known, root, "of your own")
     for name, values in said.items():
         group, at = known.get(name), (*root, name)
         if group is None:

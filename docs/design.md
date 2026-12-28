@@ -433,6 +433,12 @@ own additivity still wins. Each measure reads as having its additivity, so no
 generator and no extension needs to know about the default; the generated
 documentation says which ones took it.
 
+A folder can't give it, nor a `fact_type` or an `scd_type`. An `scd_type` of 2
+adds columns, so a table that moves to another folder would change in the
+database, and a new snapshot in a folder of transactions would become one
+unnoticed. What repeats is the kind of measure, and a named type says that once,
+additive ones included: whoever writes `money` has said what it is.
+
 ## Why a unit is only a label
 
 A unit is not a dimensional modeling concept. Nothing about a star schema
