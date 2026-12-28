@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~12100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**29,869 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
+**29,937 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
 comment, 3,847 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,318 tests in
-19,503 lines.
+checks and the reference page are all made from it. And 1,332 tests in
+19,568 lines.
 
 ### The five seams
 
@@ -294,6 +294,14 @@ from. `{table}` alone would lose the role of a single `ordered_on: Date`, which 
 rule can see, so the documentation prefers `{role}`. A folder can't have a
 convention: a table that moves keeps its names, and one mart has one convention.
 *`tests/test_key_naming.py`*
+
+**0.10 — a text is what somebody wrote.** `version: 1.10` was 1.1, and so was a
+value in a field of the project's own that holds text. A number the files are read
+into now knows how it was written, and gives that where a text is wanted: `1.10`,
+`+49` and `1e3` need no quotes. It is still a number to a bound or an `integer`
+field, and one the form doesn't change stays as it is in the file.
+*`test_a_text_that_looks_like_a_number_stays_as_written`,
+`test_a_change_beside_a_number_leaves_it_as_written`*
 
 **0.9 — what the tenders showed.** The first tables of a year of Dutch tenders
 gave thirteen findings, and most ask for a sentence and not for a feature. Four

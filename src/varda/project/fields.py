@@ -73,6 +73,9 @@ SIMPLE_TYPES = (
 )
 
 
+#: Those that hold something else than text.
+NOT_TEXT = frozenset({"integer", "decimal", "boolean"})
+
 #: Where a project's own field may be shown, apart from its own card.
 SHOWN = ("badge", "column")
 
@@ -187,11 +190,17 @@ class Field:
         """List what is written here, however many that is, without the ``@``.
 
         One value of a field that takes several needs no brackets, and a
-        GitHub name no ``@``, which YAML only takes in quotes.
+        GitHub name no ``@``, which YAML only takes in quotes. Nor does a
+        text that looks like a number: it is the text somebody wrote.
         """
         if raw in (None, "", [], {}):
             return []
         found = raw if self.many and isinstance(raw, list) else [raw]
+        if self.type not in NOT_TEXT:
+            found = [
+                source.as_text(v) if isinstance(v, (int, float)) else v
+                for v in found
+            ]
         if self.type != "github":
             return list(found)
         return [v.removeprefix("@") if isinstance(v, str) else v for v in found]
@@ -659,8 +668,8 @@ def _value(
         yield from _is_choice(value, declared, path, names, table)
     if (
         declared.pattern
-        and isinstance(value, (str, int))
-        and not re.fullmatch(declared.pattern, str(value))
+        and isinstance(value, (str, int, float))
+        and not re.fullmatch(declared.pattern, source.as_text(value))
     ):
         yield Problem(
             path, f"{value} does not look right: {declared.help or 'see help'}"
@@ -703,9 +712,10 @@ def _is_text(
 def _is_choice(
     value: Any, declared: Field, path: Path, names: Names, table: Any
 ) -> Iterator[Problem]:
-    if str(value) not in declared.choices:
+    said = source.as_text(value)
+    if said not in declared.choices:
         yield Problem(
-            path, _not_one_of(str(value), declared.choices, "a choice here")
+            path, _not_one_of(said, declared.choices, "a choice here")
         )
 
 

@@ -92,6 +92,25 @@ def _same(one: Any, other: Any, path: source.Path) -> bool:
     )
 
 
+def _as_it_was(old: Any, new: Any) -> Any:
+    """Take the numbers that did not change from the file.
+
+    The form knows ``1.10`` as 1.1, and what is beside it may have changed.
+    """
+    if isinstance(old, Mapping) and isinstance(new, Mapping):
+        return {k: _as_it_was(old.get(str(k)), v) for k, v in new.items()}
+    if isinstance(old, list) and isinstance(new, list):
+        return [
+            next((o for o in old if _number(o) and _number(v) and o == v), v)
+            for v in new
+        ]
+    return old if _number(old) and _number(new) and old == new else new
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 @dataclass
 class _Entry:
     """One name or list item in the file, with the lines that are its own."""
@@ -156,6 +175,8 @@ class _Merge:
         ((_, new),) = named.items()
         if _same(old, new, path):
             return entry.body
+        new = _as_it_was(old, new)
+        named = dict.fromkeys(named, new)
         node = entry.node
         inside = node.start_mark.line
         own_lines = (
