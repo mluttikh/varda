@@ -63,7 +63,7 @@ it is what the editor completes from.
 | `varda.yaml` | The name of the model, types to reuse, defaults, what is required, the vocabulary, and the options for generating |
 | `tables/` | One file per fact, dimension or bridge, in folders if you like |
 | `tables/…/_folder.yaml` | What the tables in a folder share, and what is required of them |
-| `codes/` | One file per code list |
+| `codes/` | One file per code list, in the same folders if you like |
 | `fields/` | Your own metadata. `fields/ownership.yaml` adds the owner, the steward and the rest to every table |
 | `meaning/` | The digest of the vocabulary, as termloom publishes it |
 
@@ -176,6 +176,13 @@ tables, don't depend on it, so a table can move to another folder and nothing
 else changes. For the same reason two tables can't have the same name in
 different folders. A folder may hold other folders, and the nearest one wins.
 
+**Code lists** can be in folders too. `codes/transport/` is the same folder as
+`tables/transport/`, so there is one `_folder.yaml`, below `tables/`. A folder
+with only code lists can have one there as well. From it a code list gets its
+[owner on GitHub](#owners-on-github), and nothing else. Put a list that several
+folders use in the folder of the team that decides on it, or directly in
+`codes/`.
+
 ## What is required
 
 Some projects can't start before every owner is known, and others want a first
@@ -280,11 +287,13 @@ codeowners: ownership.owner
 
 `varda codeowners my-mart` writes them to the repository's `CODEOWNERS` file:
 a line for each folder with an owner, and one for each table with another owner
-than its folder. The lines go between two marks, and Varda leaves the rest of
+than its folder. The code lists in `codes/transport/` have the owner of
+`tables/transport/`, and those directly in `codes/` the one that `defaults:` in
+`varda.yaml` names. The lines go between two marks, and Varda leaves the rest of
 the file alone.
 
-Run it again when an owner changes, or when a table gets another name or
-folder. `varda codeowners my-mart --check` writes nothing and fails when the
+Run it again when an owner changes, when a table gets another name or folder, or
+when a folder gets its first code list. `varda codeowners my-mart --check` writes nothing and fails when the
 file is out of date, so your CI can catch it.
 
 A few things are up to GitHub:

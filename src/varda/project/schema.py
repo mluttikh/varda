@@ -27,7 +27,7 @@ DRAFT = "http://json-schema.org/draft-07/schema#"
 FILES: dict[str, str | list[str]] = {
     "table": ["tables/**/*.yaml", "!tables/**/_folder.yaml"],
     "folder": "tables/**/_folder.yaml",
-    "codes": "codes/*.yaml",
+    "codes": "codes/**/*.yaml",
     "fields": "fields/*.yaml",
     "project": "varda.yaml",
 }

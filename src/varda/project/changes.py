@@ -200,7 +200,7 @@ def rename_folder(project: Project, path: str, name: str, title: str) -> str:
 
     No table's name depends on the folder it is in, so no other file changes.
     """
-    root = project.root / "tables"
+    roots = [project.root / top for top in ("tables", "codes")]
     if not path or path not in project.folders:
         msg = f"there is no folder {path}"
         raise ChangeError(msg)
@@ -209,7 +209,7 @@ def rename_folder(project: Project, path: str, name: str, title: str) -> str:
         raise ChangeError(msg)
     around = path.rpartition("/")[0]
     to = f"{around}/{name}" if around else name
-    if to != path and (root / to).exists():
+    if to != path and any((root / to).exists() for root in roots):
         msg = f"there already is a folder {to}"
         raise ChangeError(msg)
     doc = project.described.get(f"tables/{path}/{reader.FOLDER}")
@@ -222,9 +222,13 @@ def rename_folder(project: Project, path: str, name: str, title: str) -> str:
             else source.write({"title": shown})
         )
     if to != path:
-        (root / path).rename(root / to)
+        for root in roots:
+            if (root / path).is_dir():
+                (root / path).rename(root / to)
     if text:
-        (root / to / reader.FOLDER).write_text(text, encoding="utf-8")
+        file = roots[0] / to / reader.FOLDER
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
     return to
 
 
@@ -234,6 +238,13 @@ def delete(project: Project, file: str) -> Change:
         inside = file.removesuffix(reader.FOLDER)
         tables = [
             title_of(project, r) for r in project.tables if r.startswith(inside)
+        ]
+        # A code list there has its owner from this file too.
+        lists = inside.replace("tables/", "codes/", 1)
+        tables += [
+            words.spoken(kind_and_name(doc.data)[1]) or rel
+            for rel, doc in project.codes.items()
+            if rel.startswith(lists)
         ]
         folders = [
             r for r in project.described if r.startswith(inside) and r != file

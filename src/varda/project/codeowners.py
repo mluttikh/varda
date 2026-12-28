@@ -1,9 +1,10 @@
-"""Who GitHub asks to review a change to a table: the ``CODEOWNERS`` file.
+"""Who GitHub asks to review a change to a file: the ``CODEOWNERS`` file.
 
 A project names the field that says so, ``codeowners: ownership.owner``, and
 this writes what the tables and their folders have in it as the lines GitHub
-reads. They go between two marks, so the rest of the file stays whoever's it
-was, and two projects in one repository each keep their own.
+reads. A code list has the owner of the folder it is in. The lines go between
+two marks, so the rest of the file stays whoever's it was, and two projects in
+one repository each keep their own.
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ class Plan:
     path: pathlib.Path
     text: str
     changed: bool
-    #: The tables nobody is named for.
+    #: The tables and code lists nobody is named for.
     unowned: tuple[str, ...] = ()
 
     def write(self) -> None:
@@ -111,7 +112,8 @@ def _lines(
 
     The last line that matches a file is the one GitHub goes by, so a folder
     comes before what is in it. A table its folder speaks for needs no line,
-    and neither does the next one somebody adds there.
+    and neither does the next one somebody adds there. ``codes/transport`` is
+    the same folder as ``tables/transport``, so it has the same owners.
     """
     group = str(project.settings.data[SETTING]).partition(".")[0]
     lines: list[str] = []
@@ -125,6 +127,9 @@ def _lines(
         if owners != around:
             where = f"/tables/{path}/" if path else "/tables/"
             lines.append(_line(base + where, owners))
+            where = where.replace("/tables/", "/codes/", 1)
+            if any(f"/{file}".startswith(where) for file in project.codes):
+                lines.append(_line(base + where, owners))
     unowned = []
     known = {file: table for table, file in project.files.items()}
     for file in sorted(project.tables):
@@ -138,9 +143,19 @@ def _lines(
         owners = _owners(field, value, file)
         if not owners:
             unowned.append(known[file])
-        if owners != of_folder[file.removeprefix("tables/").rpartition("/")[0]]:
+        if owners != of_folder[_folder(file)]:
             lines.append(_line(f"{base}/{file}", owners))
+    unowned += [
+        str(doc.data.get("codes") or file)
+        for file, doc in project.codes.items()
+        if not of_folder[_folder(file)]
+    ]
     return lines, tuple(unowned)
+
+
+def _folder(file: str) -> str:
+    """Read which folder a table or a code list is in."""
+    return file.partition("/")[2].rpartition("/")[0]
 
 
 def _owners(field: Field, value: Any, where: str) -> list[str]:

@@ -42,7 +42,7 @@ _NAME = "[a-z][a-z0-9_]*"
 FILE = re.compile(
     rf"tables/({_NAME}/)*{_NAME}\.yaml"
     rf"|tables/({_NAME}/)+{re.escape(reader.FOLDER)}"
-    rf"|codes/{_NAME}\.yaml"
+    rf"|codes/({_NAME}/)*{_NAME}\.yaml"
 )
 
 ENTRIES = fields.SHORT
@@ -183,8 +183,13 @@ class Editor:
                     "title": words.spoken(str(doc.data.get("codes") or rel)),
                     "description": str(doc.data.get("description") or ""),
                     "open": counts.get(rel, 0),
+                    "folder": reader.folder_of(rel),
                 }
-                for rel, doc in project.codes.items()
+                # By name, whatever folder each is in.
+                for rel, doc in sorted(
+                    project.codes.items(),
+                    key=lambda x: (x[0].rpartition("/")[2], x[0]),
+                )
             ],
             "broken": [
                 {"file": rel, "message": p.message, "line": p.line}
@@ -405,7 +410,7 @@ class Editor:
             old.read_text(encoding="utf-8") if old and old.is_file() else "",
             plain,
         )
-        project = self._with(file, text)
+        project = self._with(file, text, was)
         model = project.model
         table = next(
             (t for t in model.tables if project.files.get(t.name) == file), None

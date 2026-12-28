@@ -234,7 +234,10 @@ class Folder:
 
 
 def folder_of(rel: str) -> str:
-    """Read which folder a file of ``tables/`` is in: ``""`` for none."""
+    """Read which folder a table or a code list is in: ``""`` for none.
+
+    ``tables/transport`` and ``codes/transport`` are one folder.
+    """
     return "/".join(rel.split("/")[1:-1])
 
 
@@ -424,11 +427,12 @@ def load(
 def texts(root: pathlib.Path) -> dict[str, str]:
     """Read every table, folder and code list file, by its path from the root.
 
-    A table may be in a folder inside ``tables/``, as deep as anybody likes.
+    A table may be in a folder inside ``tables/``, as deep as anybody likes,
+    and a code list in one inside ``codes/``.
     """
     found = [
         *sorted((root / "tables").rglob("*.yaml")),
-        *sorted((root / "codes").glob("*.yaml")),
+        *sorted((root / "codes").rglob("*.yaml")),
     ]
     return {
         p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
@@ -476,7 +480,11 @@ def build(
             for r, s in read.items()
             if r.startswith("tables/") and r not in described
         },
-        codes={r: s for r, s in read.items() if r.startswith("codes/")},
+        codes={
+            r: s
+            for r, s in read.items()
+            if r.startswith("codes/") and r not in described
+        },
         registry=_registry(root, settings, active, own, shared),
         problems=problems,
         described=described,
@@ -487,6 +495,12 @@ def build(
         problems[rel] = [*doc.problems, *_check_folder(doc.data, groups)]
         if not folder_of(rel):
             message = f"say this in {PROJECT}: it holds for every table"
+            problems[rel] = [Problem((), message)]
+        elif rel.startswith("codes/"):
+            message = (
+                f"say this in tables/{folder_of(rel)}/{FOLDER}: a folder is "
+                "the same one for tables and for code lists"
+            )
             problems[rel] = [Problem((), message)]
     project.folders = _folders(project)
     for rel, doc in project.tables.items():
@@ -508,12 +522,18 @@ def build(
         wrong += sharing.clashes(shared, kind, str(doc.data.get(kind)))
         problems[rel] = wrong
     needs = project.folders[""].needs
+    first: dict[str, str] = {}
     for rel, doc in project.codes.items():
+        name = str(doc.data.get("codes"))
+        other = first.setdefault(name, rel) if _named(doc, "codes") else rel
         problems[rel] = [
             *doc.problems,
             *fields.check_codes(doc.data, needs),
-            *sharing.clashes(shared, "codes", str(doc.data.get("codes"))),
+            *sharing.clashes(shared, "codes", name),
         ]
+        if other != rel:
+            message = f"{other} already describes a code list {name}"
+            problems[rel].append(Problem(("codes",), message))
     project.model = _model(project, project.tables)
     return project
 
@@ -809,10 +829,11 @@ def _folders(project: Project) -> dict[str, Folder]:
     """Work out what holds in each folder, from the outermost in.
 
     A folder needs no file of its own to exist; it is there because a table
-    is in it. What it says goes before what is said around it.
+    or a code list is in it. What it says goes before what is said around it.
     """
     own = {g.name for g in project.groups if g.table}
-    paths = {folder_of(r) for r in (*project.tables, *project.described)}
+    files = (*project.tables, *project.codes, *project.described)
+    paths = {folder_of(r) for r in files}
     every = {"", *paths}
     for path in paths:
         steps = path.split("/")

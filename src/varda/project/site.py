@@ -587,6 +587,14 @@ class Site:
         )
         cards = self._cards(found, up="../")
         tables = f"<section><h2>Tables</h2>{cards}</section>" if found else ""
+        lists = _join(
+            f'<li><a href="../codes/{slug(e.name)}.html">{_e(_short(e))}</a>'
+            "</li>"
+            for e in self.model.enums
+            if self._list_file(e).startswith(f"codes/{folder.path}/")
+        )
+        if lists:
+            tables += f"<section><h2>Code lists</h2><ul>{lists}</ul></section>"
         return f"""<header class="intro">
 <p class="kind"><span class="badge">Folder</span>
 <code>tables/{_e(folder.path)}</code></p>

@@ -446,6 +446,32 @@ out/sql/mart.sql differs
 `--diff` shows how each file would change. Line endings are not compared, and a
 file no generator writes, such as a README beside the output, is left alone.
 
+### Generated files in Git
+
+Commit the generated files if your code imports them from the repository, or if
+you want to see in a pull request what a change does to the SQL. Otherwise leave
+them out, and run `varda generate` where you build.
+
+Two branches that each add a table usually merge by themselves. They conflict
+when the new tables come right after each other in a generated file. Don't solve
+that by hand. Merge the table files, and generate the rest again:
+
+```console
+$ varda generate --out out
+$ git add .
+$ git merge --continue
+```
+
+`varda verify` in your CI fails when somebody forgets it.
+
+On GitHub, a line in `.gitattributes` for each generated file folds it up in a
+review:
+
+```text
+out/** linguist-generated=true
+src/warehouse/tables.py linguist-generated=true
+```
+
 ## Look after it
 
 ```console

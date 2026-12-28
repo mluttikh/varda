@@ -271,6 +271,13 @@ Moving one file claims only that file. A hand-written `__init__.py`
 beside a moved module is left alone, which a directory claim could not
 allow. A directory claim moves whole and stays whole.
 
+The SQLAlchemy module stays one file, also when it is long. One for each folder
+would keep two teams from a conflict in it, but then a table that moves to
+another folder has another import path, and a folder is for people only. An enum
+that two folders use would need a module of its own. And `mart.sql`,
+`assertions.sql` and `bindings.json` would conflict as before. Generating again
+solves all of them at once.
+
 A generated file that named another by path would be wrong after a move,
 so none does. The DDL says *the assertions* check a code list, and the
 module points to *the DDL generated with* `--dialect sqlserver`. Neither
