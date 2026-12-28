@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import dataclasses
 import difflib
+import importlib
 import json
 import pathlib
+import sys
 from typing import TYPE_CHECKING, Any
 
 from . import beside, pending, questions, reader
@@ -61,6 +63,10 @@ class Origin:
     top: str | None = None
 
 
+#: The folder with what is in an installed package elsewhere.
+PACKAGES = ".packages"
+
+
 class Session:
     """One visitor's project: the website's files, and their own changes."""
 
@@ -83,6 +89,9 @@ class Session:
         files, root = given["files"], given["root"]
         for rel, text in files.items():
             _write(home / rel, text)
+        if any(rel.startswith(f"{PACKAGES}/") for rel in files):
+            sys.path.insert(0, str(home / PACKAGES))
+            importlib.invalidate_caches()
         self.root = home / root
         self.origin = Origin(**given["origin"])
         before = pending.ours(

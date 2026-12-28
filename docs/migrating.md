@@ -85,11 +85,12 @@ were never in a release, and are here for whoever used `main`:
 | `[bind.enums]` | `means:` in the code list's own file |
 | `[[extension]]` with a `profile` | a file in [`fields/`](table-files.md#your-own-metadata) |
 | `extensions` | `extensions:` |
-| `[importmap]`, and `varda importmap` | gone |
+| `[importmap]` with `pkg:` | [`shared:`](table-files.md#from-an-installed-package) with `package:` |
+| `varda importmap` | gone |
 
 `varda convert` does all of this, except for sharing. The tables of an imported
 model come along as copies. To share them, convert the other model by itself,
-name its folder under `shared:`, and delete the copies.
+name its folder or its package under `shared:`, and delete the copies.
 
 ## Commands
 

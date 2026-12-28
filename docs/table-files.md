@@ -326,6 +326,54 @@ The path starts at the folder of `varda.yaml`, so it has to be the same for
 everybody: a folder beside this one in the same repository, or a git submodule.
 A project may share from a project that shares from another.
 
+### From an installed package
+
+When each mart is a Python package or repository of its own, a path from one to
+the other differs on every computer. Put the conformed project in a package, and
+name that instead:
+
+```yaml
+shared: ["package:acme_core/model"]
+```
+
+That is the folder `model` inside the package `acme_core`, by the name Python
+imports it with. In the package's repository it looks like this:
+
+```text
+pyproject.toml              name = "acme-core", version = "1.2.0"
+src/acme_core/__init__.py
+src/acme_core/model/varda.yaml
+src/acme_core/model/tables/customer.yaml
+src/acme_core/model/codes/contract_kind.yaml
+```
+
+- **Which version you get** is up to your dependencies, as in
+  `acme-core~=1.2`. A new version can change a mart, so run `varda check` and look
+  at what `varda generate` makes of it.
+- **Install both in one environment.** Varda only finds a package where it runs
+  itself, so a `varda` that `uvx` or `pipx` installed apart won't. In
+  [the workflow](publishing.md) that publishes your model, add the package to the
+  `pip install` line.
+- **The build has to include the YAML files.** Hatchling and uv do that by
+  themselves. With setuptools, list them under `package-data`.
+- Varda runs nothing of the package to find it.
+
+A package may share from another package, and from a folder beside it in the same
+one, as in `../base`.
+
+### What comes along
+
+| | |
+|---|---|
+| Dimensions, and the bridges they need | Yes, those your tables use |
+| Code lists, with their `source_value`s | Yes, also for a column of your own |
+| Named types, and the vocabulary with its prefixes | Yes |
+| Facts | No |
+| Your own metadata in `fields/`, and rules | No. Put those in an [extension](extending.md), which the same package can hold |
+
+Each mart's SQL and Python module have what they use of it, so two marts each
+have a class `ContractKind`. Their members are equal, as both are the code.
+
 A new name for a shared dimension changes the files of its own project only.
 `varda check` in each mart then names the places that still have the old one.
 

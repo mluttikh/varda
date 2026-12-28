@@ -341,6 +341,9 @@ the `varda.yaml` of each mart:
 shared: [../conformed]
 ```
 
+If your marts are separate Python packages, name [an installed
+package](table-files.md#from-an-installed-package) instead of a folder.
+
 [Sharing conformed dimensions](table-files.md#sharing-conformed-dimensions)
 says what a mart gets, and how to generate SQL for a database where they
 already exist.
