@@ -439,6 +439,18 @@ database, and a new snapshot in a folder of transactions would become one
 unnoticed. What repeats is the kind of measure, and a named type says that once,
 additive ones included: whoever writes `money` has said what it is.
 
+## Why an exemption is a reason
+
+`skip: {V408: why}` has no form without a reason. A list of codes with a
+`because:` beside it would need a check that both are there, and with two codes
+nobody knows which one the reason is about.
+
+It is for one table or column, and not for a folder. Switching a rule off for more
+than somebody has looked at is what makes the next mistake go unseen. For the same
+reason an exemption that skips nothing is a warning. Which warnings can be skipped
+is the rule's own severity, whatever the project made of it: a project that turns
+V408 into an error still has its exceptions.
+
 ## Why a unit is only a label
 
 A unit is not a dimensional modeling concept. Nothing about a star schema

@@ -218,6 +218,39 @@ Only what a table can't be built without is always required, such as the type of
 a column. A folder can ask for more or for less, with the same `requirements:`
 in its `_folder.yaml`. The form shows at once which tables would miss something.
 
+## When a warning doesn't hold
+
+A rule can be right in general and wrong about one column. Say so where it is,
+with the reason:
+
+```yaml
+fact: Tender
+dimensions:
+  awarded_to:
+    to: Supplier
+    required: false
+    skip: {V408: A tender without a winner has no supplier}
+```
+
+`varda check` leaves that warning out from then on, also with `--strict`, and
+still gives it for every other column. It counts the exemptions at the end, and
+the site shows each one with its reason. In the form, press *Not here* beside a
+warning.
+
+- **On a table**, `skip:` holds for its columns too. Prefer the column: another
+  one that is added later then gets the warning.
+- **Only a warning** can be skipped. An error means that the table contradicts
+  itself, or that nothing right can be generated from it.
+- **An exemption without use** gets a warning of its own
+  ([`P004`](reference/rules.md#p004)), so take it out when the rule finds
+  nothing there any more.
+- **A folder can't have one**, because each new table in it would be exempted
+  without anybody deciding that.
+
+To skip a rule everywhere, or to make it an error or only information, use
+[`rules:`](#what-vardayaml-can-say) in `varda.yaml`. What a file has to say is
+up to [`requirements:`](#what-is-required).
+
 ## Your own metadata
 
 Varda itself knows nothing of owners or source systems. A file in `fields/`

@@ -16,7 +16,7 @@ owners GitHub asks for a review (:mod:`~varda.project.codeowners`).
 
 from __future__ import annotations
 
-from .checks import placed
+from .checks import exempted, placed
 from .reader import Project, is_project, load
 
-__all__ = ["Project", "is_project", "load", "placed"]
+__all__ = ["Project", "exempted", "is_project", "load", "placed"]

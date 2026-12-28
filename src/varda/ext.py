@@ -316,6 +316,9 @@ class Issue:
     #: Empty unless the subject's table arrived through ``imports:``, so the
     #: common case — a model in one file — reads exactly as it always did.
     origin: str = ""
+    #: Why the rule doesn't hold here, as the table's own file says it. Only
+    #: on what a report lists as ``exempted``.
+    reason: str = ""
 
     @property
     def code(self) -> str:
@@ -347,6 +350,9 @@ class Report:
     stale_exemptions: tuple[str, ...] = ()
     #: Configured severity overrides naming no registered rule.
     stale_overrides: tuple[str, ...] = ()
+    #: What a table or a column is exempted from, each with its reason. Not
+    #: among the ``issues``.
+    exempted: tuple[Issue, ...] = ()
 
     @property
     def errors(self) -> tuple[Issue, ...]:

@@ -482,6 +482,10 @@ class _Builder:
             "rows": {"type": "array", "items": {"type": "object"}},
             "drills": {"type": "object"},
             "keys": {"type": "object"},
+            "reasons": {
+                "type": "object",
+                "additionalProperties": {"type": "string", "minLength": 1},
+            },
         }
         if declared.type == "values":
             value = self._fields(fields.core()["value"], "")

@@ -388,6 +388,30 @@ class Project:
         """Say where in its file a column is written, or comes from."""
         return column_path(self.data_of(column.table), column.name)
 
+    def exemptions(self, table: Table) -> dict[Path, dict[str, str]]:
+        """List the rules a table skips, by where it says so, with why."""
+        data = self.data_of(table)
+        said: dict[Path, Any] = {(): data.get("skip")}
+        for part in fields.SECTIONS:
+            found = data.get(part)
+            for name, details in (
+                found.items() if isinstance(found, Mapping) else ()
+            ):
+                if isinstance(details, Mapping):
+                    said[part, str(name)] = details.get("skip")
+        out = {}
+        for path, skipped in said.items():
+            reasons = {
+                str(code): " ".join(why.split())
+                for code, why in (
+                    skipped.items() if isinstance(skipped, Mapping) else ()
+                )
+                if isinstance(why, str) and why.strip()
+            }
+            if reasons:
+                out[path] = reasons
+        return out
+
     def meaning(self, value: Any) -> list[tuple[str, str]]:
         """Read ``means`` as pairs of how close, and which term."""
         if isinstance(value, str):
@@ -728,6 +752,14 @@ def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
         if found is None or found[1] not in fields.DATATYPES:
             out.append(
                 Problem(("types", str(name)), f"{written} is not a type")
+            )
+        if isinstance(raw, Mapping) and "skip" in raw:
+            out.append(
+                Problem(
+                    ("types", str(name), "skip"),
+                    "a type can't skip a rule: say it on each column, with "
+                    "the reason that holds there",
+                )
             )
         unit = raw.get("unit") if isinstance(raw, Mapping) else None
         if isinstance(unit, Mapping) and "from" in unit:

@@ -72,7 +72,8 @@ dimensions:
 
 A reference is required unless you say `required: false`. It is better to point
 such a row at an "unknown" member than at nothing, and
-[`V408`](reference/rules.md#v408) says so.
+[`V408`](reference/rules.md#v408) says so. Where nothing is right after all, the
+reference can [say why](table-files.md#when-a-warning-doesnt-hold).
 
 ### Types
 

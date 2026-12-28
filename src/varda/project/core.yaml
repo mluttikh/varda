@@ -187,6 +187,10 @@ table:
     title: Physical name
     type: text
     help: Derived from the name. Only needed for a table that exists already.
+  skip:
+    title: Exemptions
+    type: reasons
+    help: "Rules that do not hold for this table or a column of it, each with the reason. Only for a warning."
 
 link:
   to:
@@ -223,6 +227,10 @@ link:
   means: {title: Meaning, type: meaning, help: "The relation it stands for, in the vocabulary."}
   also_called: {title: Also called, type: list}
   physical_name: {title: Physical name, type: text}
+  skip:
+    title: Exemptions
+    type: reasons
+    help: "Rules that do not hold here, each with the reason. Only for a warning."
 
 column:
   type:
@@ -260,6 +268,10 @@ column:
     read: building-blocks.md#goes-with-it
   also_called: {title: Also called, type: list}
   physical_name: {title: Physical name, type: text}
+  skip:
+    title: Exemptions
+    type: reasons
+    help: "Rules that do not hold here, each with the reason. Only for a warning."
 
 measure:
   type:
@@ -314,6 +326,10 @@ measure:
   maximum: {title: Maximum, type: decimal}
   also_called: {title: Also called, type: list}
   physical_name: {title: Physical name, type: text}
+  skip:
+    title: Exemptions
+    type: reasons
+    help: "Rules that do not hold here, each with the reason. Only for a warning."
 
 codes:
   description: {title: Description, type: long text, essential: true, help: What the codes stand for.}
