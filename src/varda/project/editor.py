@@ -934,12 +934,26 @@ def _written(before: str, plain: dict[str, Any]) -> str:
     return merge.update(before, plain)
 
 
+#: The fields in which an empty text is a value.
+_EMPTY_COUNTS = frozenset(
+    name
+    for part in fields.core().values()
+    for name, declared in part.items()
+    if declared.empty
+)
+
+
 def _trim(value: Any) -> Any:
     """Leave out whatever the form left empty."""
     if isinstance(value, str):
         return " ".join(value.split()) or None
     if isinstance(value, Mapping):
-        kept = {str(k): _trim(v) for k, v in value.items()}
+        kept = {
+            str(k): (v if v or v == "" else None)
+            if k in _EMPTY_COUNTS
+            else _trim(v)
+            for k, v in value.items()
+        }
         return {k: v for k, v in kept.items() if v is not None} or None
     if isinstance(value, Sequence):
         return [v for v in map(_trim, value) if v is not None] or None

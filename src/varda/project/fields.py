@@ -170,6 +170,8 @@ class Field:
     show: str = ""
     #: Whether it may hold several values.
     many: bool = False
+    #: Whether an empty text is a value, and not a field left open.
+    empty: bool = False
     #: Whose word it is and what they call it, and where the documentation
     #: explains it in full.
     formal: str = ""
@@ -193,7 +195,7 @@ class Field:
         GitHub name no ``@``, which YAML only takes in quotes. Nor does a
         text that looks like a number: it is the text somebody wrote.
         """
-        if raw in (None, "", [], {}):
+        if self.is_open(raw):
             return []
         found = raw if self.many and isinstance(raw, list) else [raw]
         if self.type not in NOT_TEXT:
@@ -204,6 +206,10 @@ class Field:
         if self.type != "github":
             return list(found)
         return [v.removeprefix("@") if isinstance(v, str) else v for v in found]
+
+    def is_open(self, raw: Any) -> bool:
+        """Say whether nothing is filled in here."""
+        return raw in (None, "", [], {}) and not (self.empty and raw == "")
 
     def applies(self, kind: str) -> bool:
         """Say whether a table of this kind has the field."""
@@ -245,6 +251,7 @@ def _field(name: str, raw: Mapping[str, Any]) -> Field:
         on=raw.get("on") or {},
         show=str(raw.get("show") or ""),
         many=raw.get("many") is True,
+        empty=raw.get("empty") is True,
         formal=str(raw.get("formal") or ""),
         read=str(raw.get("read") or ""),
     )
@@ -614,7 +621,7 @@ def _check(
     for name, declared in fields.items():
         value = data.get(name)
         at = (*path, name)
-        if value in (None, "", [], {}):
+        if declared.is_open(value):
             if name not in meant:
                 yield from place.gap(declared)
             continue
@@ -1163,6 +1170,39 @@ def check_codes(
         for _, path, details in _entries(values, ("values",), "title"):
             place = _Place(path, "values", Names(), needs, {})
             yield from _check(details, core()["value"], place, "on a code")
+        yield from _source_values(values)
+
+
+def _source_values(values: Mapping[str, Any]) -> Iterator[Problem]:
+    """Check that what a source writes leads to one code."""
+    declared = core()["value"]["source_value"]
+    seen: dict[str, str] = {}
+    for code, path, details in _entries(values, ("values",), "title"):
+        if "source_value" not in details:
+            continue
+        at = (*path, "source_value")
+        said = details["source_value"]
+        if said is None or (isinstance(said, list) and None in said):
+            yield Problem(
+                at,
+                'write "" for an empty text, "null" in quotes for that word, '
+                "or leave source_value out",
+            )
+            continue
+        for one in declared.values(said):
+            if not isinstance(one, str):
+                continue  # said already
+            shown = one or '""'
+            if one not in seen:
+                seen[one] = code
+            elif seen[one] == code:
+                yield Problem(at, f"{shown} is listed twice")
+            else:
+                yield Problem(
+                    at,
+                    f"{shown} is the source value of {seen[one]} already, and "
+                    "one value cannot lead to two codes",
+                )
 
 
 # ---------------------------------------------------------------------------

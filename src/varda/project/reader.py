@@ -1114,6 +1114,7 @@ def _enum(doc: Source, origin: str | None = None) -> Enumeration:
     """Read one code list."""
     data = doc.data
     values = []
+    reads = fields.core()["value"]["source_value"]
     for code, details in _section(data, "values", "title").items():
         means = details.get("means")
         values.append(
@@ -1123,6 +1124,9 @@ def _enum(doc: Source, origin: str | None = None) -> Enumeration:
                 title=str(details["title"]) if details.get("title") else None,
                 meaning=means if isinstance(means, str) else None,
                 mappings=Mappings(),
+                source_values=tuple(
+                    map(str, reads.values(details.get("source_value")))
+                ),
             )
         )
     means = data.get("means")

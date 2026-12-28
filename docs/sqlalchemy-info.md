@@ -108,6 +108,20 @@ TransportMode = getattr(mart, mode.info["codes"])
 TransportMode("SEA")  # TransportMode.SEA, and == "SEA"
 ```
 
+### From a source to a code
+
+A list whose codes have a
+[`source_value`](table-files.md#codes-that-a-source-writes-differently) comes
+with a dictionary, named as the list with `_FROM_SOURCE` after it:
+
+```python
+mart.CONTRACT_KIND_FROM_SOURCE["public-works"]  # ContractKind.PUBLIC_WORKS
+```
+
+What it gives is the code itself, ready to insert. A text that isn't listed
+raises a `KeyError`. In pandas, `.map()` with the dictionary makes it `NaN`
+instead, so look for those before you load.
+
 ## Hierarchies
 
 Each entry of a table's `hierarchies` has `name` and `kind`. It also has the

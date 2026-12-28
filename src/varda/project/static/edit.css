@@ -235,3 +235,4 @@ ul.changed { margin: 12px 0; }
 .choose { display: flex; gap: 8px; margin-top: 8px; }
 .account { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .account > * + * { margin-top: 8px; }
+input + .chips { margin-top: 8px; }

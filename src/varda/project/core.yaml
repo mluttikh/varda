@@ -325,3 +325,9 @@ value:
   title: {title: Name, type: text, essential: true}
   description: {title: Description, type: long text}
   means: {title: Meaning, type: meaning, essential: true}
+  source_value:
+    title: Source value
+    many: true
+    empty: true
+    help: What the source has where this code is meant, such as public-works in an XML document. The Python module then finds the code by it.
+    read: table-files.md#codes-that-a-source-writes-differently

@@ -710,9 +710,30 @@
     }, { placeholder: from(usual) || f.example || (f.type === "github" ? "mona, acme/transport" : "one, two") });
   };
 
+  // Several values, of which an empty text may be one. A comma stands between
+  // them here, so a value that has one is for the file.
+  const withEmpty = (f, at) => {
+    const now = () => [at.get() ?? []].flat().map(String);
+    if (now().some((v) => v.includes(","))) return h("p", { class: "help" }, "Change this one in the file.");
+    const none = "An empty text";
+    const put = (texts, bare) => {
+      const all = [...(bare ? [""] : []), ...texts];
+      at.set(all.length === 1 && all[0] ? all[0] : all);
+    };
+    return h("div", {},
+      input({
+        get: () => now().filter(Boolean).join(", "),
+        set: (v) => put(v.split(",").map((x) => x.trim()).filter(Boolean), now().includes("")),
+      }, { placeholder: f.example || "one, two" }),
+      toggles({
+        get: () => (now().includes("") ? [none] : []),
+        set: (v) => put(now().filter(Boolean), v.length > 0),
+      }, [[none, none, "The source has nothing between its quotes or its tags"]]));
+  };
+
   const control = (field, holder, path, usual) => {
     const at = slot(holder, field.name);
-    const build = field.many ? several : field.choices.length ? controls.choice : controls[field.type];
+    const build = field.empty ? withEmpty : field.many ? several : field.choices.length ? controls.choice : controls[field.type];
     return build ? build(field, at, path, usual, holder) : h("p", { class: "help" }, "Change this one in the file.");
   };
 

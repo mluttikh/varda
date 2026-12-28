@@ -349,6 +349,9 @@ class PermissibleValue:
     mappings: Mappings
     #: Only a LinkML model has these; converting it says so.
     annotations: Annotations = field(default_factory=lambda: Annotations({}))
+    #: What the source has where this code is meant, ``""`` included; empty
+    #: when nothing says so.
+    source_values: tuple[str, ...] = ()
     enum: Enumeration = field(init=False, repr=False)
 
     def __str__(self) -> str:

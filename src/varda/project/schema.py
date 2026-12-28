@@ -428,6 +428,9 @@ class _Builder:
             one = self._shape(dataclasses.replace(declared, many=False))
             return {"anyOf": [one, {"type": "array", "items": one}]}
         text: dict[str, Any] = {"type": ["string", "number"]}
+        if declared.empty:
+            # What a source writes may be a word such as true.
+            text = {"type": ["string", "number", "boolean"]}
         names = {"type": ["string", "array"]}
         if declared.type in {"links", "entries"}:
             of = fields.SECTIONS[declared.name]
