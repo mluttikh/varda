@@ -2625,6 +2625,11 @@ def test_an_extension_with_a_wrong_field_file_is_refused(
         ("vocabulary: {pinned: [a]}", "vocabulary.pinned: write names here"),
         ("vocabulary: acme", "vocabulary: write names here"),
         ("vocabulary: {pined: {}}", "did you mean pinned?"),
+        ("naming: dim_", "naming: write names here"),
+        ("naming: {dimensoin: d_}", "did you mean dimension?"),
+        ("naming: {surrogate_key: id}", "there is no setting surrogate_key"),
+        ("naming: {fact: }", "naming.fact: write what the name of a fact"),
+        ("naming: {fact: [f_]}", "naming.fact: write what the name of a fact"),
         ("rules: {skip: V707}", "rules.skip: write a list"),
         ("rules: {skp: [V707]}", "did you mean skip?"),
         ("types: [money]", "types: write names here"),
@@ -2645,6 +2650,38 @@ def test_a_setting_of_another_shape_is_said(
     line = len(path.read_text(encoding="utf-8").splitlines())
     found = [x for x in said(project) if f"varda.yaml:{line} " in x]
     assert any(message in x for x in found), said(project)
+
+
+def test_a_table_name_can_start_with_nothing(project: pathlib.Path) -> None:
+    add(project, "varda.yaml", 'naming: {dimension: ""}')
+    assert not said(project)
+    carrier = api.load(project).table("Carrier")
+    assert carrier is not None
+    assert carrier.physical == "carrier"
+
+
+@pytest.mark.parametrize(
+    ("made", "what"),
+    [("surrogate_key: id", "surrogate"), ("durable_key: id", "durable")],
+)
+@pytest.mark.parametrize(
+    "key", ["natural_key: id", "alternate_keys: {source: id}"]
+)
+def test_a_key_varda_adds_is_not_the_key_of_the_source(
+    tmp_path: pathlib.Path, made: str, what: str, key: str
+) -> None:
+    """The source's column became varda's, and its unique key was gone."""
+    (tmp_path / "tables").mkdir()
+    (tmp_path / "varda.yaml").write_text("name: mart\n", encoding="utf-8")
+    (tmp_path / "tables" / "customer.yaml").write_text(
+        f"dimension: Customer\ndescription: Who buys.\nscd_type: 1\n"
+        f"{made}\n{key}\nattributes: {{id: text(20)}}\n",
+        encoding="utf-8",
+    )
+    assert any(
+        f"id is the {what} key of this table, which varda adds" in x
+        for x in said(tmp_path)
+    )
 
 
 def test_what_is_no_project_is_told_apart(

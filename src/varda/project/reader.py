@@ -727,11 +727,21 @@ def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
             f"there is no setting {key}{fields.closest(key, known)}",
         )
         for part, known in (
+            ("naming", NAMING),
             ("vocabulary", VOCABULARY_KEYS),
             ("rules", RULES_KEYS),
         )
         for key in data.get(part) or {}
         if key not in known
+    ]
+    out += [
+        Problem(
+            ("naming", kind),
+            f"write what the name of a {kind} table starts with, as in "
+            f'{NAMING[kind]}, or "" for nothing',
+        )
+        for kind, start in (data.get("naming") or {}).items()
+        if kind in NAMING and not isinstance(start, str)
     ]
     return out
 

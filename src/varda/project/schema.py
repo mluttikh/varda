@@ -352,7 +352,7 @@ class _Builder:
                     }
                 ),
                 "naming": {
-                    "type": "object",
+                    **_object(dict.fromkeys(fields.KINDS, text)),
                     "description": "What a physical name starts with, such "
                     "as fact: fct_.",
                 },
