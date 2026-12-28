@@ -341,7 +341,8 @@ every day, also when nothing happened.
     - *Factless*: no measures. The row itself is the information, and you count rows.
 
     Varda makes the same SQL for each. A fact without measures has to say that it
-    is factless ([V706](reference/rules.md#v706)).
+    is factless ([V706](reference/rules.md#v706)), unless it is an accumulating
+    snapshot with dates.
 
     Source: Kimball,
     [transaction](https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/transaction-fact-table/),
