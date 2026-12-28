@@ -2060,7 +2060,10 @@ def test_owners_are_asked_by_github(
     assert not (owned.parent / ".github").exists()
     assert cli.main(command) == 0
     assert cli.main([*command, "--check"]) == 0
-    assert "no owner" not in capsys.readouterr().out
+    # Nobody is named for the project, so not for a code list in no folder.
+    said_so = capsys.readouterr().out.splitlines()[0]
+    assert said_so.startswith("no owner for ShipmentDirectionCode, ")
+    assert "Carrier" not in said_so
     assert [x for x in owners(owned).splitlines() if x[0] == "/"] == [
         "/logistics/tables/transport/ @acme/transport",
         "/logistics/tables/warehousing/ @acme/warehousing",

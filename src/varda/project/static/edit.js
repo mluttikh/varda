@@ -137,7 +137,8 @@
     }
     if (way === "folder") {
       const [root, ...rest] = P.folders;
-      return [...rest.map((f) => ({ title: f.title, folder: f, tables: tables.filter((t) => t.folder === f.path) })),
+      const lists = P.codes.map((c) => ({ ...c, kind: "codes" }));
+      return [...rest.map((f) => ({ title: f.title, folder: f, tables: [...tables, ...lists].filter((t) => t.folder === f.path) })),
         { title: "In no folder", tables: tables.filter((t) => t.folder === root.path) }];
     }
     const [group, name] = way.split(".");
@@ -211,7 +212,7 @@
         inGroups(way).map(section),
         [...new Set(lent.map((t) => t.by))].map((by) => section({ title: `Shared by ${by}`, tables: lent.filter((t) => t.by === by),
           about: "These are changed in their own project, and the same for everybody who uses them." })),
-        P.codes.length ? section({ title: "Code lists", tables: P.codes }) : null));
+        section({ title: "Code lists", tables: P.codes.filter((c) => way !== "folder" || !c.folder) })));
   };
 
   // --- opening, previewing, saving -----------------------------------------
@@ -228,7 +229,7 @@
       return;
     }
     const kind = file.endsWith(`/${FOLDER}`) ? "folder" : kindOf(found.data);
-    S = start({ kind, file, data: found.data, hash: found.hash, folder: kind === "codes" ? "" : folderOf(file) });
+    S = start({ kind, file, data: found.data, hash: found.hash, folder: folderOf(file) });
     keep();
     draw();
     preview();
@@ -265,7 +266,7 @@
     view.querySelector(".form input")?.focus();
   };
 
-  // A folder without a file of its own is there because a table is in it.
+  // A folder without a file of its own is there because something is in it.
   const describe = async (file) => {
     const found = P.folders.find((f) => f.path === folderOf(file));
     if (!found) throw new Error(`there is no folder ${folderOf(file)}`);
@@ -290,7 +291,7 @@
   const target = () => {
     if (S.kind === "folder") return S.file || `tables/${S.folder || snake(S.data.title || "") || "new_folder"}/${FOLDER}`;
     const own = S.file ? S.file.split("/").pop() : `${fileOf(S.data[S.kind] || "") || "new_table"}.yaml`;
-    return S.kind === "codes" ? `codes/${own}` : ["tables", S.folder, own].filter(Boolean).join("/");
+    return [S.kind === "codes" ? "codes" : "tables", S.folder, own].filter(Boolean).join("/");
   };
 
   // Redrawing while a click or a choice is under way would take the button
@@ -551,7 +552,8 @@
   const levelOf = (path) => {
     if (!KINDS.includes(S.kind)) return "";
     if (path[0] === "measures" && SEMI[path[2]]) return SEMI[path[2]];
-    const levels = folderAt(S.folder).levels[S.kind];
+    // What a code list has to say is up to the project, not to a folder.
+    const levels = folderAt(S.kind === "codes" ? "" : S.folder).levels[S.kind];
     return levels[(path[0] in SECTIONS ? [path[0], ...path.slice(2)] : path).join(".")] || "";
   };
   const mark = (level) =>
@@ -1186,7 +1188,9 @@
   };
 
   const place = () => (P.folders.length > 1
-    ? box({ title: "Folder", help: "A table gets what its folder says, such as the owner, unless it says otherwise itself." }, ["folder"],
+    ? box({ title: "Folder", help: S.kind === "codes"
+        ? "The folders are those of the tables. The owner of a folder also owns the code lists in it."
+        : "A table gets what its folder says, such as the owner, unless it says otherwise itself." }, ["folder"],
         select({ get: () => S.folder, set: (v) => { S.folder = v; touch(); later(); } },
           P.folders.map((f) => [f.path, f.path ? f.title : "No folder"])))
     : null);
@@ -1281,7 +1285,7 @@
 
   const renaming = () => renamer({ what: thing(), url: "/api/rename", now: called(),
     more: (text) => ({ name: S.kind === "folder" ? snake(text) : pascal(text) }),
-    after: S.kind === "folder" ? "Its tables stay in it, and nothing changes in the database." : "",
+    after: S.kind === "folder" ? "Its tables and code lists stay in it, and nothing changes in the database." : "",
     done: (found) => leaveFor(`#/${found.file}`) });
 
   const ENTRY = { dimensions: "dimension's role", degenerate_dimensions: "degenerate dimension", attributes: "attribute", measures: "measure" };
@@ -1345,7 +1349,7 @@
     const asked = more.filter((f) => ["required", "recommended"].includes(levelOf([f.name])));
     const rest = more.filter((f) => !asked.includes(f));
     if (kind === "codes") {
-      return [h("section", {}, title(kind), one("description")),
+      return [h("section", {}, h("div", { class: "two" }, title(kind), place()), one("description")),
         h("section", {}, one("means"), h("p", { class: "field" }, fromTerms())),
         entries(by("values")), rest.length ? further(S.data, rest.map((f) => one(f.name))) : null];
     }

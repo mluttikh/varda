@@ -138,8 +138,11 @@ def _is_place(file: str) -> bool:
     top, *rest = file.split("/")
     if not rest:
         return file == reader.PROJECT
-    listed = top == "tables" or (top == "codes" and len(rest) == 1)
-    return listed and file.endswith(".yaml") and ".." not in rest
+    return (
+        top in {"tables", "codes"}
+        and file.endswith(".yaml")
+        and ".." not in rest
+    )
 
 
 def ours(files: Mapping[str, str]) -> dict[str, str]:

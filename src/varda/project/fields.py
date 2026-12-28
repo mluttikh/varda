@@ -532,6 +532,9 @@ def check_table(
 ) -> Iterator[Problem]:
     """Check everything one table file says, against the fields there are."""
     kinds = [k for k in KINDS if k in data]
+    if not kinds and "codes" in data:
+        yield Problem((), "a code list goes in codes/, not in tables/")
+        return
     if len(kinds) != 1:
         yield Problem(
             (),
