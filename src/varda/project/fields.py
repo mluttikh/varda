@@ -772,10 +772,18 @@ def _is_columns(
     listed = value if isinstance(value, list) else [value]
     allowed, what = _choice_of(declared, table)
     article = "an" if what.startswith("attribute") else "a"
+    made = _made_keys(table) if declared.name == "natural_key" else {}
     seen: set[str] = set()
     for name in map(str, listed):
         if name in seen:
             yield Problem(path, f"{name} is listed twice")
+        elif name in made:
+            # One column can't be both, and the source's would be lost.
+            yield Problem(
+                path,
+                f"{name} is the {made[name]} of this table, which varda adds "
+                "itself; give the key of the source another name",
+            )
         elif declared.name == "determines" and name == path[-2]:
             yield Problem(path, f"{name} is this column itself")
         elif declared.name == "determines" and name in (
@@ -1000,6 +1008,15 @@ def derived(table: Mapping[str, Any]) -> set[str]:
     from .reader import key_names  # noqa: PLC0415 — the reader imports this
 
     return set(key_names(table)) | set(VERSION_COLUMNS)
+
+
+def _made_keys(table: Mapping[str, Any]) -> dict[str, str]:
+    """Name the keys varda adds to a dimension, each with what it is."""
+    from .reader import key_names  # noqa: PLC0415 — the reader imports this
+
+    return dict(
+        zip(key_names(table), ("surrogate key", "durable key"), strict=False)
+    )
 
 
 def _is_drills(
