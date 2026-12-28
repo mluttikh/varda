@@ -2690,6 +2690,71 @@ def test_a_key_varda_adds_is_not_the_key_of_the_source(
     )
 
 
+NUMBERS = """\
+title: XML
+column:
+  value: {title: XML value}
+  several: {many: true}
+  code: {pattern: '[0-9]\\.[0-9]{2}'}
+  asked: {choices: {true: Asked, false: Not asked}}
+  count: {type: integer}
+  share: {type: decimal}
+"""
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["1", "0", "-3", "1.10", "2.0", "1e3", ".5", "+49", "007", "true", "no"],
+)
+def test_a_text_that_looks_like_a_number_stays_as_written(
+    project: pathlib.Path, text: str
+) -> None:
+    """An unquoted ``1.10`` was 1.1 to whoever looked it up."""
+    (project / "fields" / "xml.yaml").write_text(NUMBERS, encoding="utf-8")
+    change(
+        project,
+        CARRIER,
+        "{type: name,",
+        f"{{type: name, xml: {{value: {text}, several: [{text}, a]}},",
+    )
+    assert not said(project)
+    carrier = api.load(project).table("Carrier")
+    assert carrier is not None
+    column = carrier.column("carrier_name")
+    assert column is not None
+    assert column.annotations["xml:value"] == text
+    assert column.annotations["xml:several"] == [text, "a"]
+
+
+def test_a_number_is_still_a_number(project: pathlib.Path) -> None:
+    (project / "fields" / "xml.yaml").write_text(NUMBERS, encoding="utf-8")
+    own = "xml: {count: 10, share: 1.10, code: 1.10, asked: true}"
+    change(project, CARRIER, "{type: name,", f"{{type: name, {own},")
+    assert not said(project)
+    carrier = api.load(project).table("Carrier")
+    assert carrier is not None
+    column = carrier.column("carrier_name")
+    assert column is not None
+    found = column.annotations
+    assert found["xml:count"] == 10
+    assert found["xml:share"] == pytest.approx(1.1)
+    assert not isinstance(found["xml:share"], str)
+    assert (found["xml:code"], found["xml:asked"]) == ("1.10", "true")
+
+
+def test_a_version_keeps_its_last_zero(project: pathlib.Path) -> None:
+    add(project, "varda.yaml", "version: 1.10")
+    assert api.load(project).version == "1.10"
+
+
+def test_a_change_beside_a_number_leaves_it_as_written() -> None:
+    """The form gets the file as JSON, which knows no 1.10."""
+    text = "a: {value: 1.10, all: [2.0, 1.10], call: +49, name: x}\n"
+    data = json.loads(json.dumps(files.parse(pathlib.Path(), text).data))
+    data["a"]["name"] = "y"
+    assert merge.update(text, data) == text.replace("name: x", "name: y")
+
+
 def test_what_is_no_project_is_told_apart(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -1,9 +1,11 @@
 """Reading and writing the YAML, with a line number for every value.
 
-Two differences from PyYAML's own reading, both on purpose. Only ``true`` and
+Three differences from PyYAML's own reading, all on purpose. Only ``true`` and
 ``false`` are booleans and a key is always text, so a country code ``NO``
-stays Norway. And a mistake that YAML accepts silently, such as a key written
-twice, is a problem with a line number instead of a value that is gone.
+stays Norway. A number knows how it was written, so a version ``1.10`` is no
+``1.1`` where a text is wanted. And a mistake that YAML accepts silently, such
+as a key written twice, is a problem with a line number instead of a value that
+is gone.
 """
 
 from __future__ import annotations
@@ -47,6 +49,23 @@ _HINTS = (
     ),
     ("expected ',' or", "a bracket or brace is not closed"),
 )
+
+
+class _Written:
+    """A number that is, as text, what somebody wrote."""
+
+    written: str
+
+    def __str__(self) -> str:
+        return self.written
+
+
+class WrittenInt(_Written, int):
+    """A whole number that Python writes another way, such as ``+49``."""
+
+
+class WrittenFloat(_Written, float):
+    """A number that Python writes another way, such as ``1.10``."""
 
 
 @dataclass(frozen=True)
@@ -161,10 +180,28 @@ def _scalar(text: str) -> Any:
     if text in _WORDS:
         return _WORDS[text]
     if _INTEGER.fullmatch(text) and not re.match(r"[-+]?0\d", text):
-        return int(text)
+        return _as_written(int(text), WrittenInt, text)
     if _NUMBER.fullmatch(text) and not re.match(r"[-+]?0\d", text):
-        return float(text)
+        return _as_written(float(text), WrittenFloat, text)
     return text
+
+
+def _as_written(
+    value: float, kind: type[WrittenInt | WrittenFloat], text: str
+) -> float:
+    """Keep the text of a number, if Python would write it another way."""
+    if str(value) == text:
+        return value
+    out = kind(value)
+    out.written = text
+    return out
+
+
+def as_text(value: Any) -> str:
+    """Give a value as the text it was written as."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
 
 
 # ---------------------------------------------------------------------------
@@ -368,7 +405,7 @@ def _text(value: Any) -> str:
         return "null"
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, float):
+    if isinstance(value, float) and not isinstance(value, _Written):
         # In full: `1e-06` is a word to some readers of YAML.
         return format(Decimal(repr(value)), "f")
     if not isinstance(value, str) or _DATE.fullmatch(value):

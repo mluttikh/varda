@@ -185,6 +185,9 @@ says what a field is called and what may be in it. From then on the form asks
 for it, the editor completes it, `varda check` checks it and the site shows it.
 It needs no Python.
 
+A field holds text unless its `type:` says otherwise, and text is kept as it is
+written: `1.10` stays `1.10`, without quotes.
+
 The name of the file is the name in a table. If your tables come from XML
 documents, for example, this can be the whole of `fields/source.yaml`:
 
