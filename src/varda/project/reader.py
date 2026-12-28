@@ -73,6 +73,12 @@ ROLES = {
 }
 #: What a table's name starts with in the database, unless ``naming:`` says.
 NAMING = {"dimension": "dim_", "fact": "fct_", "bridge": "bridge_"}
+#: How ``naming:`` names the keys varda adds, by what each may have in it:
+#: the role of a reference, and the name in the database of the dimension.
+KEY_NAMING = {
+    "surrogate_key": ("{table}",),
+    "reference": ("{role}", "{table}"),
+}
 FACT_TYPES = {
     "transaction": FactType.TRANSACTION,
     "periodic_snapshot": FactType.PERIODIC_SNAPSHOT,
@@ -727,7 +733,7 @@ def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
             f"there is no setting {key}{fields.closest(key, known)}",
         )
         for part, known in (
-            ("naming", NAMING),
+            ("naming", (*NAMING, *KEY_NAMING)),
             ("vocabulary", VOCABULARY_KEYS),
             ("rules", RULES_KEYS),
         )
@@ -743,7 +749,41 @@ def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
         for kind, start in (data.get("naming") or {}).items()
         if kind in NAMING and not isinstance(start, str)
     ]
+    out += _check_key_naming(data.get("naming") or {})
     return out
+
+
+def _check_key_naming(naming: Mapping[str, Any]) -> Iterator[Problem]:
+    """Check how the keys are named: a text, with names varda can fill in."""
+    examples = {
+        "surrogate_key": 'id or "{table}_id"',
+        "reference": '"{role}_id" or "{table}_id"',
+    }
+    for key, known in KEY_NAMING.items():
+        if key not in naming:
+            continue
+        said, at = naming[key], ("naming", key)
+        if not isinstance(said, str) or not said.strip():
+            yield Problem(
+                at, f"write a name here, in quotes, as in {examples[key]}"
+            )
+            continue
+        rest = said
+        for name in known:
+            rest = rest.replace(name, "")
+        if "{" in rest or "}" in rest:
+            found = re.search(r"\{[^{}]*\}", rest)
+            what = found[0] if found else "a loose { or }"
+            yield Problem(
+                at,
+                f"{what} stands for nothing here; use {' or '.join(known)}",
+            )
+        elif key == "reference" and rest == said:
+            yield Problem(
+                at,
+                "every reference of a table would get this one name; put "
+                "{role} or {table} in it",
+            )
 
 
 def _check_folder(
@@ -1103,6 +1143,9 @@ def _resolve(model: Model, table: Table, data: Mapping[str, Any]) -> None:
             continue
         target = model.table(reference.name)
         _set(column, references=Ref(reference.name, target))
+        if column.physical_from_naming:
+            called = target.physical if target else snake(reference.name)
+            _set(column, physical=column.physical.replace("{table}", called))
         if target is None:
             continue
         durable = column.lands_on == ReferencedKey.DURABLE_KEY
@@ -1304,6 +1347,12 @@ class _Reader:
                     {"type": "integer", **given.pop(row_key, {})},
                     ColumnRole.SURROGATE_KEY,
                     required=True,
+                    # A key the table names itself is called that.
+                    pattern=""
+                    if data.get("surrogate_key")
+                    else self._pattern("surrogate_key").replace(
+                        "{table}", table.physical
+                    ),
                 )
             )
             keys += [
@@ -1380,10 +1429,18 @@ class _Reader:
             ColumnRole.FOREIGN_KEY,
             required=True,
             extra=extra,
+            # What its table is called is known once every table is read.
+            pattern=self._pattern("reference").replace("{role}", snake(name)),
         )
         if table.is_dimension and name in _natural(data):
             _set(column, identifies=True)
         return column
+
+    def _pattern(self, key: str) -> str:
+        """Read how ``naming:`` names a kind of key, or ``""``."""
+        naming = self.project.settings.data.get("naming") or {}
+        said = naming.get(key)
+        return said.strip() if isinstance(said, str) else ""
 
     def _column(  # noqa: PLR0913
         self,
@@ -1394,8 +1451,13 @@ class _Reader:
         *,
         required: bool,
         extra: Mapping[str, Any] | None = None,
+        pattern: str = "",
     ) -> Column:
-        """Read one column."""
+        """Read one column.
+
+        ``pattern`` is its name in the database as ``naming:`` has it, which
+        holds unless the column says its own.
+        """
         typed = str(details.get("type") or "text")
         named = self.project.types.get(typed)
         if named is not None:
@@ -1426,8 +1488,9 @@ class _Reader:
         take = annotations.get("varda:semi_additive_aggregate")
         return Column(
             name=name,
-            physical=str(stored) if stored else physical_name(name),
+            physical=str(stored or pattern or physical_name(name)),
             physical_declared=bool(stored),
+            physical_from_naming=bool(pattern and not stored),
             role=role,
             range=rng,
             type_chain=chain,

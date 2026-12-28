@@ -48,6 +48,9 @@ Some columns nobody writes, because they follow from the rest:
   becomes `customer_key`, with the type of the key it holds.
 - **The version columns** of a type-2 dimension, [below](#history-what-happens-when-a-value-changes).
 
+In the database the keys can have [other names](table-files.md#name-the-keys),
+such as `id` and `dim_customer_id`.
+
 To say something about such a column, or to give the key another type, list it
 under `attributes:` by its name, as in
 `date_key: {description: "Surrogate key, YYYYMMDD."}`.

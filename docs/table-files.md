@@ -77,7 +77,7 @@ it is what the editor completes from.
 | `site` | [Where its documentation site is published](binding.md#link-to-your-site), so that the vocabulary's website can link to each table |
 | `web_editor` | `true` puts [the editor on that site](publishing.md#let-people-propose-changes-on-the-site) too, so that anybody can propose a change. With `sign_in:` below it, [people sign in to GitHub without a token](publishing.md#sign-in-without-a-token) |
 | `types` | Types to use in any table, as in `weight: {type: "decimal(12,1)", unit: kg}` |
-| `naming` | How table names in the database start, as in `naming: {fact: fact_}`. Without it that is `dim_`, `fct_` and `bridge_`. Write `""` for no start at all |
+| `naming` | How table names in the database start, as in `naming: {fact: fact_}`. Without it that is `dim_`, `fct_` and `bridge_`. Write `""` for no start at all. It also says [what the keys are called](#name-the-keys) |
 | `defaults` | Your own metadata for every table, until a folder or the table says otherwise |
 | `requirements` | [What is required](#what-is-required) |
 | `shared` | [Projects whose dimensions this one uses](#sharing-conformed-dimensions) |
@@ -86,6 +86,44 @@ it is what the editor completes from.
 | `options`, `output`, `generators` | [What `varda generate` writes, and where](getting-started.md#set-the-options-once). `generators: r2rml: rows:` gives [each row an address](binding.md#read-the-mart-as-rdf) |
 | `rules` | Rules to skip, and rules with another severity, as in `rules: {skip: [V707], severity: {V506: error}}` |
 | `extensions` | [Extensions](extending.md) by the module they are in |
+
+### Name the keys
+
+A dimension *Customer* gets a surrogate key `customer_key`, and so does a fact
+that references it. If your warehouse has a convention of its own, say it once:
+
+```yaml
+naming:
+  surrogate_key: id
+  reference: "dim_{role}_id"
+```
+
+The key of `dim_customer` is then `id` in the database, and the foreign key of
+the role `customer` is `dim_customer_id`.
+
+| In a name | What it becomes | In |
+|---|---|---|
+| `{role}` | The role a dimension plays, such as `shipper` | `reference` |
+| `{table}` | The physical name of the dimension, such as `dim_party` | `reference` and `surrogate_key` |
+
+Prefer `{role}`. A shipment with a `shipper` and a `consignee`, both a *Party*,
+then gets `dim_shipper_id` and `dim_consignee_id`. With `"{table}_id"` both would
+be `dim_party_id`, which [`V802`](reference/rules.md#v802) refuses. A single role
+such as `ordered_on` would be `dim_date_id`, and the database wouldn't show what
+the date is of.
+
+- **Only the database changes.** In the files the key is still `customer_key`,
+  and that is the name to [describe it by](concepts.md#kinds-of-column).
+- **What a table says itself wins**: a `physical_name:` of a reference or a key,
+  and the `surrogate_key:` of a dimension.
+- **A durable key keeps its name**, such as `customer_durable_key`. A reference
+  that joins on it is named like any other.
+- **A [shared dimension](#sharing-conformed-dimensions)** has the names its own
+  project gives it. Your references to it have yours.
+
+There is one convention for the whole project, so a folder can't have its own.
+In a project that is in use already, a change here renames columns in the
+database.
 
 ## Folders
 

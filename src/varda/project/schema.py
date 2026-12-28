@@ -352,9 +352,26 @@ class _Builder:
                     }
                 ),
                 "naming": {
-                    **_object(dict.fromkeys(fields.KINDS, text)),
+                    **_object(
+                        {
+                            **dict.fromkeys(fields.KINDS, text),
+                            "surrogate_key": {
+                                **text,
+                                "description": "What a surrogate key is "
+                                "called, such as id. {table} is the physical "
+                                "name of its dimension.",
+                            },
+                            "reference": {
+                                **text,
+                                "description": "What a foreign key is "
+                                "called, such as dim_{role}_id. {role} is "
+                                "the role of the dimension, and {table} its "
+                                "physical name.",
+                            },
+                        }
+                    ),
                     "description": "What a physical name starts with, such "
-                    "as fact: fct_.",
+                    "as fact: fct_, and what the keys are called.",
                 },
                 **{
                     name: {"type": "object"}
