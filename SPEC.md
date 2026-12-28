@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~12100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**30,038 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
+**30,250 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
 comment, 3,847 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,346 tests in
-19,796 lines.
+checks and the reference page are all made from it. And 1,362 tests in
+20,029 lines.
 
 ### The five seams
 
@@ -294,6 +294,16 @@ from. `{table}` alone would lose the role of a single `ordered_on: Date`, which 
 rule can see, so the documentation prefers `{role}`. A folder can't have a
 convention: a table that moves keeps its names, and one mart has one convention.
 *`tests/test_key_naming.py`*
+
+**0.10 — dimensions from an installed package.** `shared:` takes
+`package:acme_core/model`, which `[importmap]` could do before the table files.
+`project/packages.py` finds the folder with `find_spec` and walks the rest, so no
+code of the package runs; `importlib.resources` imports first. Messages, the site
+and `Table.origin` have the name as it is written, never where it is installed. A
+project that a package leads to by `../base` is named the same way. The editor on
+a website has no packages: `web.bundle` puts such files under `.packages/`, and
+the browser adds that folder to `sys.path`, so both find them by one route.
+*`tests/test_packages.py`*
 
 **0.10 — a code and what the source writes for it.** A team moving here kept
 Python enums with the code as the name and the XML's text as the value, to get

@@ -305,7 +305,12 @@ owner. A dimension that each mart may adjust is conformed in name only.
 
 **A folder, not a registry.** `shared:` is a path, so sharing works offline and
 needs no server. Git submodules and monorepos already solve which version of it
-a mart sees.
+a mart sees. For marts that are packages, `package:acme_core/model` is that
+folder where Python has it installed, and the dependencies say which version.
+It is not `pkg:`, which is how a package URL starts, and there
+`pkg:pypi/acme-core` means something else. An extension can't share a project:
+an installed extension is active by itself, and which dimensions a mart uses
+should be in its own `varda.yaml`.
 
 Whether a run *creates* a shared table is a separate question, and
 `--imported-in` is how a run answers it. By default it does, beside the

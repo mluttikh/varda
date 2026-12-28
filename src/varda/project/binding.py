@@ -17,7 +17,16 @@ from typing import TYPE_CHECKING, Any
 from varda import bind, fix, pin
 from varda.bind import BindError
 
-from . import changes, checks, editor, fields, merge, reader, source
+from . import (
+    changes,
+    checks,
+    editor,
+    fields,
+    merge,
+    packages,
+    reader,
+    source,
+)
 
 if TYPE_CHECKING:
     from varda.suggest import Suggestion
@@ -135,8 +144,12 @@ def follow(project: Project, *, replaced: bool) -> Done:
             for use in uses(other)
         ):
             out.left.append(
-                f"{origin} uses retired terms too: run `varda bind fix "
-                f"{other.root}`"
+                f"{origin} uses retired terms too: "
+                + (
+                    "run `varda bind fix` where the package is made"
+                    if origin.startswith(packages.PACKAGE)
+                    else f"run `varda bind fix {other.root}`"
+                )
             )
     return out
 

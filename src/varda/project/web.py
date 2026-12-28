@@ -17,6 +17,7 @@ import io
 import json
 import os
 import pathlib
+import posixpath
 import re
 import tarfile
 import urllib.error
@@ -28,11 +29,11 @@ import yaml
 
 from varda.registry import Config, installed
 
-from . import git, reader, site
+from . import browser, git, packages, reader, site
 from .browser import Origin
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Mapping
 
     from .reader import Project
 
@@ -150,20 +151,50 @@ def _zip(files: Iterable[tuple[str, bytes]]) -> bytes:
 # --- the project -----------------------------------------------------------
 
 
-def _read(project: Project) -> Iterator[pathlib.Path]:
-    """Name every file that a project, and what it uses, is read from."""
-    for one in (project, *project.shared.projects.values()):
-        yield one.settings.path
-        yield from (one.root / rel for rel in reader.texts(one.root))
-        yield from sorted((one.root / "fields").glob("*.yaml"))
+def _read(*projects: Project) -> Iterator[pathlib.Path]:
+    """Name every file that projects are read from, in full."""
+    for one in projects:
+        root = _absolute(one.root)
+        yield _absolute(one.settings.path)
+        yield from (root / rel for rel in reader.texts(one.root))
+        yield from sorted((root / "fields").glob("*.yaml"))
         pinned = one.registry.pinned
-        yield from (d.path for d in (pinned.digests if pinned else ()))
+        yield from (
+            _absolute(d.path) for d in (pinned.digests if pinned else ())
+        )
+
+
+def _absolute(path: pathlib.Path) -> pathlib.Path:
+    return pathlib.Path(os.path.abspath(path))  # noqa: PTH100 - links stay
+
+
+def _packaged(
+    shared: Mapping[str, Project],
+) -> tuple[dict[pathlib.Path, str], list[Project]]:
+    """Give the files that are in a Python package a place, and the rest.
+
+    A browser has no packages installed, and where they are here is nobody's
+    business. So they get a folder of their own, where varda finds them.
+    """
+    out: dict[pathlib.Path, str] = {}
+    rest = []
+    for origin, one in shared.items():
+        if not origin.startswith(packages.PACKAGE):
+            rest.append(one)
+            continue
+        at = posixpath.join(browser.PACKAGES, packages.folder(origin))
+        for path in _read(one):
+            way = os.path.relpath(path, _absolute(one.root))
+            rel = pathlib.Path(way).as_posix()
+            out.setdefault(path, posixpath.normpath(posixpath.join(at, rel)))
+    return out, rest
 
 
 def bundle(project: Project, origin: Origin) -> dict[str, object]:
     """Gather a project's files for the browser, with their place."""
-    paths = {pathlib.Path(os.path.abspath(p)) for p in _read(project)}  # noqa: PTH100
-    root = pathlib.Path(os.path.abspath(project.root))  # noqa: PTH100
+    installed_as, others = _packaged(project.shared.projects)
+    paths = set(_read(project, *others)) - set(installed_as)
+    root = _absolute(project.root)
     top = pathlib.Path(os.path.commonpath([root, *(p.parent for p in paths)]))
     rel = root.relative_to(top).as_posix()
     inside = "" if rel == "." else f"{rel}/"
@@ -177,6 +208,10 @@ def bundle(project: Project, origin: Origin) -> dict[str, object]:
         "files": {
             p.relative_to(top).as_posix(): p.read_text(encoding="utf-8")
             for p in sorted(paths)
+        }
+        | {
+            rel: p.read_text(encoding="utf-8")
+            for p, rel in sorted(installed_as.items(), key=lambda x: x[1])
         },
         "origin": vars(origin),
     }

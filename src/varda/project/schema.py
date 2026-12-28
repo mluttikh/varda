@@ -306,7 +306,8 @@ class _Builder:
                     "type": "array",
                     "items": text,
                     "description": "The folders of other projects whose "
-                    "dimensions this one uses, such as ../conformed.",
+                    "dimensions this one uses, such as ../conformed, or "
+                    "package:acme_core/model in an installed package.",
                 },
                 "web_editor": {
                     "anyOf": [
