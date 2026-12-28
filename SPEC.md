@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~12100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**29,782 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
+**29,869 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
 comment, 3,847 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,301 tests in
-19,318 lines.
+checks and the reference page are all made from it. And 1,318 tests in
+19,503 lines.
 
 ### The five seams
 
@@ -282,6 +282,18 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — the keys are named once.** A mart whose keys are `id` and
+`dim_customer_id` said so at every reference, and one that was forgotten became
+`customer_key` with every check content. `naming:` in `varda.yaml` takes
+`surrogate_key` and `reference` now, with `{role}` and `{table}` to fill in. They
+name columns in the database only: the model keeps `customer_key`, so no file
+changes with the convention, and a source's own `id` meets the surrogate key in
+V802 and not in silence. `Column.physical_from_naming` says where a name came
+from. `{table}` alone would lose the role of a single `ordered_on: Date`, which no
+rule can see, so the documentation prefers `{role}`. A folder can't have a
+convention: a table that moves keeps its names, and one mart has one convention.
+*`tests/test_key_naming.py`*
 
 **0.9 — what the tenders showed.** The first tables of a year of Dutch tenders
 gave thirteen findings, and most ask for a sentence and not for a feature. Four

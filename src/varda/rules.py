@@ -37,6 +37,7 @@ from .ext import Finding, RuleSet
 from .snapshot import (
     ORDERED_AGGREGATES,
     VERSIONING_ROLES,
+    Column,
     ColumnRole,
     FactType,
     HierarchyKind,
@@ -47,7 +48,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
 
     from .snapshot import (
-        Column,
         Enumeration,
         Hierarchy,
         Model,
@@ -1228,6 +1228,10 @@ def _named_by(element: Table | Column) -> str:
     """
     if element.physical_declared:
         return f"{element.name} (physical_name)"
+    if isinstance(element, Column) and element.physical_from_naming:
+        surrogate = element.role == ColumnRole.SURROGATE_KEY
+        setting = "surrogate_key" if surrogate else "reference"
+        return f"{element.name} (naming: {setting})"
     return f"{element.name} (derived)"
 
 

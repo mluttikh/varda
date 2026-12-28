@@ -479,6 +479,9 @@ class Column:
     #: Whether this foreign key is a part of what its dimension's members are
     #: recognized by, as a lot is by its tender and a number.
     identifies: bool = False
+    #: Whether ``physical`` is what ``naming:`` in ``varda.yaml`` makes of a
+    #: key, rather than the column's own name.
+    physical_from_naming: bool = False
     table: Table = field(init=False, repr=False)
 
     @property
