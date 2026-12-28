@@ -412,6 +412,9 @@ still misses. `varda check` lists that as information, also with `--strict`.
 Without the word, one unfinished table stops `varda generate` for the whole
 project, because half a model looks finished and isn't.
 
+A table that is finished, but that your own code still creates, is no draft. See
+[Move from hand-written tables](getting-started.md#move-from-hand-written-tables).
+
 A finished table can't use a draft: its foreign key would point at a table that
 isn't there. `varda check` names such a table, and so does the form when you
 mark the draft.

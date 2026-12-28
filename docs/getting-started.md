@@ -348,6 +348,82 @@ package](table-files.md#from-an-installed-package) instead of a folder.
 says what a mart gets, and how to generate SQL for a database where they
 already exist.
 
+## Move from hand-written tables
+
+If you have the tables in SQLAlchemy already, you can move to the generated ones
+a few at a time, such as one folder after another. Describe them all first, and
+generate them all. A generated table that no code uses yet does no harm, so
+don't mark it as a [draft](table-files.md#drafts): a draft is unfinished, and is
+checked less.
+
+A table and its columns need the names they have in the database.
+[`naming:`](table-files.md#name-the-keys) says how your keys are called,
+`--schema` which schema they are in, and `physical_name:` any other name.
+
+### Compare them with the database
+
+[Alembic](https://alembic.sqlalchemy.org) says where a generated table differs
+from the real one. This only reads:
+
+```python title="compare.py"
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
+
+import mart
+
+
+def in_schema(name, kind, parents):
+    return kind != "schema" or name == mart.metadata.schema
+
+
+options = {"include_schemas": True, "include_name": in_schema}
+with engine.connect() as connection:
+    context = MigrationContext.configure(connection, opts=options)
+    for difference in compare_metadata(context, mart.metadata):
+        print(difference)
+```
+
+`remove_table` is a table that you haven't described, or one with another name.
+Alembic
+[doesn't see everything](https://alembic.sqlalchemy.org/en/latest/autogenerate.html#what-does-autogenerate-detect-and-what-does-it-not-detect):
+compare the primary keys and `CHECK` constraints yourself.
+
+### Choose which one counts
+
+Put both in one `metadata`, with a list of what has moved. Here `legacy` is your
+own module:
+
+```python title="tables.py"
+import sqlalchemy as sa
+
+import legacy
+import mart
+
+MOVED = [
+    mart.dim_customer,
+]
+
+metadata = sa.MetaData(schema=mart.metadata.schema)
+for table in MOVED:
+    table.to_metadata(metadata)
+for table in legacy.metadata.tables.values():
+    if table.key not in metadata.tables:
+        table.to_metadata(metadata)
+```
+
+Let your code and Alembic's `target_metadata` use this `metadata`, as in
+`metadata.tables["mart.dim_customer"]`. Foreign keys work between the two kinds,
+so the order in which you move them doesn't matter. To move a table, add it to
+the list. When `legacy` has nothing left that isn't in it, use `mart` itself and
+delete both files.
+
+Don't run `sql/mart.sql` on that database: it creates every table, also those
+that are there.
+
+A table that stays another team's is not one to move. See
+[When they are already in the
+database](table-files.md#when-they-are-already-in-the-database).
+
 ## In CI
 
 ```yaml
