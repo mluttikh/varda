@@ -76,7 +76,7 @@ it is what the editor completes from.
 | `iri` | What identifies the model outside this folder |
 | `site` | [Where its documentation site is published](binding.md#link-to-your-site), so that the vocabulary's website can link to each table |
 | `web_editor` | `true` puts [the editor on that site](publishing.md#let-people-propose-changes-on-the-site) too, so that anybody can propose a change. With `sign_in:` below it, [people sign in to GitHub without a token](publishing.md#sign-in-without-a-token) |
-| `types` | Types to use in any table, as in `weight: {type: "decimal(12,1)", unit: kg}` |
+| `types` | [Types](concepts.md#types) to use in any table, as in `weight: {type: "decimal(12,1)", unit: kg}` |
 | `naming` | How table names in the database start, as in `naming: {fact: fact_}`. Without it that is `dim_`, `fct_` and `bridge_`. Write `""` for no start at all. It also says [what the keys are called](#name-the-keys) |
 | `defaults` | Your own metadata for every table, until a folder or the table says otherwise |
 | `requirements` | [What is required](#what-is-required) |
@@ -170,6 +170,10 @@ defaults:
 Every table in the folder has that owner and that source, unless its own file
 says otherwise. The form shows such a value with where it comes from, and the
 site shows the table as if it had said so itself.
+
+`defaults:` is for your own metadata. What makes a table what it is, such as its
+`fact_type` or `scd_type`, is in its own file, so that nobody forgets to think
+about it. The additivity of measures can be in [a type](concepts.md#types).
 
 A folder is for people only. The names in the database, and the links between
 tables, don't depend on it, so a table can move to another folder and nothing

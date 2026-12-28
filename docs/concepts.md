@@ -90,6 +90,18 @@ types:
 Every `weight` then has that precision, that unit and that lower bound, unless
 the column says otherwise.
 
+A type can also say the [additivity](#additivity-is-the-expensive-one), as that depends on what a
+number is and not on the table it is in:
+
+```yaml
+types:
+  money: {type: "decimal(18,2)", unit: EUR, additivity: additive}
+  unit_price: {type: "decimal(18,4)", unit: EUR, additivity: non_additive}
+```
+
+A measure is then complete with `net_amount: money`. A dimension can have an
+attribute of such a type too, where the additivity means nothing.
+
 A decimal measure without digits gets [`V707`](reference/rules.md#v707), because
 the database would choose them for you: DuckDB stores a price of 0.123456 in a
 bare `NUMERIC` as 0.123, and says nothing.
@@ -198,6 +210,10 @@ them all at once with `default_additivity: non_additive`. A measure's own
 default also classifies the measure somebody adds later without thinking about
 it. Under `non_additive` that measure is refused a sum, and somebody notices.
 Under any other it would be summed, and nobody would.
+
+If several facts repeat that line, [name a type](#types) for each kind of
+measure instead. It says the additivity once for the whole project, whichever it
+is.
 
 Check that a position really is non-additive. A balance or a holding usually
 sums across accounts or instruments and only not across time, which makes it
