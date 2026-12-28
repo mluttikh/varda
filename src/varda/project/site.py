@@ -27,6 +27,7 @@ from varda.snapshot import (
     Hierarchy,
     HierarchyKind,
     Model,
+    PermissibleValue,
     Table,
     UnboundReason,
 )
@@ -1230,12 +1231,21 @@ can be compared by it; a number says it is used in several roles.</p>
 
     def codes(self, enum: Enumeration) -> str:
         """Write a code list, each code with what it stands for."""
+        read = any(v.source_values for v in enum.values)
+
+        def source(value: PermissibleValue) -> str:
+            shown = [_e(s) or "&quot;&quot;" for s in value.source_values]
+            listed = ", ".join(f"<code>{s}</code>" for s in shown)
+            return f"<td>{listed}</td>" if read else ""
+
         rows = _join(
             f"<tr><td><code>{_e(v.text)}</code></td>"
             f"<td>{_e(v.title or v.description or '')}</td>"
+            f"{source(v)}"
             f"<td>{self._code_meaning(v.meaning)}</td></tr>"
             for v in enum.values
         )
+        head = "<th>Source value</th>" if read else ""
         used = [
             (t, c)
             for t in self.model.tables
@@ -1252,7 +1262,7 @@ can be compared by it; a number says it is used in several roles.</p>
 {self._change(self._list_file(enum))}
 </header>
 <section><div class="scroll"><table class="rows">
-<thead><tr><th>Code</th><th>Name</th><th>Meaning</th></tr></thead>
+<thead><tr><th>Code</th><th>Name</th>{head}<th>Meaning</th></tr></thead>
 <tbody>{rows}</tbody></table></div></section>
 <section><h2>Used in</h2><ul>{where}</ul></section>"""
 

@@ -775,6 +775,11 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
         zip(tables, _bind([t.physical for t in tables], taken), strict=True)
     )
     classes = _bind([e.name for e in lists], taken)
+    read = [e for e in lists if any(v.source_values for v in e.values)]
+    lookups = _bind(
+        [f"{analysis.physical_name(e.name).upper()}_FROM_SOURCE" for e in read],
+        taken,
+    )
     sequenced = _bind(list(names.values()), taken)
     native = [e.name for e in lists if e.name in types]
     typed = _bind([types[n] for n in native], taken)
@@ -793,6 +798,10 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
     )
     blocks = [_without_native_enums()] if helper else []
     blocks += [_enum_class(e, c) for e, c in zip(lists, classes, strict=True)]
+    blocks += [
+        _from_source(e, run.classes[e.name], v)
+        for e, v in zip(read, lookups, strict=True)
+    ]
     blocks += [
         _enum_type(types[e.name], run.typed[e.name], c)
         for e, c in zip(lists, classes, strict=True)
@@ -911,6 +920,24 @@ def _enum_class(enum: Enumeration, variable: str) -> str:
         head = f"    {name} = "
         lines.append(f"{head}{_string(code, len(head), 4)}")
     return "\n".join(lines)
+
+
+def _from_source(enum: Enumeration, cls: str, variable: str) -> str:
+    """Render what the source writes for each code, as a way to the code.
+
+    A dictionary beside the class, not the values of its members: a member is
+    what the database holds, and one code may be written in several ways. Nor
+    does the class look it up, because what a source writes for one code may
+    be another code of the list. A value nobody listed is a `KeyError`.
+    """
+    names = {code: name for name, code in _members(enum.codes)}
+    lines = [f"{variable}: dict[str, {cls}] = {{"]
+    lines += [
+        f"    {_quote(said)}: {cls}.{names[value.text]},"
+        for value in enum.values
+        for said in value.source_values
+    ]
+    return "\n".join([*lines, "}"])
 
 
 def _enum_type(name: str, variable: str, cls: str) -> str:

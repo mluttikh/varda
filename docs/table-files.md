@@ -125,6 +125,35 @@ There is one convention for the whole project, so a folder can't have its own.
 In a project that is in use already, a change here renames columns in the
 database.
 
+## Codes that a source writes differently
+
+A code in the database is often not what the source has: `public-works` in an XML
+document, and `PUBLIC_WORKS` in the warehouse. Write what the source has beside
+the code:
+
+```yaml
+codes: ContractKind
+description: What a contract is for.
+values:
+  PUBLIC_WORKS: {title: Public works, source_value: public-works}
+  SUPPLIES: {title: Supplies, source_value: [supplies, goods]}
+  UNKNOWN: {title: Unknown, source_value: ""}
+```
+
+[The Python module](sqlalchemy-info.md#from-a-source-to-a-code) then has a
+dictionary that leads from one to the other, so your load needs no list of its
+own. The site shows the source values too.
+
+- **Several values may mean one code**, and `""` is a value like any other: an
+  empty element or attribute.
+- **One value can't mean two codes.** `varda check` names both.
+- **Leave it out** for a code that the source never has, such as one the load
+  gives by itself. A code doesn't count as its own source value: write
+  `source_value: ROAD` for a source that has `ROAD` as well.
+
+It says nothing about the source itself. If two sources write the same text for
+different codes, one list can't hold both.
+
 ## Folders
 
 Put tables in a folder when they have something in common: a business process, a
