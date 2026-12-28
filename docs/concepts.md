@@ -26,7 +26,9 @@ is a customer counted three times.
 
 A fact without measures is a *factless* fact and says so with
 `fact_type: factless`. Without that, [`V706`](reference/rules.md#v706) asks
-whether the measures were forgotten.
+whether the measures were forgotten. An accumulating snapshot is the exception.
+It may have only the dates of its steps, and stays an
+`accumulating_snapshot`.
 
 ## Kinds of column
 

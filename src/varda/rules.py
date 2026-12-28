@@ -1084,9 +1084,16 @@ def v706(model: Model) -> Iterator[Finding]:
     Both exist: a table whose rows are the information, such as who came on
     which day, and one whose numbers somebody still has to add. They look the
     same, so the model says which it is.
+
+    An accumulating snapshot with a date has said it: the dates of its steps
+    are what it is for. Called factless, it would lose what V408 knows of
+    such a date, that an empty one says which step comes next.
     """
     for table in model.facts:
         if table.measures or table.fact_type == "FACTLESS":
+            continue
+        steps = table.fact_type == FactType.ACCUMULATING_SNAPSHOT
+        if steps and any(_is_day(c) for c in table.foreign_keys):
             continue
         yield Finding(
             table,
