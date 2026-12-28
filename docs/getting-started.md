@@ -264,6 +264,55 @@ Varda refuses an `output:` that can't work before it generates anything: a name
 no generator has, a path outside the project's folder, or two files moved onto
 one.
 
+### Add indexes
+
+Varda writes no indexes. Which ones help depends on the database and on the
+questions people ask, and not on what a table means. Some you have already: a
+database builds one for each primary key and unique key it enforces.
+
+Add your own beside the generated module, in a file that Varda doesn't write:
+
+```python title="indexes.py"
+import sqlalchemy as sa
+
+from mart import dim_customer, fct_order_line
+
+INDEXES = [
+    sa.Index("ix_fct_order_line_customer_key", fct_order_line.c.customer_key),
+    sa.Index("ix_dim_customer_country", dim_customer.c.country),
+]
+```
+
+Create them after the first load, which is faster without them:
+
+```python
+for index in INDEXES:
+    index.create(engine, checkfirst=True)
+```
+
+All that `sa.Index` can do works here, such as several columns, or
+`postgresql_where=` for a part of the rows. When a column gets another name,
+the import fails, so an index can't go out of date unseen.
+
+Once `indexes.py` is imported, the indexes belong to the tables, and
+`metadata.create_all` creates them along with each new table. If you use
+`sql/mart.sql` and not the module, keep the `CREATE INDEX` statements in a SQL
+file of your own and run it after the load.
+
+What helps differs from one database to the next:
+
+- **PostgreSQL** has
+  [no index on a foreign key](https://www.postgresql.org/docs/current/ddl-constraints.html)
+  unless you make one. Start with the foreign keys of a large fact that people
+  filter by.
+- **SQL Server** has columnstore indexes, which
+  [Microsoft recommends](https://learn.microsoft.com/en-us/sql/relational-databases/indexes/columnstore-indexes-design-guidance)
+  for a star schema.
+- **DuckDB** says that
+  [its indexes don't make a join or a sum faster](https://duckdb.org/docs/current/guides/performance/indexing).
+- **Snowflake** takes an index on a
+  [hybrid table](https://docs.snowflake.com/en/user-guide/tables-hybrid-index) only.
+
 ## Add a hierarchy
 
 A dimension can say how people drill down in it, from coarse to fine. Add this
