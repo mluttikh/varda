@@ -429,13 +429,27 @@
 
   // --- findings, beside what they are about --------------------------------
 
+  // A warning may be wrong about one table or column. The file then says why,
+  // and until somebody does, the warning stays.
+  const exempt = ({ path, skip }) => {
+    const pair = path[0] in SECTIONS && (S.data[path[0]] || []).find(([name]) => name === path[1]);
+    const holder = pair ? pair[1] : S.data;
+    holder.skip = { ...holder.skip, [skip]: "" };
+    if (pair) opened.add(pair);
+    touch();
+    draw();
+    const at = pair ? [...path.slice(0, 2), "skip", skip] : ["skip", skip];
+    view.querySelector(`[data-path="${CSS.escape(at.join("."))}"] input`)?.focus();
+  };
+
   const paint = () => {
     view.querySelectorAll(".finding, .count").forEach((node) => node.remove());
     view.querySelectorAll(".level.missing").forEach((node) => node.classList.remove("missing"));
     const places = new Map([...view.querySelectorAll("[data-path]")].map((n) => [n.dataset.path, n]));
     // Where the documentation explains the rule, after what it found.
     const saying = (finding, look) => h("p", { class: `finding ${look}` }, finding.message,
-      finding.page && " ", finding.page && h("a", { href: finding.page, target: "_blank", rel: "noopener" }, "Why?"));
+      finding.page && " ", finding.page && h("a", { href: finding.page, target: "_blank", rel: "noopener" }, "Why?"),
+      finding.skip && " ", finding.skip && h("button", { type: "button", class: "plain", onclick: () => exempt(finding) }, "Not here"));
     for (const finding of S.findings) {
       const path = [...finding.path];
       while (path.length && !places.has(path.join("."))) path.pop(); // to what is around it
@@ -694,6 +708,19 @@
     rows: (f, at) => rows(at),
     drills: (f, at) => drills(at),
     keys: (f, at) => keys(at),
+    reasons: (f, at, path, usual, holder) => {
+      const now = at.get() || {};
+      return h("div", {}, Object.keys(now).map((code) => h("div", { class: "pair", "data-path": [...path, code].join(".") },
+        h("code", {}, code),
+        h("input", { value: now[code] ?? "", placeholder: "Why doesn't this hold here?", "aria-label": `Why ${code} doesn't hold here`,
+          "data-skips": code, oninput: (e) => { now[code] = e.target.value; touch(); } }),
+        h("button", { type: "button", class: "plain", "aria-label": `Take the exemption from ${code} away`, onclick: () => {
+          delete now[code];
+          if (empty(now)) delete holder.skip;
+          touch();
+          draw();
+        } }, "Remove"))));
+    },
   };
   controls.integer = controls.decimal;
   controls["boolean or name"] = controls.boolean;
@@ -1039,9 +1066,10 @@
     const semi = details.additivity === "semi_additive";
     const known = P.fields[part].filter((f) => (f.name !== "title" || section === "values")
       && (!f.kinds.length || f.kinds.includes(S.kind))
-      && (semi || details[f.name] || !SEMI[f.name]));
+      && (semi || details[f.name] || !SEMI[f.name])
+      && (f.name !== "skip" || details.skip));
     const draws = (f) => box(f, [...path, f.name], control(f, details, [...path, f.name]));
-    const seen = (f) => f.essential || ["required", "recommended"].includes(levelOf([...path, f.name]));
+    const seen = (f) => f.essential || f.name === "skip" || ["required", "recommended"].includes(levelOf([...path, f.name]));
     const first = known.filter(seen);
     const rest = known.filter((f) => !seen(f));
     const own = section === "values" ? [] : P.groups.filter((g) => g.column.length);
@@ -1343,7 +1371,7 @@
     const by = (name) => fields.find((f) => f.name === name);
     const one = (name) => by(name) && box(by(name), [name], control(by(name), S.data, [name]));
     const own = ownSection();
-    const placed = ["draft", "title", "description", "fact_type", "scd_type", "grain", "grain_columns", "natural_key", "means", "dimensions", own, "measures", "examples", "values", "hierarchies"];
+    const placed = ["draft", "title", "description", "fact_type", "scd_type", "grain", "grain_columns", "natural_key", "means", "dimensions", own, "measures", "examples", "values", "hierarchies", "skip"];
     const versions = ["durable_key", "version_columns"];
     const more = fields.filter((f) => !placed.includes(f.name) && (S.data.scd_type === 2 || !versions.includes(f.name)));
     const asked = more.filter((f) => ["required", "recommended"].includes(levelOf([f.name])));
@@ -1356,6 +1384,7 @@
     const lists = kind === "dimension" ? [own, "dimensions"] : ["dimensions", own];
     return [
       h("section", {}, h("div", { class: "two" }, title(kind), place()), drafting(), one("description")),
+      S.data.skip ? h("section", {}, one("skip")) : null,
       h("section", {}, one("fact_type"), one("scd_type"), one("grain"), one("means")),
       lists.map((n) => entries(by(n))),
       h("section", {}, one("grain_columns"), S.data.alternate_keys ? null : one("natural_key")),

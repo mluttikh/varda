@@ -368,6 +368,9 @@ The severities are `error`, `warning` and `info`. An `info` never stops a run,
 not even under `--strict`. There is deliberately no severity an extension can
 set and a project can't lower: the project could skip the rule anyway.
 
+A table can also [skip one of your warnings](table-files.md#when-a-warning-doesnt-hold)
+with a reason, by its code. It can't skip an error.
+
 ## What an extension may not do
 
 **One party, one namespace; extensions add, they never redefine.** An extension

@@ -195,6 +195,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         f" against {len(model.registry.rules)} rules "
         f"({_extensions_line(model.registry)}): "
         f"{errors} errors, {warnings} warnings"
+        + (f", {len(report.exempted)} exempted" if report.exempted else "")
     )
     _explain((*report.errors, *report.warnings))
     if errors or (args.strict and warnings):

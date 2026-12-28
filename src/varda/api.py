@@ -107,6 +107,7 @@ def check(
     skip = {*registry.exemptions, *exempt}
     overrides = registry.severities
     issues: list[Issue] = []
+    exempted: list[Issue] = []
     ran = 0
     for rule in registry.rules:
         if rule.code in skip:
@@ -120,12 +121,16 @@ def check(
             )
     if model.project is not None:
         issues = project.placed(model, issues)
+        issues, exempted = project.exempted(
+            model, issues, {r.code for r in registry.rules} - skip
+        )
     return Report(
         model=model,
         issues=tuple(issues),
         rules_run=ran,
         stale_exemptions=registry.unknown_codes(skip),
         stale_overrides=registry.unknown_codes(overrides),
+        exempted=tuple(exempted),
     )
 
 

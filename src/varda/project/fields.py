@@ -1131,6 +1131,23 @@ def _is_values(
         yield Problem(path, "write each code with its name, as in  SEA: By sea")
 
 
+def _is_reasons(
+    value: Any, declared: Field, path: Path, names: Names, table: Any
+) -> Iterator[Problem]:
+    if not isinstance(value, Mapping):
+        yield Problem(
+            path,
+            "write each rule with the reason that it doesn't hold here, as in "
+            "{V408: An open tender has no winner}",
+        )
+        return
+    for code, reason in value.items():
+        if not isinstance(reason, str) or not reason.strip():
+            yield Problem(
+                (*path, str(code)), f"say why {code} doesn't hold here"
+            )
+
+
 #: How a value of each type is checked. A type is one of these or nothing
 #: checks it, which the tests refuse.
 CHECKS = {
@@ -1160,6 +1177,7 @@ CHECKS = {
     "versions": _is_versions,
     "rows": _is_rows,
     "values": _is_values,
+    "reasons": _is_reasons,
 }
 
 

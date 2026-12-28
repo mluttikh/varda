@@ -664,6 +664,7 @@ can be compared by it; a number says it is used in several roles.</p>
             self._columns(table),
             self._drills(table),
             self._own(table),
+            self._exempted(table),
             self._database(table),
         ]
         rest, rail = _contents(
@@ -1200,6 +1201,28 @@ can be compared by it; a number says it is used in several roles.</p>
                     f"<dl>{rows}</dl></section>"
                 )
         return _join(cards)
+
+    def _exempted(self, table: Table) -> str:
+        """Say which rules don't hold for the table or a column, and why."""
+        project = self.model.project
+        if project is None:
+            return ""
+        titles = {r.code: r.title for r in self.model.registry.rules}
+        of = {project.path_of(c): words.title(c) for c in table.columns}
+        of[()] = "The whole table"
+        rows = _join(
+            f"<dt>{_e(of.get(path) or words.spoken(path[-1]))}</dt>"
+            f"<dd>{_e(why)}"
+            f'<span class="definition">{_e(code)}: '
+            f"{_e(titles.get(code, ''))}</span></dd>"
+            for path, reasons in project.exemptions(table).items()
+            for code, why in reasons.items()
+        )
+        return (
+            f'<section class="own"><h2>Exemptions</h2><dl>{rows}</dl></section>'
+            if rows
+            else ""
+        )
 
     def _database(self, table: Table) -> str:
         """End with what the database calls it all, folded away."""

@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 
-from varda.ext import Extension, Finding, Issue, RuleSet
+from varda.ext import Extension, Finding, Issue, RuleSet, Severity
 from varda.snapshot import (
     Column,
     ColumnRole,
@@ -29,6 +29,7 @@ from varda.snapshot import (
 from . import fields
 
 if TYPE_CHECKING:
+    from varda.ext import Rule
     from varda.snapshot import Model
 
     from .reader import Project
@@ -149,6 +150,124 @@ def p003(model: Model) -> Iterator[Finding]:
                 place(project, rel, problem.path, problem.line),
                 problem.message,
             )
+
+
+@RULES.rule("P004", "warning", "An exemption still has something to skip")
+def p004(model: Model) -> Iterator[Finding]:
+    """Flag a ``skip:`` that skips nothing.
+
+    Its rule finds nothing there any more, or there is no such rule, or it is
+    one that can't be skipped. Left in, it would hide the next mistake, and
+    its reason would be read as if it still held.
+
+    An error can't be skipped, as the table contradicts itself or can't be
+    generated. Neither can a field that is asked for: ``requirements:`` says
+    that.
+    """
+    rules = {r.code: r for r in model.registry.rules}
+    for project, rel, path, code in _exemptions(model):
+        rule = rules.get(code)
+        if rule is None:
+            said = f"there is no rule {code}; varda rules lists them all"
+        elif code in ASKING:
+            said = f"{code} can't be skipped; requirements: says what is asked"
+        elif not skippable(rule):
+            said = f"{code} is an error, which can't be skipped for one table"
+        else:
+            continue  # whether it finds something, only the engine knows
+        yield Finding(place(project, rel, (*path, "skip", code)), said)
+
+
+#: The rules about what a file has to say, and about exemptions.
+ASKING = frozenset({"P001", "P002", "P003", "P004"})
+
+
+def skippable(rule: Rule) -> bool:
+    """Say whether one table or column can be exempted from a rule."""
+    return rule.severity != Severity.ERROR and rule.code not in ASKING
+
+
+def _exemptions(model: Model) -> Iterator[tuple[Project, str, Path, str]]:
+    """List what this project's own tables skip, and where."""
+    project = model.project
+    if project is None:
+        return
+    for table in model.tables:
+        if table.is_imported or table.name not in project.files:
+            continue
+        for path, reasons in project.exemptions(table).items():
+            for code in reasons:
+                yield project, project.files[table.name], path, code
+
+
+def exempted(
+    model: Model, issues: Iterable[Issue], ran: Collection[str]
+) -> tuple[list[Issue], list[Issue]]:
+    """Take out what the files exempt, and name an exemption without use.
+
+    ``issues`` have their places already, and ``ran`` are the codes of the
+    rules that did: one that is skipped for the whole project says nothing
+    of its exemptions.
+    """
+    said = _reasons(model)
+    kept, out = [], []
+    used: set[tuple[str, Path, str]] = set()
+    for issue in issues:
+        at = issue.subject
+        # The nearest one: the column's own before its table's.
+        found = isinstance(at, Place) and max(
+            (
+                one
+                for one in said.get((at.file, issue.code), ())
+                if at.path[: len(one[0])] == one[0]
+            ),
+            key=lambda one: len(one[0]),
+            default=None,
+        )
+        if found and isinstance(at, Place):
+            used.add((at.file, found[0], issue.code))
+            out.append(dataclasses.replace(issue, reason=found[1]))
+        else:
+            kept.append(issue)
+    kept += _unused(model, ran, used)
+    return sorted(kept, key=_order), out
+
+
+def _reasons(model: Model) -> dict[tuple[str, str], list[tuple[Path, str]]]:
+    """List why, by file and rule: each place in the file with its reason."""
+    project = model.project
+    rules = {r.code: r for r in model.registry.rules}
+    out: dict[tuple[str, str], list[tuple[Path, str]]] = {}
+    if project is None:
+        return out
+    for table in model.tables:
+        lent = project.lent(table)
+        rel = lent.shown if lent else project.files.get(table.name, "")
+        for path, reasons in project.exemptions(table).items():
+            for code, why in reasons.items():
+                if code in rules and skippable(rules[code]):
+                    out.setdefault((rel, code), []).append((path, why))
+    return out
+
+
+def _unused(
+    model: Model, ran: Collection[str], used: Collection[tuple[str, Path, str]]
+) -> Iterator[Issue]:
+    """Name each exemption from a rule that ran and found nothing there."""
+    rules = {r.code: r for r in model.registry.rules}
+    rule = rules.get("P004")
+    if rule is None or rule.code not in ran:
+        return
+    severity = model.registry.severities.get(rule.code, rule.severity)
+    for project, rel, path, code in _exemptions(model):
+        if code not in ran or not skippable(rules[code]):
+            continue
+        # What is wrong with the file may be why the rule is silent.
+        broken = any(p.severity == "error" for p in project.problems[rel])
+        if (rel, path, code) not in used and not broken:
+            at = place(project, rel, (*path, "skip", code))
+            message = f"{code} finds nothing here, so take this out"
+            yield Issue(rule, severity, at, message)
 
 
 @RULES.rule("P101", "warning", "Example rows differ where they must")

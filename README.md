@@ -47,7 +47,7 @@ generates from it:
 
 ```console
 $ varda check examples/retail
-8 tables checked against 57 rules (varda 0.9.0): 0 errors, 0 warnings
+8 tables checked against 58 rules (varda 0.9.0): 0 errors, 0 warnings
 
 $ varda generate examples/retail --out out/
 wrote out/bindings.json
@@ -107,12 +107,12 @@ See [Give AI assistants the tables](https://mluttikh.github.io/varda/agents/).
 **Conformed dimensions, shared.** A mart names another project's folder under
 `shared:` and uses its dimensions as if they were its own.
 
-**Fifty-seven rules** that catch the mistakes worth catching. The code says where
+**Fifty-eight rules** that catch the mistakes worth catching. The code says where
 to look:
 
 | | |
 | --- | --- |
-| `P001`–`P003` | the files — a word that doesn't exist, a grain naming no column, a measure without its additivity, and what is still missing |
+| `P001`–`P004` | the files — a word that doesn't exist, a grain naming no column, a measure without its additivity, what is still missing, and an exemption that skips nothing |
 | `P101`–`P102` | the example rows — two with the same grain, a value that doesn't fit its column |
 | `V204`–`V208` | grain — a column that locates no row or may be empty, and a number that determines nothing it could |
 | `V304`–`V310` | identity — a business key that repeats, two identities with nothing to tell them apart |

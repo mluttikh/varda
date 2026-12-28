@@ -46,7 +46,7 @@ table files*, has the reasoning.
 | `vocabulary.py` | ~63 | The metadata around a table and a column: what each extension and a project's `fields/` declare. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `output:` that cannot work are refused. |
 | `api.py` | ~480 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~1900 | The 52 `V` rules. The five `P` rules are in `project/checks.py`, which makes the 57 rules there are. |
+| `rules.py` | ~1900 | The 52 `V` rules. The six `P` rules are in `project/checks.py`, which makes the 58 rules there are. |
 | `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~340 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying what the model says to runtime under the `info` contract in `docs/sqlalchemy-info.md`. |
@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~12100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**30,348 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
+**30,559 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
 comment, 3,847 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,407 tests in
-20,661 lines.
+checks and the reference page are all made from it. And 1,430 tests in
+20,919 lines.
 
 ### The five seams
 
@@ -282,6 +282,13 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — a rule that doesn't hold for one table.** `skip: {V408: why}` on a table
+or a column takes a warning away there, and nowhere else. The reason is the value,
+so it can't be left out. The engine matches it after each finding has its place
+in a file (`checks.exempted`), so it works for an extension's rules too.
+`Report.exempted` has what was skipped. P004 names an exemption that skips
+nothing. *`tests/test_exemptions.py`*
 
 **0.10 — code lists in folders.** `codes/` is read as deep as `tables/`, where a
 file in a folder was passed over without a word. `codes/transport` and
@@ -1434,9 +1441,8 @@ public, is settled: it is `varda.snapshot`.
 
 **What the settled interface makes small.** Each follows from it and was
 kept out of it so the interface broke once: `varda check --format
-json|sarif`, now a formatter over `Report` rather than a parser; exemptions
-for one table or column rather than a whole rule; and dialects an extension
-registers rather than names.
+json|sarif`, now a formatter over `Report` rather than a parser; and dialects
+an extension registers rather than names.
 
 **Finish the SQLAlchemy generator.** The generator and its equivalence check
 have shipped, and so has the `info` contract; one thing from

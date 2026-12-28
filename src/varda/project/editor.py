@@ -21,6 +21,7 @@ from varda.snapshot import Column, Place, Table, UnboundReason
 from . import (
     beside,
     changes,
+    checks,
     columns,
     fields,
     merge,
@@ -74,7 +75,7 @@ SELDOM = frozenset(
     }
     | {"alternate_keys", "version_columns", "default_additivity", "required"}
     | {"previous_of", "minimum", "maximum", "not_additive_over", "aggregate"}
-    | {"determines"}
+    | {"determines", "skip"}
 )
 #: What the parts of a project are called where one says what they need.
 PARTS = {
@@ -437,6 +438,8 @@ class Editor:
                 "severity": str(i.severity),
                 "missing": False,
                 "page": i.rule.page,
+                # The rule to skip here, if it can be.
+                "skip": i.code if checks.skippable(i.rule) else "",
             }
             for i in api.check(model).issues
             if isinstance(i.subject, Place)
