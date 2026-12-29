@@ -16,8 +16,10 @@ gave no reason not to), looks for what it means:
   term. A column whose name is a property's holds that property
   checked against the property's domain and its kind of value.
   A name with more in it than the ontology's — *total* gross weight, inventory
-  *snapshot* — is a close match (``means: {close: …}``).
-- **What every table has**: a natural key is the row's identifier
+  *snapshot* — is a close match (``means: {close: …}``). A yes or no is never
+  close to a term: *is customer* is no customer. After the name come the title
+  and the other names, which say in words what ``wdg_tns`` leaves out.
+- **What every table has**: a natural key of one column is the row's identifier
   (``dcterms:identifier``), a ``…_name`` its label (``rdfs:label``), a
   ``…_description`` its description (``dcterms:description``).
 - **Code lists**: an enum whose values are the codes (``skos:notation``) of
@@ -339,9 +341,12 @@ def _subject(table: Table) -> tuple[str, ...]:
     return found
 
 
-def _column_words(column: Column) -> tuple[str, ...]:
-    """Read a column's name as words, without a key word or unit at the end."""
-    found = words(column.name)
+def _column_words(column: Column, text: str = "") -> tuple[str, ...]:
+    """Read a column's name as words, without a key word or unit at the end.
+
+    Or ``text``, another name it goes by.
+    """
+    found = words(text or column.name)
     if len(found) > 1 and found[-1] in UNIT_WORDS:
         found = found[:-1]
     if (
@@ -351,6 +356,50 @@ def _column_words(column: Column) -> tuple[str, ...]:
     ):
         found = found[:-1]
     return found
+
+
+def _called(
+    element: Table | Column,
+) -> list[tuple[tuple[str, ...], str]]:
+    """List what a table or column is called, as words, and which name it is.
+
+    Its own name first: a title only counts where the name says nothing.
+    """
+
+    def read(text: str = "") -> tuple[str, ...]:
+        if isinstance(element, Column):
+            return _column_words(element, text)
+        return words(text) if text else _subject(element)
+
+    out = [(read(), "its name")]
+    given = [(element.title, "its title")]
+    given += [(alias, "its other name") for alias in element.aliases]
+    for text, what in given:
+        name = read(text) if text else ()
+        if name and name not in [n for n, _ in out]:
+            out.append((name, what))
+    return out
+
+
+def _kinds(entity: Entity) -> list[str | None]:
+    """List the kinds of value a property has, ``None`` for an unknown one."""
+    return [_value_kind(r) for r in entity.raw.get("range") or []]
+
+
+def _fits(column: Column, entity: Entity) -> bool:
+    """Say whether a column can hold a property's kind of value."""
+    mine = _value_kind(column.range) if column.range else None
+    theirs = _kinds(entity)
+    return mine is None or not theirs or mine in theirs or None in theirs
+
+
+def _part_of_a_key(column: Column) -> bool:
+    """Say whether a column identifies a row only together with others."""
+    keys = [k.business for k in column.table.unique_keys]
+    grain = column.table.grain_columns
+    if column.role == ColumnRole.DEGENERATE_DIMENSION:
+        keys.append(grain)
+    return (column,) not in keys and any(column in k for k in keys)
 
 
 def _written(model: Model, iri: str) -> str:
@@ -402,39 +451,34 @@ class Proposer:
 
     def table(self, table: Table) -> Suggestion | None:
         """Propose what a table's rows are, or what it is about."""
-        subject = _subject(table)
-        found = self.table_by_name(table, subject)
+        found = self.table_by_name(table)
         if found is not None:
             return found
-        close = self.close(subject, ["class", "term"], tail=GRAIN_WORDS)
-        if close is None:
-            return None
-        entity, name = close
-        extra = " ".join(w for w in subject if w not in name)
-        whose = (
-            f"a search-only name of the {entity.kind} {entity.name}"
-            if name in entity.search_only
-            else f"the {entity.kind}'s"
-        )
-        why = (
-            f"its name has {whose}, {' '.join(name)}, and more: "
-            f"{extra}{entity.note}"
-        )
-        return self.suggestion(table, None, entity, why, close=True)
+        for called, what in _called(table):
+            close = self.close(called, ["class", "term"], tail=GRAIN_WORDS)
+            if close is None:
+                continue
+            entity, name = close
+            extra = " ".join(w for w in called if w not in name)
+            whose = (
+                f"a search-only name of the {entity.kind} {entity.name}"
+                if name in entity.search_only
+                else f"the {entity.kind}'s"
+            )
+            why = (
+                f"{what} has {whose}, {' '.join(name)}, and more: "
+                f"{extra}{entity.note}"
+            )
+            return self.suggestion(table, None, entity, why, close=True)
+        return None
 
-    def table_by_name(
-        self, table: Table, subject: tuple[str, ...]
-    ) -> Suggestion | None:
+    def table_by_name(self, table: Table) -> Suggestion | None:
         """Propose what a table is by its name: a class, a term, its kinds."""
-        names = [
-            subject,
-            *(words(n) for n in (table.title, *table.aliases) if n),
-        ]
-        for name in names:
+        for name, what in _called(table):
             said = " ".join(name)
             cls = one(self.index.named(name, ["class"]))
             if cls is not None:
-                why = f"its name is the class's: {said}{cls.note}"
+                why = f"{what} is the class's: {said}{cls.note}"
                 return self.suggestion(table, None, cls, why)
             term = one(self.index.named(name, ["term"]))
             if term is not None:
@@ -447,18 +491,19 @@ class Proposer:
                 )
                 if modelled is not None:
                     why = (
-                        f"its name is the term {term.name}'s, which the "
+                        f"{what} is the term {term.name}'s, which the "
                         f"class {modelled.name} models{modelled.note}"
                     )
                     return self.suggestion(table, None, modelled, why)
                 if name in term.search_only:
                     why = (
-                        f"its name is a search-only name of the term "
+                        f"{what} is a search-only name of the term "
                         f"{term.name}: {said}{term.note}"
                     )
                 else:
-                    why = f"its name is the term's: {said}{term.note}"
+                    why = f"{what} is the term's: {said}{term.note}"
                 return self.suggestion(table, None, term, why)
+        subject = _subject(table)
         if len(subject) > 1 and subject[-1] in KIND_WORDS:
             kinds = " ".join(subject[:-1])
             term = one(
@@ -567,23 +612,23 @@ class Proposer:
         """
         if column.enum is not None:
             return None
-        name = _column_words(column)
-        names = [name]
-        bare = _strip(name, _subject(table))
-        if bare != name and not (len(bare) == 1 and bare[0] in GENERIC):
-            names.append(bare)
-        whole = (*_subject(table), *name)  # duration, of a disruption
-        if bare == name:
-            names.append(whole)
+        subject = _subject(table)
+        names: list[tuple[tuple[str, ...], str]] = []
+        for name, what in _called(column):
+            names.append((name, what))
+            bare = _strip(name, subject)
+            if bare == name:  # duration, of a disruption
+                names.append(((*subject, *name), f"{what}, after the table's,"))
+            elif len(bare) > 1 or bare[0] not in GENERIC:
+                names.append((bare, what))
         joined = column.references.target if column.references else None
-        for n in names:
+        for n, lead in names:
             term = one(self.index.named(n, ["term"]))
             if term is None or any(
                 self.says_no_more(t, n, term) for t in (table, joined)
             ):
                 continue
             said = " ".join(n)
-            lead = "its name, after the table's," if n is whole else "its name"
             why = (
                 f"{lead} is a search-only name of the term {term.name}: "
                 if n in term.search_only
@@ -595,25 +640,29 @@ class Proposer:
         return None
 
     def close_term(self, table: Table, column: Column) -> Suggestion | None:
-        """Propose the term a column's name ends with: *planned arrival*."""
-        if column.enum is not None:
+        """Propose the term a column's name ends with: *planned arrival*.
+
+        Not for a yes or no: whether there is an alarm is close to no alarm.
+        """
+        if column.enum is not None or column.range == "boolean":
             return None
-        name = _column_words(column)
-        found = self.close(name, ["term"])
-        if found is None or self.says_no_more(table, found[1], found[0]):
-            return None
-        entity, part = found
-        whose = (
-            f"a search-only name of the term {entity.name}"
-            if part in entity.search_only
-            else "the term's"
-        )
-        extra = " ".join(w for w in name if w not in part)
-        why = (
-            f"its name has {whose}, {' '.join(part)}, and more: "
-            f"{extra}{entity.note}"
-        )
-        return self.suggestion(table, column, entity, why, close=True)
+        for name, what in _called(column):
+            found = self.close(name, ["term"])
+            if found is None or self.says_no_more(table, found[1], found[0]):
+                continue
+            entity, part = found
+            whose = (
+                f"a search-only name of the term {entity.name}"
+                if part in entity.search_only
+                else "the term's"
+            )
+            extra = " ".join(w for w in name if w not in part)
+            why = (
+                f"{what} has {whose}, {' '.join(part)}, and more: "
+                f"{extra}{entity.note}"
+            )
+            return self.suggestion(table, column, entity, why, close=True)
+        return None
 
     def foreign_key(
         self, table: Table, column: Column, cls: tuple[str, bool] | None
@@ -640,13 +689,13 @@ class Proposer:
                 for r in range_
             ):
                 fits.append(entity)
-        name = _column_words(column)
+        names = [name for name, _ in _called(column)]
         if len(fits) > 1:  # several fit: the one whose name is the column's
             fits = [
                 e
                 for e in fits
                 if any(
-                    n == name or (n[0] in VERB_WORDS and n[1:] == name)
+                    n in names or (n[0] in VERB_WORDS and n[1:] in names)
                     for n in e.names
                 )
             ]
@@ -666,20 +715,14 @@ class Proposer:
         self, table: Table, column: Column, cls: tuple[str, bool] | None
     ) -> Suggestion | None:
         """Propose the property a column's name is, or has in it."""
-        name = _column_words(column)
-        names = [name]
-        bare = _strip(name, _subject(table))
-        if bare != name:
-            names.append(bare)
+        names = []
+        for name, what in _called(column):
+            names.append((name, what))
+            bare = _strip(name, _subject(table))
+            if bare != name:
+                names.append((bare, what))
         kinds = ["datatype", "property"]
         above = self.index.classes_of(cls[0]) if cls else frozenset()
-        mine = _value_kind(column.range) if column.range else None
-
-        def fit(entity: Entity) -> bool:
-            theirs = [_value_kind(r) for r in entity.raw.get("range") or []]
-            return (
-                mine is None or not theirs or mine in theirs or None in theirs
-            )
 
         def domain(entity: Entity) -> str | None:
             """Why its domain doesn't fit, or ``None`` when it does."""
@@ -692,27 +735,41 @@ class Proposer:
                 f"{self.index.name(cls[0])}"
             )
 
-        for n in names:
-            entity = one([e for e in self.index.named(n, kinds) if fit(e)])
+        for n, what in names:
+            entity = one(
+                [e for e in self.index.named(n, kinds) if _fits(column, e)]
+            )
             if entity is None:
                 continue
             off = domain(entity)
             if off is None:
                 said = " ".join(n)
-                why = f"its name is the property's: {said}{entity.note}"
+                why = f"{what} is the property's: {said}{entity.note}"
                 return self.suggestion(table, column, entity, why)
-            why = f"its name is the property's, but {off}{entity.note}"
+            why = f"{what} is the property's, but {off}{entity.note}"
             return self.suggestion(table, column, entity, why, close=True)
-        found = self.close(name, kinds)
-        if found is None or not fit(found[0]):
-            return None
-        entity, part = found
-        extra = " ".join(w for w in name if w not in part)
-        why = (
-            f"its name has the property's, {' '.join(part)}, and more: "
-            f"{extra}{entity.note}"
-        )
-        return self.suggestion(table, column, entity, why, close=True)
+        return self.close_property(table, column)
+
+    def close_property(self, table: Table, column: Column) -> Suggestion | None:
+        """Propose the property a column's name ends with.
+
+        For a yes or no only one that is a yes or no as well: whether there
+        is a weight is close to no weight.
+        """
+        for name, what in _called(column):
+            found = self.close(name, ["datatype", "property"])
+            if found is None or not _fits(column, found[0]):
+                continue
+            entity, part = found
+            if column.range == "boolean" and "boolean" not in _kinds(entity):
+                continue
+            extra = " ".join(w for w in name if w not in part)
+            why = (
+                f"{what} has the property's, {' '.join(part)}, and more: "
+                f"{extra}{entity.note}"
+            )
+            return self.suggestion(table, column, entity, why, close=True)
+        return None
 
     def standard(self, table: Table, column: Column) -> Suggestion | None:
         """Propose the identifier, label or description every table has."""
@@ -722,7 +779,8 @@ class Proposer:
         bare = _strip(name, _subject(table))
         own = bare != name or len(name) == 1
         named = own and bare == ("name",)
-        if column.role == ColumnRole.NATURAL_KEY and not named:
+        alone = not _part_of_a_key(column)
+        if column.role == ColumnRole.NATURAL_KEY and not named and alone:
             iri, why = (
                 IDENTIFIER,
                 "the table's natural key: what identifies a row",
@@ -730,6 +788,7 @@ class Proposer:
         elif (
             column.role == ColumnRole.DEGENERATE_DIMENSION
             and own
+            and alone
             and bare[-1:] in (("number",), ("code",), ("id",))
         ):
             iri, why = (
