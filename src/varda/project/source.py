@@ -339,7 +339,8 @@ def block(data: Mapping[str, Any], depth: int) -> list[str]:
         flat = _flat(value)
         if depth == 0 and key in SECTIONS and value:
             flat = None
-        if flat is not None and len(name) + len(flat) + 1 <= WIDTH:
+        fits = flat is not None and len(name) + len(flat) + 1 <= WIDTH
+        if flat is not None and (fits or value is None):
             out.append(f"{name} {flat}".rstrip())
         elif isinstance(value, Mapping):
             out += [name, *block(value, depth + 1)]

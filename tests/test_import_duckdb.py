@@ -256,6 +256,111 @@ def test_tables_from_queries_have_keys_by_name_only(
     )
 
 
+#: The same without `dim_` and `fct_`, as many databases are.
+NO_NAMES = """
+CREATE TABLE customers (customer_id VARCHAR, city_id INTEGER, name VARCHAR);
+CREATE TABLE cities (id INTEGER, name VARCHAR);
+CREATE TABLE products (id INTEGER PRIMARY KEY, name VARCHAR);
+CREATE TABLE orders (
+    order_no VARCHAR, buyer_customer_id VARCHAR, product_id BIGINT,
+    amount DECIMAL(18, 2)
+);
+CREATE TABLE product_tags (product_id INTEGER, tag_id INTEGER);
+CREATE TABLE tags (tag_id INTEGER, name VARCHAR);
+CREATE TABLE demand (
+    region VARCHAR, report_date DATE, mwh DOUBLE,
+    PRIMARY KEY (region, report_date)
+);
+CREATE TABLE budget (
+    region VARCHAR, budget_year INTEGER, planned DOUBLE,
+    PRIMARY KEY (region, budget_year)
+);
+CREATE TABLE prices (
+    sku VARCHAR, valid_from DATE, valid_to DATE, price DOUBLE,
+    PRIMARY KEY (sku, valid_from)
+);
+CREATE TABLE calendar (day DATE PRIMARY KEY, holiday BOOLEAN);
+"""
+
+
+def test_facts_are_found_without_foreign_keys(tmp_path: pathlib.Path) -> None:
+    """Every table was a dimension, in a database of 362 tables too.
+
+    A price list is no snapshot: its date is the start of a version.
+    """
+    found = from_duckdb.read(database(tmp_path / "a.duckdb", NO_NAMES))
+    made = importer.project(found, "mart")
+    kinds = {
+        path.removeprefix("tables/").removesuffix(".yaml"): next(iter(data))
+        for path, data in files(made).items()
+        if path.startswith("tables/")
+    }
+    assert kinds == {
+        "customers": "dimension",
+        "cities": "dimension",
+        "products": "dimension",
+        "tags": "dimension",
+        "prices": "dimension",
+        "calendar": "dimension",
+        "product_tags": "bridge",
+        "orders": "fact",
+        "demand": "fact",
+        "budget": "fact",
+    }
+    said = "\n".join(made.inferred)
+    for line in (
+        (
+            "customers is a dimension, because orders.buyer_customer_id leads "
+            "to it, by its name"
+        ),
+        (
+            "orders is a fact, because its buyer_customer_id leads to "
+            "customers, by its name, and nothing leads to it"
+        ),
+        (
+            "demand is a fact, because it has report_date in its key, and "
+            "amounts such as mwh"
+        ),
+        "orders.product_id leads to products, by its name",
+        "customers.city_id leads to cities, by its name",
+    ):
+        assert line in said
+    orders = files(made)["tables/orders.yaml"]
+    assert orders["dimensions"]["product"]["to"] == "Products"
+
+
+def test_foreign_keys_count_for_more_than_names(tmp_path: pathlib.Path) -> None:
+    """What the database declares is no guess, so a name doesn't change it."""
+    path = database(
+        tmp_path / "a.duckdb",
+        """
+        CREATE TABLE shops (shop_id INTEGER PRIMARY KEY);
+        CREATE TABLE visits (
+            visit_id INTEGER PRIMARY KEY,
+            shop_id INTEGER REFERENCES shops (shop_id)
+        );
+        CREATE TABLE notes (visit_id INTEGER, note VARCHAR);
+        """,
+    )
+    made = importer.project(from_duckdb.read(path), "mart")
+    assert "visits is a fact, because it references others" in "\n".join(
+        made.inferred
+    )
+
+
+def test_a_long_code_without_a_meaning_is_imported(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Its missing meaning was written as the text `None`, and that failed."""
+    code = "disposition_of_investments_in_associated_companies_" * 2
+    sql = f"CREATE TABLE dim_a (id INTEGER PRIMARY KEY, c ENUM ('{code}', 'b'))"
+    made = importer.project(
+        from_duckdb.read(database(tmp_path / "a.duckdb", sql)), "mart"
+    )
+    [codes] = [d for p, d in files(made).items() if p.startswith("codes/")]
+    assert codes["values"] in ([code, "b"], {code: None, "b": None})
+
+
 def test_two_types_with_the_same_codes_are_not_told_apart(
     tmp_path: pathlib.Path,
 ) -> None:

@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**33,214 lines of source**: 23,222 of code, 4,878 of docstrings, 1,417 of
-comment, 3,697 blank. The prose share is deliberate and is house style —
+**33,405 lines of source**: 23,347 of code, 4,911 of docstrings, 1,421 of
+comment, 3,726 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,672 tests in
-23,518 lines.
+checks and the reference page are all made from it. And 1,675 tests in
+23,623 lines.
 
 ### The five seams
 
@@ -281,6 +281,17 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — facts are found without foreign keys.** In a public database of 362
+tables without any (PUDL, about power in the US), `varda import duckdb` called each
+table a dimension. Now a column that is named as the key of another table counts
+as a reference, and a table with a date in its key and amounts in its rows is a
+snapshot. That gives 279 facts, and its 46 tables of codes are all dimensions.
+*`test_facts_are_found_without_foreign_keys`*
+
+**0.10 — a long code without a meaning.** The same database had codes of 75
+characters and more, on which the import failed.
+*`test_a_long_code_without_a_meaning_is_imported`*
 
 **0.10 — `variant`, for JSON that is queried.** DuckDB stores a `VARIANT` in
 parts: one sum over 2 million documents took 0.005 seconds, and 0.12 over `JSON`.
