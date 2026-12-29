@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 from typing import Any
 
@@ -327,6 +328,115 @@ def test_facts_are_found_without_foreign_keys(tmp_path: pathlib.Path) -> None:
         assert line in said
     orders = files(made)["tables/orders.yaml"]
     assert orders["dimensions"]["product"]["to"] == "Products"
+
+
+WORDS = """
+CREATE TABLE dim_product (
+    product_key INTEGER PRIMARY KEY, product_code VARCHAR NOT NULL,
+    start_date DATE NOT NULL, end_date DATE
+);
+CREATE TABLE dim_date (date_key INTEGER PRIMARY KEY, full_date DATE);
+CREATE TABLE fact_finance (
+    finance_key INTEGER, date_key INTEGER REFERENCES dim_date (date_key),
+    calendar_year INTEGER, amount DOUBLE
+);
+CREATE TABLE fact_text (product_key INTEGER, culture VARCHAR);
+"""
+
+
+def test_names_in_capitals_are_read_as_words(tmp_path: pathlib.Path) -> None:
+    """`FinanceKey` and `CalendarYear` were measures in a SQL Server mart.
+
+    Nothing found its versions, or a reference without a foreign key either.
+    """
+
+    def titled(found: re.Match[str]) -> str:
+        return found[0].title().replace("_", "")
+
+    in_capitals = re.sub(r"\b[a-z]+(?:_[a-z]+)+\b", titled, WORDS)
+    assert "CalendarYear" in in_capitals
+    made = []
+    for name, sql in (("words", WORDS), ("capitals", in_capitals)):
+        path = database(tmp_path / f"{name}.duckdb", sql)
+        made.append(files(importer.project(from_duckdb.read(path), "m")))
+    words, capitals = made
+    for path in ("product", "finance", "text"):
+        one, other = (m[f"tables/{path}.yaml"] for m in (words, capitals))
+        for part in ("dimensions", "degenerate_dimensions", "measures"):
+            assert list(one.get(part, {})) == list(other.get(part, {}))
+        assert one.get("scd_type") == other.get("scd_type")
+    assert capitals["tables/product.yaml"]["scd_type"] == 2
+    assert list(capitals["tables/finance.yaml"]["measures"]) == ["amount"]
+    assert capitals["tables/text.yaml"]["dimensions"] == {
+        "product": {
+            "to": "Product",
+            "required": False,
+            "physical_name": "ProductKey",
+        }
+    }
+
+
+#: Letters before each column, as in TPC-DS, and no key declared.
+LETTERS = """
+CREATE TABLE item (
+    i_item_sk BIGINT, i_item_id VARCHAR, i_rec_start_date DATE,
+    i_rec_end_date DATE
+);
+CREATE TABLE promotion (p_promo_sk BIGINT, p_item_sk BIGINT, p_name VARCHAR);
+CREATE TABLE customer_demographics (cd_demo_sk BIGINT, cd_gender VARCHAR);
+CREATE TABLE household_demographics (hd_demo_sk BIGINT, hd_cars INTEGER);
+CREATE TABLE store_sales (
+    ss_item_sk BIGINT, ss_promo_sk BIGINT, ss_ticket_number BIGINT,
+    ss_quantity INTEGER, ss_net_paid DECIMAL(7, 2), loaded TIMESTAMP
+);
+"""
+
+
+def test_the_letters_before_each_column_are_seen(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Else `ss_item_sk` and `i_item_sk` have nothing in common.
+
+    All but one of the 24 tables of TPC-DS were dimensions, also its sales.
+    """
+    path = database(tmp_path / "a.duckdb", LETTERS)
+    found = files(importer.project(from_duckdb.read(path), "mart"))
+    sales = found["tables/store_sales.yaml"]
+    assert sales["fact"] == "StoreSales"
+    assert {n: one["to"] for n, one in sales["dimensions"].items()} == {
+        "ss_item": "Item",
+        "ss_promo": "Promotion",
+    }
+    assert list(sales["measures"]) == ["ss_quantity", "ss_net_paid"]
+    item = found["tables/item.yaml"]
+    assert (item["surrogate_key"], item["scd_type"]) == ("i_item_sk", 2)
+    # Two tables with a key of one name: neither leads to the other.
+    for name in ("customer", "household"):
+        table = found[f"tables/{name}_demographics.yaml"]
+        assert table["dimension"]
+        assert "dimensions" not in table
+
+
+def test_a_word_before_each_column_is_no_such_letters(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Without `plant_`, a `unit_id_pudl` led to the plants."""
+    path = database(
+        tmp_path / "a.duckdb",
+        """
+        CREATE TABLE plants_pudl (
+            plant_id_pudl INTEGER PRIMARY KEY, plant_name VARCHAR
+        );
+        CREATE TABLE boilers (boiler_name VARCHAR, unit_id_pudl INTEGER);
+        CREATE TABLE lines (
+            order_id INTEGER, order_date DATE, order_total DOUBLE
+        );
+        CREATE TABLE orders (order_id INTEGER, name VARCHAR);
+        """,
+    )
+    found = files(importer.project(from_duckdb.read(path), "mart"))
+    assert "dimensions" not in found["tables/boilers.yaml"]
+    assert list(found["tables/lines.yaml"]["dimensions"]) == ["order"]
 
 
 def test_foreign_keys_count_for_more_than_names(tmp_path: pathlib.Path) -> None:
