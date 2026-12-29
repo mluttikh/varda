@@ -38,6 +38,21 @@ Rules that hold for every key:
   the `sa.Table`.
   The claims are in `info` whatever the level.
 
+## The comment
+
+`comment` isn't a part of `info`. It is the text that `create_all()` and Alembic
+set in the database, and the same as in
+[`sql/comments.sql`](binding.md#comment-the-database): the description, what
+the table or column means, its codes, its unit, what it must not be summed
+across, and what it joins. It is for people and agents to read. A program reads
+`info`.
+
+- **It changes with the vocabulary.** When a release rewords a definition,
+  Alembic finds another comment. Such a migration changes no data.
+- **It isn't cut to a length.** `comments.sql` cuts a text for SQL Server at 3,750
+  characters, but this module doesn't know which database it is for. Keep the
+  description short if your database refuses one.
+
 ## On a table
 
 | Key | Value | Written when |

@@ -866,6 +866,11 @@ metadata is created, which is where `information_schema` and every BI tool
 look. The DDL writes descriptions as `--` comments and the parser discards
 them.
 
+It is the same text as in `comments.sql`. When the module had only the
+description, a database had two sources for one comment: Alembic took back what
+`comments.sql` had set, and `binding_assertions.sql` reported what `create_all`
+had. There is no option for it, because one of its two values would be that.
+
 ## Why the SQLAlchemy module names no database
 
 The DDL names one engine per run, deliberately, because there is no neutral
