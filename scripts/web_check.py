@@ -420,14 +420,24 @@ class Maintainer:
         other.context.close()
 
     def loses_the_line(self, page: Page) -> None:
-        """Save without a line: it is kept, and goes later."""
+        """Save without a line: it says so until it is sent."""
+        press = "document.querySelector('#notice button')?.click()"
         self.github.is_down = True
         self.describe(page, "Without a line.")
         self.sees(page, "#notice", "GitHub can't be reached")
+        page.evaluate(press)
+        page.wait_for_timeout(500)
+        self.sees(page, "#notice:not([hidden])", "GitHub can't be reached")
+        self.describe(page, "Still without a line.")
+        self.sees(page, "#status", "Not on GitHub yet")
+        page.wait_for_timeout(500)
+        self.sees(page, "#notice:not([hidden])", "GitHub can't be reached")
         self.github.is_down = False
-        page.locator("#notice button").click()
+        # At once, as the editor tries by itself too and then it is gone.
+        page.evaluate(press)
         self.sees(page, "#status", "Saved in your draft")
-        self.check("it is lost", holds=self.has(self.draft, "Without a line."))
+        page.locator("#notice").wait_for(state="hidden")
+        self.check("it is lost", holds=self.has(self.draft, "Still without"))
 
     def proposes(self, page: Page) -> None:
         """Propose the draft, and add to the proposal."""

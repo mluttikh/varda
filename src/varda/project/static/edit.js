@@ -1938,7 +1938,8 @@
   let told = "";
   const trouble = () => {
     const { problem } = web.state;
-    if (problem === told) return;
+    // A save clears what was said, and it may still be so.
+    if (problem === told && !(problem && $("notice").hidden)) return;
     told = problem;
     if (!problem) notice("");
     else notice(problem, retry());

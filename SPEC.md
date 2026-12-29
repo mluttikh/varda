@@ -289,6 +289,11 @@ button in it, which then did nothing. CI saw it once, in Firefox, as a sign-in
 that didn't open. The list now waits, as the form did already.
 *`scripts/web_check.py`, `presses`*
 
+**0.10 — a warning that went away.** While GitHub couldn't be reached, the
+editor said so once. The next save or *Try again* cleared it, and when that
+failed for the same reason, nothing was said. Now it is said until it is sent.
+*`scripts/web_check.py`, `loses_the_line`*
+
 **0.10 — meaning at runtime.** `info["means"]` has what a table or column means,
 as whole IRIs by how close they are, and `codes_mean` what a column's codes are
 kinds of. A dictionary such as `TRANSPORT_MODE_MEANS` has the term of each code.
