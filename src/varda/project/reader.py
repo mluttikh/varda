@@ -1210,8 +1210,15 @@ def _resolve(model: Model, table: Table, data: Mapping[str, Any]) -> None:
         keys = target.durable_keys if durable else target.surrogate_keys
         if keys:
             # A link holds the value of the key it lands on, so it has its
-            # type; nobody writes it twice.
-            _set(column, range=keys[0].range, type_chain=keys[0].type_chain)
+            # type, size included; nobody writes it twice.
+            _set(
+                column,
+                range=keys[0].range,
+                type_chain=keys[0].type_chain,
+                max_length=keys[0].max_length,
+                precision=keys[0].precision,
+                scale=keys[0].scale,
+            )
     _set(table, hierarchies=_drills(model, table, data))
 
 

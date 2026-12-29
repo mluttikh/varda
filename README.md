@@ -201,6 +201,7 @@ change what `semi_additive` means. See
 | `varda ext` | describe the active extensions |
 | `varda import sqlalchemy MODULE:NAME --out FOLDER` | write table files from tables you have in SQLAlchemy, and list what they don't say |
 | `varda import duckdb FILE --out FOLDER` | the same, from the tables in a DuckDB database |
+| `varda compare FILE` | say where a DuckDB database differs from the tables of the model |
 | `varda convert MODEL --out FOLDER` | turn a LinkML model of Varda 0.4 or earlier into table files; needs `pip install "varda[linkml]"` |
 
 Each works on the project you are in. For another one, name its folder after the

@@ -18,7 +18,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from . import source
+from . import limits, source
 from .fields import COLUMNS, NAME, WORD
 from .found import ImportFailedError
 from .reader import NAMING, VERSIONED_BY, VERSIONS, link_column, snake
@@ -65,27 +65,14 @@ _MOMENTS = ("date", "timestamp", "timestamptz")
 #: The kinds of number, and those that are whole.
 _WHOLE = frozenset({"integer", "bigint"})
 _NUMBERS = _WHOLE | {"decimal", "float", "double"}
-#: What a constraint compares: a column, quoted in any engine's way.
-_NAMED = r'\(*(?:["`\[](?P<quoted>[^"`\]]+)["`\]]|(?P<name>\w+))\)*'
-_NUMBER = r"\(*(?P<{}>-?\d+(?:\.\d+)?)\)*"
-_CODES = re.compile(
-    _NAMED + r"\s+IN\s*\((?P<codes>\s*'(?:[^']|'')*'"
-    r"(?:\s*,\s*'(?:[^']|'')*')*)\s*\)\)*",
-    re.IGNORECASE,
-)
-_BETWEEN = re.compile(
-    _NAMED
-    + r"\s+BETWEEN\s+"
-    + _NUMBER.format("low")
-    + r"\s+AND\s+"
-    + _NUMBER.format("high"),
-    re.IGNORECASE,
-)
-_BOUND = re.compile(_NAMED + r"\s*(?P<op>>=|<=)\s*" + _NUMBER.format("at"))
 
 
 def project(found: Found, name: str, schema: str | None = None) -> Imported:
     """Write the files of a project for the tables of one schema."""
+    if not found.tables:
+        only = f", only {len(found.views)} views" if found.views else ""
+        msg = f"there are no tables{only}"
+        raise ImportFailedError(msg)
     schemas = sorted({t.schema for t in found.tables})
     listed = ", ".join(s or '""' for s in schemas)
     if schema is None and len(schemas) > 1:
@@ -99,7 +86,7 @@ def project(found: Found, name: str, schema: str | None = None) -> Imported:
         msg = f"there are no tables in the schema {schema}, only in {listed}"
         raise ImportFailedError(msg)
     made = _Importer(mine, name, found.options).run()
-    views = [v for where, v in found.views if where == mine[0].schema]
+    views = [v.name for v in found.views if v.schema == mine[0].schema]
     if views:
         made.left.append(f"views: {', '.join(views)}")
     return made
@@ -669,16 +656,11 @@ class _Importer:
 
     def _listed(self, reading: _Reading, text: str) -> bool:
         """Read ``kind IN ('A', 'B')`` as a code list."""
-        found = _CODES.fullmatch(text)
-        column = found and _compared(reading.table, found)
-        if found is None or column is None or column.kind != "text":
+        column, codes = limits.codes(reading.table, text)
+        if column is None or column.kind != "text":
             return False
         if column.name in reading.links or column.name in reading.codes:
             return False
-        codes = tuple(
-            c.replace("''", "'")
-            for c in re.findall(r"'((?:[^']|'')*)'", found["codes"])
-        )
         same = (column.name, frozenset(codes))
         if same not in self.known:
             name = self._list_name(reading, column, "")
@@ -818,39 +800,9 @@ def _stored(reading: _Reading) -> str:
     return reading.surrogate.name if reading.surrogate is not None else ""
 
 
-def _compared(table: Table, found: re.Match[str]) -> Column | None:
-    """Find the column that a constraint compares, in any case."""
-    name = found["quoted"] or found["name"]
-    alike = [
-        c
-        for c in table.columns.values()
-        if c.name.casefold() == name.casefold()
-    ]
-    return table.columns.get(name) or (alike[0] if len(alike) == 1 else None)
-
-
-def _limits(table: Table, text: str) -> tuple[Column | None, dict[str, str]]:
-    """Read a constraint as one column's bounds; no column if it is another."""
-    if between := _BETWEEN.fullmatch(text):
-        return _compared(table, between), {
-            "minimum": between["low"],
-            "maximum": between["high"],
-        }
-    found: dict[str, str] = {}
-    columns: set[Column | None] = set()
-    for part in re.split(r"\s+AND\s+", text, flags=re.IGNORECASE):
-        bound = _BOUND.fullmatch(part)
-        word = "minimum" if bound and bound["op"] == ">=" else "maximum"
-        if bound is None or word in found:
-            return None, {}
-        found[word] = bound["at"]
-        columns.add(_compared(table, bound))
-    return (columns.pop() if len(columns) == 1 else None), found
-
-
 def _bounded(reading: _Reading, text: str) -> bool:
     """Read a constraint as the least and the most a number may be."""
-    column, found = _limits(reading.table, text)
+    column, found = limits.bounds(reading.table, text)
     if column is None or column is reading.surrogate:
         return False
     if column.name in reading.links or column.kind not in _NUMBERS:

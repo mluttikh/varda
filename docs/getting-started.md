@@ -446,8 +446,28 @@ all the tables are there. A type with 0 columns may be left from such a run.
 
 ### Compare them with the database
 
-[Alembic](https://alembic.sqlalchemy.org) says where a generated table differs
-from the real one. It doesn't know DuckDB. This only reads:
+**A DuckDB database** has a command of its own:
+
+```console
+$ varda compare warehouse.duckdb my-mart
+```
+
+It names each table that isn't there, and each column, type, `NOT NULL`, key,
+foreign key, code list and bound that is another one. It fails on a difference,
+so CI or your pipeline can run it. It only reads, and it reads no rows. The order
+of the columns doesn't count, nor do names in capitals.
+
+Keys and checks are compared as far as [your options](#set-the-options-once) ask
+the database to hold them. If your pipeline makes its tables with
+`CREATE TABLE … AS`, set `constraints: none`, and run `sql/assertions.sql` after
+each load. `NOT NULL` is compared in any case.
+
+What can't agree is named and is no difference: a column of a type that a table
+file doesn't have, such as `JSON` or `HUGEINT`, and a table that only the database
+has. Of a view, only the columns are compared.
+
+**For another database**, [Alembic](https://alembic.sqlalchemy.org) says where a
+generated table differs from the real one. This only reads:
 
 ```python title="compare.py"
 from alembic.autogenerate import compare_metadata

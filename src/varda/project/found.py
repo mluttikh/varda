@@ -26,8 +26,8 @@ class Found:
     tables: list[Table]
     #: What ``varda.yaml`` needs under ``options:`` to write for that place.
     options: Mapping[str, str] = field(default_factory=dict)
-    #: The views, by schema and name: they are named, and not read.
-    views: list[tuple[str, str]] = field(default_factory=list)
+    #: The views, as tables with nothing but columns. The import names them.
+    views: list[Table] = field(default_factory=list)
 
 
 @dataclass(eq=False)
@@ -61,7 +61,7 @@ class Column:
     #: The word a table file has for what it holds, ``code`` for a type that
     #: lists its values, or ``""`` where varda has nothing like it.
     kind: str
-    #: What the database calls the type, where varda has nothing like it.
+    #: What the database calls the type, where the reader knows.
     stored: str = ""
     length: int | None = None
     precision: int | None = None

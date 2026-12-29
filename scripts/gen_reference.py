@@ -331,6 +331,7 @@ def cli_page() -> str:
         "edit",
         "generate",
         "verify",
+        "compare",
         "doctor",
         "upgrade",
         "site",

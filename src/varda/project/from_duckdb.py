@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     import duckdb
 
     Tables = Mapping[tuple[str, str], Table]
+    #: The types that list their codes: schema, name and codes.
+    Named = list[tuple[str, str, tuple[str, ...]]]
 
 #: The word a table file has for each type.
 _KINDS = {
@@ -93,15 +95,45 @@ WHERE database_name = current_database() AND logical_type = 'ENUM'
 ORDER BY schema_name, type_name
 """
 _VIEWS = """
-SELECT schema_name, view_name
-FROM duckdb_views()
-WHERE database_name = current_database() AND NOT internal
-ORDER BY schema_name, view_name
+SELECT v.schema_name, v.view_name, c.column_name, c.data_type
+FROM duckdb_views() AS v
+JOIN duckdb_columns() AS c
+    ON c.database_name = v.database_name AND c.schema_name = v.schema_name
+    AND c.table_name = v.view_name
+WHERE v.database_name = current_database() AND NOT v.internal
+ORDER BY v.schema_name, v.view_name, c.column_index
 """
 
 
 def read(path: str) -> Found:
     """Read the tables of a database file."""
+    duckdb = _library()
+    try:
+        with duckdb.connect(path, read_only=True) as database:
+            return _read(database)
+    except duckdb.Error as exc:
+        msg = f"{path} cannot be read: {exc}"
+        raise ImportFailedError(msg) from exc
+
+
+def made_by(ddl: str) -> Found:
+    """Read the tables that a script makes, in a database in memory.
+
+    So what a model stands for is said by the same catalog as what is there,
+    and there is no second list of what DuckDB calls each type.
+    """
+    duckdb = _library()
+    try:
+        with duckdb.connect() as database:
+            database.execute(ddl)
+            return _read(database)
+    except duckdb.Error as exc:
+        msg = f"DuckDB can't make the tables of the model: {exc}"
+        raise ImportFailedError(msg) from exc
+
+
+def _library() -> Any:
+    """Import DuckDB, or say what is needed."""
     try:
         import duckdb  # noqa: PLC0415 - whoever has such a file has it
     except ImportError as exc:
@@ -114,17 +146,7 @@ def read(path: str) -> Found:
         # Its catalog doesn't say what a foreign key leads to.
         msg = f"this needs DuckDB 1.1 or later, not {duckdb.__version__}"
         raise ImportFailedError(msg)
-    try:
-        with duckdb.connect(path, read_only=True) as database:
-            found = _read(database)
-    except duckdb.Error as exc:
-        msg = f"{path} cannot be read: {exc}"
-        raise ImportFailedError(msg) from exc
-    if not found.tables:
-        views = f", only {len(found.views)} views" if found.views else ""
-        msg = f"there are no tables in {path}{views}"
-        raise ImportFailedError(msg)
-    return found
+    return duckdb
 
 
 def _read(database: duckdb.DuckDBPyConnection) -> Found:
@@ -159,21 +181,29 @@ def _read(database: duckdb.DuckDBPyConnection) -> Found:
         _index(tables[where, on.casefold()], name, of, unique=unique)
     for table in tables.values():
         table.unique.sort(key=lambda one: (one[1], one[0]))
-    return Found(
-        list(tables.values()), {"dialect": "duckdb"}, list(rows(_VIEWS))
-    )
+    views = _views(rows(_VIEWS), named)
+    return Found(list(tables.values()), {"dialect": "duckdb"}, views)
+
+
+def _views(rows: list[tuple[Any, ...]], named: Named) -> list[Table]:
+    """Read the views, which have columns and nothing else."""
+    views: dict[tuple[str, str], Table] = {}
+    for where, called, name, stored in rows:
+        view = views.setdefault((where, called), Table(called, where))
+        view.columns[name] = _column(view, name, stored, named)
+    return list(views.values())
 
 
 def _column(
     table: Table,
     name: str,
     stored: str,
-    named: list[tuple[str, str, tuple[str, ...]]],
+    named: Named,
 ) -> Column:
     """Read a column's type."""
     if stored.startswith("ENUM("):
         codes = _codes(table, stored, named)
-        return Column(name, table, "code", codes=codes)
+        return Column(name, table, "code", stored=stored, codes=codes)
     kind, lost = _LESS.get(stored, (_KINDS.get(stored, ""), ""))
     if stored in _WIDER:
         kind = _WIDER[stored]
@@ -192,9 +222,7 @@ def _column(
     )
 
 
-def _codes(
-    table: Table, stored: str, named: list[tuple[str, str, tuple[str, ...]]]
-) -> Codes:
+def _codes(table: Table, stored: str, named: Named) -> Codes:
     """Read a list of codes, and which type it is.
 
     The catalog gives a column's codes and not what their type is called, so

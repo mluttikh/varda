@@ -323,7 +323,7 @@ def test_names_in_another_case_are_the_same_names(
             r"\(a, main\).*--schema",
         ),
         ("CREATE TABLE y (i INTEGER)", "mart", "mart, only in main"),
-        ("CREATE VIEW v AS SELECT 1", None, "no tables.*, only 1 view"),
+        ("CREATE VIEW v AS SELECT 1", None, "no tables, only 1 view"),
         ("SELECT 1", None, "there are no tables"),
     ],
 )
