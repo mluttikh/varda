@@ -1527,7 +1527,13 @@
     $("changes").querySelector(".number").textContent = C.changes.length;
     if (web) bar();
     // Only for something new: somebody may be typing in it.
-    if (JSON.stringify(C) !== before && $("dialog").open && $("dialog").querySelector(".changed")) drawChanges();
+    if (JSON.stringify(C) !== before) redraw(() => $("dialog").querySelector(".changed"));
+  };
+
+  // The list again, once a click that is under way is over, as in the form.
+  const redraw = (still) => {
+    if (pressed) setTimeout(redraw, 50, still);
+    else if ($("dialog").open && still()) drawChanges();
   };
 
   const STATES = { new: "new", changed: "changed", deleted: "deleted", renamed: "renamed from", moved: "moved from" };
@@ -1932,7 +1938,8 @@
   let told = "";
   const trouble = () => {
     const { problem } = web.state;
-    if (problem === told) return;
+    // A save clears what was said, and it may still be so.
+    if (problem === told && !(problem && $("notice").hidden)) return;
     told = problem;
     if (!problem) notice("");
     else notice(problem, retry());
@@ -1946,7 +1953,7 @@
       if (S && !S.dirty) await route();
       await crossing();
     }
-    if ($("dialog").open && $("dialog").querySelector(".account") && $("account").textContent !== account()?.textContent) drawChanges();
+    redraw(() => $("dialog").querySelector(".account") && $("account").textContent !== account()?.textContent);
   });
   const crossing = async () => {
     await count();

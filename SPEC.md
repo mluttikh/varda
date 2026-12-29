@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~12100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**30,713 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
+**30,728 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
 comment, 3,847 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,463 tests in
-21,510 lines.
+checks and the reference page are all made from it. And 1,484 tests in
+21,563 lines.
 
 ### The five seams
 
@@ -282,6 +282,17 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — a click that was lost.** The list of changes in the editor was drawn
+again when a new count came in, also between the press and the release of a
+button in it, which then did nothing. CI saw it once, in Firefox, as a sign-in
+that didn't open. The list now waits, as the form did already.
+*`scripts/web_check.py`, `presses`*
+
+**0.10 — a warning that went away.** While GitHub couldn't be reached, the
+editor said so once. The next save or *Try again* cleared it, and when that
+failed for the same reason, nothing was said. Now it is said until it is sent.
+*`scripts/web_check.py`, `loses_the_line`*
 
 **0.10 — meaning at runtime.** `info["means"]` has what a table or column means,
 as whole IRIs by how close they are, and `codes_mean` what a column's codes are
