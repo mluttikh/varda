@@ -137,7 +137,9 @@ def rename(project: Project, file: str, name: str, title: str) -> Change:
         if rel != file:
             change.users.append(title_of(project, rel))
     after = after_change(project, change)
-    if kind != "codes":
+    if kind == "codes":
+        change.physical = type_names(project, old, after, name)
+    else:
         change.physical = physical_names(project, old, after, name)
     return change
 
@@ -193,6 +195,20 @@ def physical_names(
         for a, b in zip(was.columns, now.columns, strict=False)
     ]
     return [(a, b) for a, b in pairs if a != b]
+
+
+def type_names(
+    project: Project, old: str, after: Project, new: str
+) -> list[tuple[str, str]]:
+    """Compare what a code list's type is called, if it is a type at all."""
+    model = project.model
+    was, now = model.enum(old), after.model.enum(new)
+    native = model.registry.options.enums == "native"
+    if not native or was is None or now is None:
+        return []
+    return (
+        [(was.physical, now.physical)] if was.physical != now.physical else []
+    )
 
 
 def rename_folder(project: Project, path: str, name: str, title: str) -> str:

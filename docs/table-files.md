@@ -125,6 +125,31 @@ There is one convention for the whole project, so a folder can't have its own.
 In a project that is in use already, a change here renames columns in the
 database.
 
+## Name the type of a code list
+
+With [`enums: native`](getting-started.md#set-the-options-once), each code list
+is a type of its own in PostgreSQL and DuckDB. `CustomerId` is then the type
+`customer_id`. If the database has it under another name, say so:
+
+```yaml
+codes: CustomerId
+description: What a customer is known by.
+physical_name: customerid
+values: {VAT: VAT number, KVK: Chamber of Commerce number}
+```
+
+SQLAlchemy writes such names: unless you give an `sa.Enum` a name, its type is
+the class name in lower case.
+
+- **Only the database changes.** The Python class is still `CustomerId`, and so
+  is the `type:` of a column.
+- **It also helps with a name that is taken.** PostgreSQL gives each table a type
+  of its own name, so a table `status` and a code list *Status* can't both have
+  it. `varda generate` says so.
+- **A [shared](#sharing-conformed-dimensions) code list** has the name its own
+  project gives it.
+- **Without `enums: native`** a code is stored as text, and this name isn't used.
+
 ## Codes that a source writes differently
 
 A code in the database is often not what the source has: `public-works` in an XML
