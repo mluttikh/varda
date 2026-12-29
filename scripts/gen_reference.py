@@ -344,6 +344,7 @@ def cli_page() -> str:
         "rules",
         "ext",
         "import sqlalchemy",
+        "import duckdb",
         "convert",
     ):
         tail = cmd.split()

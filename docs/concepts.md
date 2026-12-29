@@ -53,9 +53,10 @@ Some columns nobody writes, because they follow from the rest:
 In the database the keys can have [other names](table-files.md#name-the-keys),
 such as `id` and `dim_customer_id`.
 
-To say something about such a column, or to give the key another type, list it
-under `attributes:` by its name, as in
-`date_key: {description: "Surrogate key, YYYYMMDD."}`.
+To say something about such a column, or to give it another type, list it under
+`attributes:` by its name, as in
+`date_key: {description: "Surrogate key, YYYYMMDD."}` or
+`customer_key: {type: bigint}`. The references to a key have its type.
 
 The load assigns the surrogate key by default. `--surrogate-keys sequence`
 gives each one that is a whole number a database sequence to draw from when the
@@ -77,10 +78,10 @@ reference can [say why](table-files.md#when-a-warning-doesnt-hold).
 
 ### Types
 
-A column has a type: `text(20)`, `integer`, `decimal(18,2)`, `date`,
-`timestamp`, `time`, `boolean`, `uuid`, `uri`, `float` or `double`. It can also
-be a [code list](table-files.md#what-is-in-the-folder), or a type of your own
-from `varda.yaml`:
+A column has a type: `text(20)`, `integer`, `bigint`, `decimal(18,2)`, `date`,
+`timestamp`, `timestamptz`, `time`, `boolean`, `uuid`, `uri`, `float` or
+`double`. It can also be a [code list](table-files.md#what-is-in-the-folder), or
+a type of your own from `varda.yaml`:
 
 ```yaml
 types:
@@ -104,6 +105,11 @@ types:
 
 A measure is then complete with `net_amount: money`. A dimension can have an
 attribute of such a type too, where the additivity means nothing.
+
+An `integer` ends at 2,147,483,647, and the database refuses a larger number. A
+`bigint` is for what can pass that, such as bytes, or the key of a source with
+many rows. A `timestamptz` is a moment, the same one in every time zone. A
+`timestamp` is what a clock says, and doesn't say where.
 
 A decimal measure without digits gets [`V707`](reference/rules.md#v707), because
 the database would choose them for you: DuckDB stores a price of 0.123456 in a

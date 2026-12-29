@@ -1542,7 +1542,8 @@ class _Reader:
         said = details.get("required")
         wanted = _wanted(details.get("means"))
         description = str(details.get("description") or wanted or "")
-        chain = (rng, "string") if enum or rng in {"uuid", "uri"} else (rng,)
+        wider = "string" if enum else fields.COMES_DOWN_TO.get(rng)
+        chain = (rng, wider) if wider else (rng,)
         take = annotations.get("varda:semi_additive_aggregate")
         return Column(
             name=name,

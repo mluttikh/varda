@@ -94,15 +94,20 @@ if TYPE_CHECKING:
 #: `float` maps to `sa.Double` rather than `sa.Float` because `TYPES` maps it
 #: to `DOUBLE PRECISION`. That is not a dialect opinion — it is which generic
 #: type renders the decision `TYPES` already made.
+#:
+#: `timestamptz` has its argument here, being what makes it that type. No
+#: type with one takes a size as well.
 TYPES = {
     "string": "sa.String",
     "integer": "sa.Integer",
+    "bigint": "sa.BigInteger",
     "float": "sa.Double",
     "double": "sa.Double",
     "decimal": "sa.Numeric",
     "boolean": "sa.Boolean",
     "date": "sa.Date",
     "datetime": "sa.DateTime",
+    "timestamptz": "sa.DateTime(timezone=True)",
     "time": "sa.Time",
     "uuid": "sa.Uuid",
     "uri": "sa.String",
@@ -309,7 +314,7 @@ def sa_type(column: Column) -> str:
             f"(tried {tried}). Known ranges: {known}"
         )
         raise GenerationError(msg)
-    return f"{base}({_args(column)})"
+    return base if base.endswith(")") else f"{base}({_args(column)})"
 
 
 def _args(column: Column) -> str:

@@ -100,15 +100,27 @@ DATATYPE = re.compile(r"([A-Za-z_]\w*)(?:\((\d+)(?:\s*,\s*(\d+))?\))?")
 DATATYPES = {
     "text": ("string", "Text"),
     "integer": ("integer", "Integer"),
+    "bigint": ("bigint", "Big integer"),
     "decimal": ("decimal", "Decimal"),
     "date": ("date", "Date"),
     "timestamp": ("datetime", "Timestamp"),
+    "timestamptz": ("timestamptz", "Timestamp with time zone"),
     "time": ("time", "Time"),
     "boolean": ("boolean", "Boolean"),
     "uuid": ("uuid", "UUID"),
     "float": ("float", "Float"),
     "double": ("double", "Double"),
     "uri": ("uri", "URI"),
+}
+
+#: What an engine's type is a kind of. A generator that knows no `bigint`
+#: then still writes a whole number, and a rule about whole numbers holds
+#: for both.
+COMES_DOWN_TO = {
+    "bigint": "integer",
+    "timestamptz": "datetime",
+    "uuid": "string",
+    "uri": "string",
 }
 
 DRILL_KEYS = (

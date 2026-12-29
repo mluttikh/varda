@@ -1,4 +1,4 @@
-"""``varda import sqlalchemy``: table files from tables somebody has already.
+"""``varda import``: table files from tables somebody has already.
 
 It copies what the tables say: names, types, keys, references, code lists and
 bounds. What they do not say, such as over what a measure may be summed, it
@@ -8,31 +8,25 @@ check and look like a decision.
 Some of what it writes does follow from a name only, such as that ``dim_store``
 is a dimension. It says so each time, and it lists what it could not carry.
 
-SQLAlchemy is not a dependency: whoever has such tables has it already.
+It reads the tables of :mod:`.found`, wherever they came from.
 """
 
 from __future__ import annotations
 
-import importlib
-import inspect
 import re
-import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from . import source
 from .fields import COLUMNS, NAME, WORD
+from .found import ImportFailedError
 from .reader import NAMING, VERSIONED_BY, VERSIONS, link_column, snake
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
-    import sqlalchemy as sa
-
-
-class ImportFailedError(Exception):
-    """There is nothing here that can be read, and the message says why."""
+    from .found import Codes, Column, Found, Table
 
 
 @dataclass
@@ -67,9 +61,12 @@ _VERSION_NAMES = {
     "valid_to": r"(?:row_)?(?:valid|effective|expir\w+|end)_(?:to|date|at)",
     "is_current": r"(?:is_)?current(?:_flag|_row)?|is_current_row",
 }
-_MOMENTS = ("date", "timestamp")
+_MOMENTS = ("date", "timestamp", "timestamptz")
+#: The kinds of number, and those that are whole.
+_WHOLE = frozenset({"integer", "bigint"})
+_NUMBERS = _WHOLE | {"decimal", "float", "double"}
 #: What a constraint compares: a column, quoted in any engine's way.
-_NAMED = r'\(*["`\[]?(?P<name>\w+)["`\]]?\)*'
+_NAMED = r'\(*(?:["`\[](?P<quoted>[^"`\]]+)["`\]]|(?P<name>\w+))\)*'
 _NUMBER = r"\(*(?P<{}>-?\d+(?:\.\d+)?)\)*"
 _CODES = re.compile(
     _NAMED + r"\s+IN\s*\((?P<codes>\s*'(?:[^']|'')*'"
@@ -87,92 +84,40 @@ _BETWEEN = re.compile(
 _BOUND = re.compile(_NAMED + r"\s*(?P<op>>=|<=)\s*" + _NUMBER.format("at"))
 
 
-def load(target: str) -> Any:
-    """Find the tables: ``legacy:metadata``, or ``legacy:Base``.
-
-    Imports the module, from the folder it is run in as well.
-    """
-    name, _, attribute = target.partition(":")
-    if not name or not attribute:
-        msg = (
-            f"{target} does not say which tables; name the module and the "
-            "MetaData in it, such as legacy:metadata"
-        )
-        raise ImportFailedError(msg)
-    try:
-        import sqlalchemy  # noqa: PLC0415 - whoever has tables in it has it
-    except ImportError as exc:
-        msg = (
-            "SQLAlchemy is not installed here; install varda in the "
-            "environment your tables are used in"
-        )
-        raise ImportFailedError(msg) from exc
-    if sqlalchemy.__version__.startswith("1."):
-        msg = f"this needs SQLAlchemy 2, not {sqlalchemy.__version__}"
-        raise ImportFailedError(msg)
-    if "" not in sys.path:
-        sys.path.insert(0, "")
-    try:
-        found: Any = importlib.import_module(name)
-    except ImportError as exc:
-        msg = f"{name} cannot be imported: {exc}"
-        raise ImportFailedError(msg) from exc
-    for part in attribute.split("."):
-        if not hasattr(found, part):
-            msg = f"there is no {part} in {name}"
-            raise ImportFailedError(msg)
-        found = getattr(found, part)
-    metadata = getattr(found, "metadata", found)
-    if not isinstance(metadata, sqlalchemy.MetaData):
-        msg = f"{target} is no MetaData, and has none"
-        raise ImportFailedError(msg)
-    return found
-
-
-def tables(found: Any, name: str, schema: str | None = None) -> Imported:
-    """Write the tables of a ``MetaData``, or of a declarative base."""
-    metadata = getattr(found, "metadata", found)
-    every = list(metadata.tables.values())
-    schemas = sorted({t.schema or "" for t in every})
+def project(found: Found, name: str, schema: str | None = None) -> Imported:
+    """Write the files of a project for the tables of one schema."""
+    schemas = sorted({t.schema for t in found.tables})
+    listed = ", ".join(s or '""' for s in schemas)
     if schema is None and len(schemas) > 1:
-        listed = ", ".join(s or '""' for s in schemas)
         msg = (
             f"the tables are in several schemas ({listed}), and a project has "
             "one; choose it with --schema"
         )
         raise ImportFailedError(msg)
-    mine = [t for t in every if schema is None or (t.schema or "") == schema]
+    mine = [t for t in found.tables if schema is None or t.schema == schema]
     if not mine:
-        where = f" in the schema {schema}" if schema else ""
-        msg = f"there are no tables{where}; is the module with them imported?"
+        msg = f"there are no tables in the schema {schema}, only in {listed}"
         raise ImportFailedError(msg)
-    return _Importer(mine, _documented(found), name).run()
-
-
-def _documented(found: Any) -> dict[Any, str]:
-    """Give what the classes of a declarative base say of their tables."""
-    registry = getattr(found, "registry", None)
-    out: dict[Any, str] = {}
-    for mapper in getattr(registry, "mappers", ()):
-        said = mapper.class_.__dict__.get("__doc__")
-        if said:
-            out.setdefault(mapper.local_table, inspect.cleandoc(said))
-    return out
+    made = _Importer(mine, name, found.options).run()
+    views = [v for where, v in found.views if where == mine[0].schema]
+    if views:
+        made.left.append(f"views: {', '.join(views)}")
+    return made
 
 
 @dataclass
 class _Reading:
     """What is known of one table while its file is made."""
 
-    table: sa.Table
+    table: Table
     kind: str
     #: What its name in the database starts with, and its name here.
     start: str
     name: str
     #: The key varda makes for a dimension.
-    surrogate: sa.Column[Any] | None = None
+    surrogate: Column | None = None
     #: The version column each word stands for.
-    versions: dict[str, sa.Column[Any]] = field(default_factory=dict)
+    versions: dict[str, Column] = field(default_factory=dict)
     #: The dimension each reference leads to, by the column's name.
     links: dict[str, str] = field(default_factory=dict)
     #: What each column is called here, by its name in the database.
@@ -194,23 +139,22 @@ class _Reading:
 
 class _Importer:
     def __init__(
-        self, found: Sequence[sa.Table], said: Mapping[Any, str], name: str
+        self, found: Sequence[Table], name: str, options: Mapping[str, str]
     ) -> None:
-        self.said = said
         self.project = name
+        self.options = options
         self.out = Imported()
         self.lists: dict[str, dict[str, Any]] = {}
         self.known: dict[Any, str] = {}
-        self.schema = found[0].schema or ""
+        self.schema = found[0].schema
         #: What is said once for all the columns it holds for.
         self.together: dict[str, list[str]] = {}
         self.native = any(
-            _is(_plain(c.type), "Enum") and _plain(c.type).native_enum
+            c.codes is not None and c.codes.native
             for t in found
-            for c in t.columns
+            for c in t.columns.values()
         )
         self.readings = self._readings(found)
-        self.by_table = {r.table: r for r in self.readings}
         self.naming: dict[str, str] = {}
 
     def run(self) -> Imported:
@@ -226,7 +170,7 @@ class _Importer:
         settings: dict[str, Any] = {"name": self.project}
         if self.naming:
             settings["naming"] = self.naming
-        settings["options"] = {"schema": self.schema}
+        settings["options"] = {**self.options, "schema": self.schema}
         if self.native:
             settings["options"]["enums"] = "native"
         self._write("varda.yaml", settings)
@@ -249,13 +193,14 @@ class _Importer:
 
     # --- which table is what ---------------------------------------------
 
-    def _readings(self, found: Sequence[sa.Table]) -> list[_Reading]:
+    def _readings(self, found: Sequence[Table]) -> list[_Reading]:
         """Say of each table what kind it is, and name it."""
         led_to = {
-            key.column.table
+            reference.target.table
             for t in found
-            for key in t.foreign_keys
-            if _resolves(key) and key.column.table is not t
+            for column in t.columns.values()
+            for reference in column.references
+            if reference.target and reference.target.table is not t
         }
         out: list[_Reading] = []
         for table in found:
@@ -280,14 +225,21 @@ class _Importer:
             self.out.inferred.append(
                 f"{table.name} is SCD type 2, because it has {listed}"
             )
-        key = list(table.primary_key.columns)
+        key = table.key
         if len(key) == 1:
             reading.surrogate = key[0]
-            if _kin(key[0]) != "integer":
+            if not _whole(key[0]):
                 self.out.inferred.append(
                     f"{key[0]} is the surrogate key, though it is no "
                     "integer; if the source gives it, it is the natural key"
                 )
+            return
+        if not key and (likely := _likely_key(reading)) is not None:
+            reading.surrogate = likely
+            self.out.inferred.append(
+                f"{likely} is the surrogate key, by its name; there is no "
+                "primary key, and varda declares one"
+            )
             return
         self.out.changed.append(
             f"{table.name} has no key of one column, so varda adds "
@@ -296,9 +248,9 @@ class _Importer:
 
     def _links(self, reading: _Reading) -> None:
         """Find the dimension that each reference leads to."""
-        for column in reading.table.columns:
+        for column in reading.table.columns.values():
             if column is reading.surrogate:
-                if column.foreign_keys:
+                if column.references:
                     self._note(
                         "left: foreign keys that are the table's own key",
                         column,
@@ -310,14 +262,16 @@ class _Importer:
             if target is not None:
                 reading.links[column.name] = target.name
 
-    def _declared(self, column: sa.Column[Any]) -> _Reading | None:
+    def _declared(self, column: Column) -> _Reading | None:
         """Follow a foreign key to the key of a dimension."""
-        for key in column.foreign_keys:
-            single = key.constraint is None or len(key.constraint.columns) == 1
-            if single and _resolves(key):
-                there = self.by_table.get(key.column.table)
-                if there is not None and there.surrogate is key.column:
-                    if key.ondelete or key.onupdate or key.deferrable:
+        for key in column.references:
+            if key.alone and key.target is not None:
+                there = next(
+                    (r for r in self.readings if r.surrogate is key.target),
+                    None,
+                )
+                if there is not None:
+                    if key.acts:
                         self._note(
                             "left: what a foreign key does on a change "
                             "(ON DELETE, ON UPDATE, DEFERRABLE)",
@@ -327,17 +281,17 @@ class _Importer:
             self._note(
                 "left: foreign keys to something else than the key of a "
                 "dimension",
-                f"{column} to {key.target_fullname}",
+                f"{column} to {key.said}",
             )
         return None
 
-    def _undeclared(self, column: sa.Column[Any]) -> _Reading | None:
+    def _undeclared(self, column: Column) -> _Reading | None:
         """Follow a name that ends as the key of one dimension does.
 
         Many a warehouse declares no foreign keys. A key called ``id`` says
         nothing, so it needs a name of its own.
         """
-        if column.foreign_keys:
+        if column.references:
             return None
         name = column.name.lower()
         found = [
@@ -346,7 +300,7 @@ class _Importer:
             if r.surrogate is not None
             and "_" in _stored(r)
             and f"_{name}".endswith(f"_{_stored(r).lower()}")
-            and _kin(r.surrogate) == _kin(column)
+            and _alike(r.surrogate, column)
             and r.table is not column.table
         ]
         longest = max((len(_stored(r)) for r in found), default=0)
@@ -393,11 +347,11 @@ class _Importer:
         words = {c.name: word for word, c in reading.versions.items()}
         if reading.surrogate is not None:
             words[reading.surrogate.name] = self._surrogate(reading)
-        for column in reading.table.columns:
+        for column in reading.table.columns.values():
             if column.name in words:
                 reading.names[column.name] = words[column.name]
                 taken.add(words[column.name])
-        for column in reading.table.columns:
+        for column in reading.table.columns.values():
             if column.name in words or column.name in reading.links:
                 continue
             name = _distinct(_word(column.name), taken)
@@ -426,9 +380,8 @@ class _Importer:
         self._name(reading)
         self._constraints(reading)
         out: dict[str, Any] = {kind: reading.name}
-        said = table.comment or self.said.get(table)
-        if said:
-            out["description"] = said
+        if table.description:
+            out["description"] = table.description
         start = self.naming.get(kind, NAMING[kind])
         if table.name != f"{start}{reading.base}":
             out["physical_name"] = table.name
@@ -453,7 +406,7 @@ class _Importer:
         links: dict[str, Any] = {}
         columns: dict[str, Any] = {}
         measures: dict[str, Any] = {}
-        for column in table.columns:
+        for column in table.columns.values():
             name = reading.names[column.name]
             if column.name in reading.links:
                 links[name] = self._link(reading, column)
@@ -492,9 +445,10 @@ class _Importer:
         if name != f"{reading.base}_key":
             out["surrogate_key"] = name
         keys: dict[tuple[str, ...], str] = {}
-        given = _unique(reading.table)
+        # That the surrogate key is unique, the primary key says.
+        given = [k for k in reading.table.unique if k[1] != [_stored(reading)]]
         if reading.surrogate is None:
-            stored = [c.name for c in reading.table.primary_key.columns]
+            stored = [c.name for c in reading.table.key]
             given = [("", stored), *given] if stored else given
         for named, columns in given:
             own = [c for c in columns if c not in reading.housekeeping]
@@ -525,14 +479,14 @@ class _Importer:
         answer to what a row is.
         """
         table = reading.table
-        key = tuple(c.name for c in table.primary_key.columns)
-        unique = {tuple(columns): named for named, columns in _unique(table)}
+        key = tuple(c.name for c in table.key)
+        unique = {tuple(columns): named for named, columns in table.unique}
         unique.pop(key, None)
         numbered = (
             len(key) == 1
             and key[0] not in reading.links
             and key[0] not in reading.codes
-            and _kin(table.columns[key[0]]) in {"integer", "uuid"}
+            and (_whole(table.key[0]) or table.key[0].kind == "uuid")
         )
         grain: tuple[str, ...] = ()
         others = dict(unique)
@@ -575,15 +529,23 @@ class _Importer:
 
     # --- a column ---------------------------------------------------------
 
-    def _said(self, column: sa.Column[Any]) -> dict[str, Any]:
-        said = column.comment or column.doc
+    def _said(self, column: Column) -> dict[str, Any]:
+        said = column.description
         return {"description": said} if said else {}
 
-    def _link(self, reading: _Reading, column: sa.Column[Any]) -> Any:
+    def _link(self, reading: _Reading, column: Column) -> Any:
         """Write a reference to a dimension."""
         self._type(column)  # that of the key it leads to, but it may be said
         role = reading.names[column.name]
-        details = {"to": reading.links[column.name], **self._said(column)}
+        target = reading.links[column.name]
+        key = next(r.surrogate for r in self.readings if r.name == target)
+        if key is not None and key.kind != column.kind:
+            self._note(
+                "changed: references of another type than the key they lead "
+                "to, now of its type",
+                column,
+            )
+        details = {"to": target, **self._said(column)}
         if column.nullable:
             details["required"] = False
         usual = self.naming.get("reference") or link_column("{role}")
@@ -591,9 +553,7 @@ class _Importer:
             details["physical_name"] = column.name
         return details["to"] if len(details) == 1 else details
 
-    def _key(
-        self, reading: _Reading, column: sa.Column[Any]
-    ) -> dict[str, Any] | None:
+    def _key(self, reading: _Reading, column: Column) -> dict[str, Any] | None:
         """Write what a surrogate key says beyond being one."""
         details = {**self._typed(reading, column), **self._said(column)}
         if details.get("type") == "integer":
@@ -602,7 +562,7 @@ class _Importer:
         usual = self.naming.get("surrogate_key") or name
         if column.name != usual.replace("{table}", reading.table.name):
             details["physical_name"] = column.name
-        if reading.table.autoincrement_column is column:
+        if reading.table.numbered is column:
             self._note(
                 "changed: keys the database numbers, which your load gives "
                 "now, unless you set surrogate-keys: sequence",
@@ -610,9 +570,7 @@ class _Importer:
             )
         return details or None
 
-    def _version(
-        self, name: str, column: sa.Column[Any]
-    ) -> dict[str, Any] | None:
+    def _version(self, name: str, column: Column) -> dict[str, Any] | None:
         """Write what a version column says beyond what varda does."""
         _, typed, required, _ = VERSIONS[name]
         details: dict[str, Any] = {}
@@ -627,7 +585,7 @@ class _Importer:
         return details or None
 
     def _column(
-        self, reading: _Reading, column: sa.Column[Any], *, required: bool
+        self, reading: _Reading, column: Column, *, required: bool
     ) -> Any:
         """Write a column, or a measure without what it can be summed over."""
         details = {**self._typed(reading, column), **self._said(column)}
@@ -638,60 +596,43 @@ class _Importer:
             details["physical_name"] = column.name
         return details["type"] if set(details) == {"type"} else details
 
-    def _typed(
-        self, reading: _Reading, column: sa.Column[Any]
-    ) -> dict[str, Any]:
+    def _typed(self, reading: _Reading, column: Column) -> dict[str, Any]:
         """Write a type, or nothing where varda has none like it."""
         listed = reading.codes.get(column.name)
         if listed is not None:
-            length = getattr(_plain(column.type), "length", None)
-            wide = length if not _is(_plain(column.type), "Enum") else None
+            wide = column.length
             return {"type": f"{listed}({wide})" if wide else listed}
         found = self._type(column)
         return {"type": found} if found else {}
 
-    def _type(self, column: sa.Column[Any]) -> str:
+    def _type(self, column: Column) -> str:
         """Name a type as a file does, and say what of it is lost."""
-        kind = _plain(column.type)
-        name = _kin(column)
+        name = column.kind
         if not name:
+            called = f" ({column.stored})" if column.stored else ""
             self._note(
-                "left: types that varda doesn't have, so choose one", column
+                "left: types that varda doesn't have, so choose one",
+                f"{column}{called}",
             )
             return ""
-        lost = ""
-        if name == "integer" and _is(kind, "BigInteger", "SmallInteger"):
-            lost = "whole numbers of another size, now integer"
-        elif name == "timestamp" and kind.timezone:
-            lost = "timestamps with a time zone, now without"
-        elif name == "text" and _is(kind, "CHAR", "NCHAR"):
-            lost = "text of a fixed length, now of at most that length"
-        elif name == "text" and _is(kind, "Text"):
-            lost = "TEXT, now VARCHAR without a limit"
-        elif _is(kind, "REAL"):
-            lost = "numbers of single precision, now double"
-        if lost:
-            self._note(f"changed: {lost}", column)
-        if name == "text" and kind.length:
-            return f"text({kind.length})"
-        if name == "decimal" and kind.precision is not None:
-            return f"decimal({kind.precision},{kind.scale or 0})"
+        if column.lost:
+            self._note(f"changed: {column.lost}", column)
+        if name == "text" and column.length:
+            return f"text({column.length})"
+        if name == "decimal" and column.precision is not None:
+            return f"decimal({column.precision},{column.scale or 0})"
         return name
 
     # --- code lists and bounds --------------------------------------------
 
     def _constraints(self, reading: _Reading) -> None:
         """Read code lists and bounds, and name the checks that are neither."""
-        for column in reading.table.columns:
-            kind = _plain(column.type)
-            if _is(kind, "Enum"):
-                reading.codes[column.name] = self._enum(reading, column, kind)
-        for constraint in reading.table.constraints:
-            if not hasattr(constraint, "sqltext"):
-                continue
-            if getattr(constraint, "_type_bound", False):
-                continue  # what an sa.Enum or an sa.Boolean makes by itself
-            text = _sql(constraint.sqltext)
+        for column in reading.table.columns.values():
+            if column.codes is not None:
+                reading.codes[column.name] = self._enum(
+                    reading, column, column.codes
+                )
+        for text in reading.table.checks:
             if not (self._listed(reading, text) or _bounded(reading, text)):
                 self._note(
                     "left: CHECK constraints that are no bound and no list of "
@@ -699,26 +640,21 @@ class _Importer:
                     f"{reading.table.name} ({text})",
                 )
 
-    def _enum(
-        self, reading: _Reading, column: sa.Column[Any], kind: Any
-    ) -> str:
-        """Write the code list of an ``sa.Enum``, once for all its columns."""
-        same = kind.enum_class or (kind.name, tuple(kind.enums))
-        if same in self.known:
-            return self.known[same]
-        named = kind.enum_class.__name__ if kind.enum_class else kind.name
-        name = self._list_name(reading, column, named)
-        self.known[same] = name
+    def _enum(self, reading: _Reading, column: Column, codes: Codes) -> str:
+        """Write the code list of a type, once for all its columns."""
+        if codes.same in self.known:
+            return self.known[codes.same]
+        name = self._list_name(reading, column, codes.name)
+        self.known[codes.same] = name
         data: dict[str, Any] = {"codes": name}
-        said = kind.enum_class and kind.enum_class.__dict__.get("__doc__")
-        if said and said != "An enumeration.":
-            data["description"] = inspect.cleandoc(said)
-        if self.native and kind.native_enum:
-            if kind.name and kind.name != snake(name):
-                data["physical_name"] = kind.name
+        if codes.description:
+            data["description"] = codes.description
+        if self.native and codes.native:
+            if codes.stored and codes.stored != snake(name):
+                data["physical_name"] = codes.stored
         elif self.native:
             self._note("changed: codes stored as text, now as a type", column)
-        meant = _values(kind)
+        meant = codes.meant
         if meant:
             self.out.inferred.append(
                 f"the values of {name} in Python are what the source writes "
@@ -726,7 +662,7 @@ class _Importer:
             )
         data["values"] = {
             code: {"source_value": meant[code]} if code in meant else None
-            for code in kind.enums
+            for code in codes.values
         }
         self.lists[name] = data
         return name
@@ -734,8 +670,8 @@ class _Importer:
     def _listed(self, reading: _Reading, text: str) -> bool:
         """Read ``kind IN ('A', 'B')`` as a code list."""
         found = _CODES.fullmatch(text)
-        column = found and reading.table.columns.get(found["name"])
-        if found is None or column is None or _kin(column) != "text":
+        column = found and _compared(reading.table, found)
+        if found is None or column is None or column.kind != "text":
             return False
         if column.name in reading.links or column.name in reading.codes:
             return False
@@ -745,7 +681,7 @@ class _Importer:
         )
         same = (column.name, frozenset(codes))
         if same not in self.known:
-            name = self._list_name(reading, column, None)
+            name = self._list_name(reading, column, "")
             self.known[same] = name
             self.lists[name] = {
                 "codes": name,
@@ -756,9 +692,7 @@ class _Importer:
             self._note("changed: codes stored as text, now as a type", column)
         return True
 
-    def _list_name(
-        self, reading: _Reading, column: sa.Column[Any], named: str | None
-    ) -> str:
+    def _list_name(self, reading: _Reading, column: Column, named: str) -> str:
         name = _camel(named or column.name)
         if name in self.lists:
             name = f"{reading.name}{_camel(column.name)}"
@@ -770,71 +704,60 @@ class _Importer:
         """Name what a table has and a file has no place for."""
         table = reading.table
         for index in table.indexes:
-            if not (index.unique and _whole(index)):
-                self._note("left: indexes", index.name or table.name)
+            self._note("left: indexes", index)
         if table.info:
             self._note(
                 "left: info of tables",
-                f"{table.name} ({', '.join(map(str, table.info))})",
+                f"{table.name} ({', '.join(table.info)})",
             )
-        for column in table.columns:
+        for column in table.columns.values():
             if column.info:
                 self._note(
                     "left: info of columns",
-                    f"{column} ({', '.join(map(str, column.info))})",
+                    f"{column} ({', '.join(column.info)})",
                 )
-            if column.computed is not None:
+            if column.computed:
                 self._note("left: how a column is computed", column)
-            elif column.default is not None or (
-                column.server_default is not None and column.identity is None
-            ):
+            elif column.default:
                 self._note("left: defaults", column)
 
 
 # --- reading a table ------------------------------------------------------
 
 
-def _plain(kind: Any) -> Any:
-    """Look through a type of somebody's own at what the database has."""
-    while hasattr(kind, "impl") and _is(kind, "TypeDecorator"):
-        kind = kind.impl
-    return kind
+def _whole(column: Column) -> bool:
+    """Say whether a column holds whole numbers, however wide."""
+    return column.kind in _WHOLE or (
+        column.kind == "decimal"
+        and column.precision is not None
+        and not column.scale
+    )
 
 
-def _is(kind: Any, *names: str) -> bool:
-    """Say whether a type is one of SQLAlchemy's, by its name."""
-    return any(base.__name__ in names for base in type(kind).__mro__)
+def _alike(one: Column, other: Column) -> bool:
+    """Say whether two columns can hold the same key, whatever the size."""
+    return one.kind == other.kind or (_whole(one) and _whole(other))
 
 
-def _kin(column: sa.Column[Any]) -> str:
-    """Name what a type holds, without its size; ``""`` for no such type."""
-    kind = _plain(column.type)
-    for names, word in (
-        (("Uuid",), "uuid"),
-        (("Boolean",), "boolean"),
-        (("DateTime",), "timestamp"),
-        (("Date",), "date"),
-        (("Time",), "time"),
-        (("Integer",), "integer"),
-        (("Double",), "double"),
-        (("Float",), "float"),
-        (("Numeric",), "decimal"),
-        (("Enum",), "code"),
-        (("String",), "text"),
-    ):
-        if _is(kind, *names):
-            return word
-    return ""
+def _likely_key(reading: _Reading) -> Column | None:
+    """Find the key of a dimension that declares none, by its name.
 
-
-def _resolves(key: sa.ForeignKey) -> bool:
-    """Say whether the table a foreign key leads to is there."""
-    from sqlalchemy.exc import NoReferenceError  # noqa: PLC0415 - see load
-
-    try:
-        return key.column is not None
-    except NoReferenceError:
-        return False
+    Many a pipeline makes its tables from a query, and those have no keys.
+    An ``_id`` may well be the source's, and is in each version of a row. So
+    it counts only for a number or a uuid, where there are no versions.
+    """
+    named = {c.name.lower(): c for c in reading.table.columns.values()}
+    stems = (reading.base, reading.table.name.lower())
+    for end in ("key", "sk"):
+        for stem in stems:
+            if found := named.get(f"{stem}_{end}"):
+                return found
+    if not reading.versions:
+        for name in (*(f"{stem}_id" for stem in stems), "id"):
+            found = named.get(name)
+            if found and (_whole(found) or found.kind == "uuid"):
+                return found
+    return None
 
 
 def _named_kind(name: str) -> tuple[str, str, str]:
@@ -850,9 +773,9 @@ def _named_kind(name: str) -> tuple[str, str, str]:
     return "", "", name
 
 
-def _shaped(table: sa.Table, *, referenced: bool) -> tuple[str, str]:
+def _shaped(table: Table, *, referenced: bool) -> tuple[str, str]:
     """Read a table's kind from its shape, and say why."""
-    links = [c for c in table.columns if c.foreign_keys]
+    links = [c for c in table.columns.values() if c.references]
     if referenced:
         return "dimension", "another table references it"
     if not links:
@@ -862,61 +785,31 @@ def _shaped(table: sa.Table, *, referenced: bool) -> tuple[str, str]:
     return "fact", "it references others and none references it"
 
 
-def _versions(table: sa.Table) -> dict[str, sa.Column[Any]]:
+def _versions(table: Table) -> dict[str, Column]:
     """Find the version columns, if it has a start and another one."""
-    out: dict[str, sa.Column[Any]] = {}
+    out: dict[str, Column] = {}
     for word, pattern in _VERSION_NAMES.items():
         typed = ("boolean",) if word == "is_current" else _MOMENTS
         found = [
             c
-            for c in table.columns
-            if re.fullmatch(pattern, c.name, re.IGNORECASE) and _kin(c) in typed
+            for c in table.columns.values()
+            if re.fullmatch(pattern, c.name, re.IGNORECASE) and c.kind in typed
         ]
         if len(found) == 1:
             out[word] = found[0]
     return out if "valid_from" in out and len(out) > 1 else {}
 
 
-def _whole(index: sa.Index) -> bool:
-    """Say whether an index holds for all rows, and is of columns only."""
-    limits = [
-        value
-        for options in index.dialect_options.values()
-        for name, value in options.items()
-        if name == "where"
-    ]
-    return all(v is None for v in limits) and len(index.columns) == len(
-        index.expressions
-    )
-
-
-def _unique(table: sa.Table) -> list[tuple[str, list[str]]]:
-    """List the unique keys, a unique index being one too, in one order."""
-    from sqlalchemy import UniqueConstraint  # noqa: PLC0415 - see load
-
-    found: list[tuple[str, list[str]]] = [
-        (str(c.name or ""), [column.name for column in c.columns])
-        for c in table.constraints
-        if isinstance(c, UniqueConstraint)
-    ]
-    found += [
-        (str(i.name or ""), [column.name for column in i.columns])
-        for i in table.indexes
-        if i.unique and _whole(i)
-    ]
-    return sorted(found, key=lambda one: (one[1], one[0]))
-
-
 def _measured(
-    column: sa.Column[Any], reading: _Reading, unique: frozenset[str]
+    column: Column, reading: _Reading, unique: frozenset[str]
 ) -> bool:
     """Say whether a number can be a measure: it stands for nothing else."""
     return (
-        _kin(column) in {"integer", "decimal", "float", "double"}
+        column.kind in _NUMBERS
         and column.name not in reading.links
         and column.name not in reading.codes
         and reading.names[column.name] not in unique | reading.telling
-        and not column.primary_key
+        and column not in reading.table.key
         and _IDENTIFIES.fullmatch(column.name) is None
     )
 
@@ -925,53 +818,44 @@ def _stored(reading: _Reading) -> str:
     return reading.surrogate.name if reading.surrogate is not None else ""
 
 
-def _values(kind: Any) -> dict[str, str]:
-    """Give the text each member of a Python enum stands for, if another."""
-    if kind.enum_class is None:
-        return {}
-    members = {
-        name: member.value
-        for name, member in kind.enum_class.__members__.items()
-    }
-    return {
-        code: value
-        for code, value in members.items()
-        if code in kind.enums and isinstance(value, str) and value != code
-    }
+def _compared(table: Table, found: re.Match[str]) -> Column | None:
+    """Find the column that a constraint compares, in any case."""
+    name = found["quoted"] or found["name"]
+    alike = [
+        c
+        for c in table.columns.values()
+        if c.name.casefold() == name.casefold()
+    ]
+    return table.columns.get(name) or (alike[0] if len(alike) == 1 else None)
 
 
-def _sql(expression: Any) -> str:
-    """Write a constraint as SQL, its values in it."""
-    try:
-        text = str(expression.compile(compile_kwargs={"literal_binds": True}))
-    except Exception:  # noqa: BLE001 - only to be shown then
-        text = str(expression)
-    return " ".join(text.split())
+def _limits(table: Table, text: str) -> tuple[Column | None, dict[str, str]]:
+    """Read a constraint as one column's bounds; no column if it is another."""
+    if between := _BETWEEN.fullmatch(text):
+        return _compared(table, between), {
+            "minimum": between["low"],
+            "maximum": between["high"],
+        }
+    found: dict[str, str] = {}
+    columns: set[Column | None] = set()
+    for part in re.split(r"\s+AND\s+", text, flags=re.IGNORECASE):
+        bound = _BOUND.fullmatch(part)
+        word = "minimum" if bound and bound["op"] == ">=" else "maximum"
+        if bound is None or word in found:
+            return None, {}
+        found[word] = bound["at"]
+        columns.add(_compared(table, bound))
+    return (columns.pop() if len(columns) == 1 else None), found
 
 
 def _bounded(reading: _Reading, text: str) -> bool:
     """Read a constraint as the least and the most a number may be."""
-    found: dict[str, Any] = {}
-    name = ""
-    if between := _BETWEEN.fullmatch(text):
-        name = between["name"]
-        found = {"minimum": between["low"], "maximum": between["high"]}
-    else:
-        for part in re.split(r"\s+AND\s+", text, flags=re.IGNORECASE):
-            bound = _BOUND.fullmatch(part)
-            if bound is None or name not in {"", bound["name"]}:
-                return False
-            name = bound["name"]
-            word = "minimum" if bound["op"] == ">=" else "maximum"
-            if word in found:
-                return False
-            found[word] = bound["at"]
-    column = reading.table.columns.get(name)
-    if column is None or column is reading.surrogate or name in reading.links:
+    column, found = _limits(reading.table, text)
+    if column is None or column is reading.surrogate:
         return False
-    if _kin(column) not in {"integer", "decimal", "float", "double"}:
+    if column.name in reading.links or column.kind not in _NUMBERS:
         return False
-    mine = reading.bounds.setdefault(name, {})
+    mine = reading.bounds.setdefault(column.name, {})
     if set(mine) & set(found):
         return False
     for word, value in found.items():
@@ -1035,7 +919,7 @@ def _alternates(keys: Mapping[tuple[str, ...], str]) -> dict[str, Any]:
 
 
 def _texts(value: Any) -> Any:
-    """Make SQLAlchemy's own kind of text plain."""
+    """Make a text of somebody's own kind plain."""
     if isinstance(value, dict):
         return {str(k): _texts(v) for k, v in value.items()}
     if isinstance(value, list):

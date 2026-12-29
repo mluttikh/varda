@@ -353,16 +353,28 @@ already exist.
 
 ## Move from hand-written tables
 
-If you have the tables in SQLAlchemy already, you can move to the generated ones
-a few at a time, such as one folder after another. Describe them all first, and
-generate them all. A generated table that no code uses yet does no harm, so
-don't mark it as a [draft](table-files.md#drafts): a draft is unfinished, and is
-checked less.
+If you have the tables in SQLAlchemy or in a DuckDB database already, you can
+move to the generated ones a few at a time, such as one folder after another.
+Describe them all first, and generate them all. A generated table that no code
+uses yet does no harm, so don't mark it as a [draft](table-files.md#drafts): a
+draft is unfinished, and is checked less.
 
 ### Import them
 
 Varda writes the first version of the table files. Install it in the environment
-your tables are used in, and name the module and the `MetaData` in it:
+your tables are used in. For a DuckDB database, name the file:
+
+```console
+$ varda import duckdb warehouse.duckdb --out my-mart
+$ varda check my-mart
+```
+
+The database is opened to read only, and no row of it is read. DuckDB lets
+nobody in while another program writes to the file, so wait for your pipeline,
+or import a copy. If the tables are in several schemas, choose one with
+`--schema`. It needs DuckDB 1.1 or later.
+
+For tables in SQLAlchemy, name the module and the `MetaData` in it:
 
 ```console
 $ varda import sqlalchemy legacy:metadata --out my-mart
@@ -386,9 +398,15 @@ The command ends with a report:
 
 | Under | What is there |
 |---|---|
-| *Inferred* | What follows from a name or a shape only, such as which tables are facts, which numbers are measures, and a reference without a foreign key. Look at each |
-| *Changed* | What varda has in another way. `BIGINT` becomes `INTEGER`, for example, and a fact's primary key becomes a unique key |
-| *Left behind* | What a table file has no place for, such as [indexes](#add-indexes), defaults, other `CHECK` constraints, and `info`. Put metadata of your own in [`fields/`](table-files.md#your-own-metadata) |
+| *Inferred* | What follows from a name or a shape only, such as which tables are facts, which numbers are measures, and a key or a reference that the database doesn't declare. Look at each |
+| *Changed* | What varda has in another way. `SMALLINT` becomes `integer`, for example, and a fact's primary key becomes a unique key |
+| *Left behind* | What a table file has no place for, such as [indexes](#add-indexes), views, defaults, other `CHECK` constraints, and `info`. Put metadata of your own in [`fields/`](table-files.md#your-own-metadata) |
+
+A table made with `CREATE TABLE … AS` declares no keys, as is usual in DuckDB. A
+dimension's key is then found by its name, such as `customer_key`, and so are the
+references to it. `varda check` asks for the natural keys and the grain. DuckDB
+also has types that varda doesn't: lists, structs and `JSON`. Such a column has no
+type in the table file until you choose one.
 
 In a Git repository, `varda upgrade my-mart --add` then adds the workflow that
 checks each pull request.
@@ -429,7 +447,7 @@ all the tables are there. A type with 0 columns may be left from such a run.
 ### Compare them with the database
 
 [Alembic](https://alembic.sqlalchemy.org) says where a generated table differs
-from the real one. This only reads:
+from the real one. It doesn't know DuckDB. This only reads:
 
 ```python title="compare.py"
 from alembic.autogenerate import compare_metadata

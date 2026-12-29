@@ -100,9 +100,12 @@ GENERIC = frozenset(
 VALUE_KINDS = {
     "number": {
         "integer", "decimal", "float", "double", "int", "long", "short",
+        "bigint",
         "nonnegativeinteger", "positiveinteger", "unsignedint", "byte",
     },
-    "date": {"date", "datetime", "datetimestamp", "time", "gyear"},
+    "date": {
+        "date", "datetime", "datetimestamp", "timestamptz", "time", "gyear",
+    },
     "text": {"string", "normalizedstring", "token", "anyuri"},
     "boolean": {"boolean"},
 }  # fmt: skip

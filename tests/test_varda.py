@@ -3709,6 +3709,7 @@ TYPE_ALIASES = {
     "DECIMAL": "NUMERIC",
     "TEXT": "VARCHAR",
     "DOUBLE": "DOUBLE PRECISION",
+    "TIMESTAMPTZ": "TIMESTAMP WITH TIME ZONE",
 }
 
 
@@ -6117,8 +6118,9 @@ def test_every_range_renders_what_it_is_expected_to(dialect_name: str) -> None:
     sql = gen_sql.dialect(dialect_name)
     compiler = {"postgres": sa_postgresql, "sqlserver": sa_mssql}[dialect_name]
     for rng in gen_sql.TYPES:
+        named = gen_sqlalchemy.TYPES[rng]
         built = eval(  # noqa: S307 - the table's own values, no input
-            gen_sqlalchemy.TYPES[rng] + "()",
+            named if named.endswith(")") else f"{named}()",
             {"sa": sa},
         )
         rendered = built.compile(dialect=_sa_dialect(compiler))

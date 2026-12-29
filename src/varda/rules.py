@@ -1048,7 +1048,7 @@ def _bridge_problems(hierarchy: Hierarchy) -> Iterator[str]:
             f"depth names {depth.name!r}, which is not a column of "
             f"{bridge.name}"
         )
-    elif analysis.storage(depth.target) != "integer":
+    elif analysis.storage(depth.target) not in analysis.WHOLE:
         yield (
             f"depth names {depth.name!r}, which is "
             f"{depth.target.range}; a depth is a whole number of steps"

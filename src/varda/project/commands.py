@@ -17,6 +17,8 @@ from . import (
     binding,
     codeowners,
     doctor,
+    from_duckdb,
+    from_sqlalchemy,
     importer,
     making,
     reader,
@@ -25,6 +27,7 @@ from . import (
     site,
     web,
 )
+from .found import ImportFailedError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -196,6 +199,24 @@ def _add_files(
         help='only the tables in this schema; "" is for those without one',
     )
     p_tables.set_defaults(fn=cmd_import, apart=True)
+
+    p_duckdb = import_sub.add_parser(
+        "duckdb",
+        help="start a project from the tables in a DuckDB database",
+        description=(
+            "Write a table file for each table in a DuckDB database, once. "
+            "It copies what the tables say. What they don't say, such as "
+            "whether a measure can be summed, it leaves out, and `varda "
+            "check` asks for it. The database is opened to read only, and "
+            "stays as it is."
+        ),
+    )
+    p_duckdb.add_argument(
+        "database", metavar="FILE", help="the database, such as mart.duckdb"
+    )
+    p_duckdb.add_argument("--out", required=True, help="a new folder")
+    p_duckdb.add_argument("--schema", help="only the tables in this schema")
+    p_duckdb.set_defaults(fn=cmd_import, apart=True)
 
     p_schema = sub.add_parser(
         "schema",
@@ -369,16 +390,19 @@ def cmd_convert(args: argparse.Namespace) -> int:
 
 
 def cmd_import(args: argparse.Namespace) -> int:
-    """Write a project from SQLAlchemy tables, in a folder that is empty."""
+    """Write a project from tables there are, in a folder that is empty."""
     out = pathlib.Path(args.out)
     if out.exists() and any(out.iterdir()):
         print(f"{out} is not empty; nothing was written", file=sys.stderr)
         return EXIT_USAGE
     try:
-        found = importer.load(args.tables)
+        if args.import_command == "duckdb":
+            found = from_duckdb.read(args.database)
+        else:
+            found = from_sqlalchemy.read(from_sqlalchemy.load(args.tables))
         name = making.slug(out.resolve().name)
-        made = importer.tables(found, name, args.schema)
-    except importer.ImportFailedError as exc:
+        made = importer.project(found, name, args.schema)
+    except ImportFailedError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_USAGE
     _write(out, made.files)
@@ -393,8 +417,13 @@ def cmd_import(args: argparse.Namespace) -> int:
             print("\n".join(f"- {line}" for line in lines))
     print(
         f"\nNow run  varda check {out}  for what the tables don't say. It "
-        "doesn't ask for\nhierarchies, so add those yourself. The options in "
-        "varda.yaml are for PostgreSQL\nunless you add a dialect."
+        "doesn't ask for\nhierarchies, so add those yourself."
+        + (
+            ""
+            if "dialect" in found.options
+            else " The options in varda.yaml are for PostgreSQL\nunless you "
+            "add a dialect."
+        )
     )
     return EXIT_OK
 
