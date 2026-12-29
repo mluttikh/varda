@@ -25,7 +25,12 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING
 
-from .snapshot import ColumnRole, ReferencedKey, SlowlyChangingType
+from .snapshot import (
+    ColumnRole,
+    ReferencedKey,
+    SemiAdditiveAggregate,
+    SlowlyChangingType,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -109,6 +114,44 @@ def reference(column: Column) -> Reference | None:
     if not keys:
         return None
     return Reference(table=target, key=keys[0])
+
+
+#: What a semi-additive measure takes in place of the sum. In which order
+#: matters: the last value of each product counts one that was sold out in
+#: June in the stock of December.
+_INSTEAD = {
+    SemiAdditiveAggregate.LAST: "for a period, take only the rows of its last "
+    "{over}, and sum those over the other dimensions",
+    SemiAdditiveAggregate.FIRST: "for a period, take only the rows of its "
+    "first {over}, and sum those over the other dimensions",
+    SemiAdditiveAggregate.MIN: "sum over the other dimensions first, then "
+    "take the lowest total",
+    SemiAdditiveAggregate.MAX: "sum over the other dimensions first, then "
+    "take the highest total",
+    SemiAdditiveAggregate.AVERAGE: "sum over the other dimensions first, then "
+    "take the average of the totals",
+}
+
+
+def instead_of_sum(column: Column, over: str = "") -> str:
+    """Say what to do with a semi-additive measure, or "" if nobody said.
+
+    ``over`` names what it isn't summed over, as the reader knows it. Without
+    it that is the dimension's own name, and not the foreign key's: the
+    highest key need not be the last day.
+    """
+    chosen = column.semi_additive_aggregate
+    if chosen is None:
+        return ""
+    if not over:
+        keys = [r.target for r in column.semi_additive_keys if r.target]
+        found = [reference(key) for key in keys]
+        named = [
+            one.table.name if one else key.physical
+            for one, key in zip(found, keys, strict=True)
+        ]
+        over = ", ".join(named) or "member"
+    return _INSTEAD[chosen].format(over=over)
 
 
 def type_params(column: Column) -> tuple[int, ...]:

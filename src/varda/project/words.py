@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
+from varda import analysis
 from varda.snapshot import Additivity, Column, ColumnRole, Table
 
 from . import fields
@@ -27,13 +28,6 @@ GRADE = {
     "narrow": "wider than",
     "broad": "a kind of",
     "unqualified": "see",
-}
-AGGREGATE = {
-    "LAST": "take the last value there",
-    "FIRST": "take the first value there",
-    "MIN": "take the minimum there",
-    "MAX": "take the maximum there",
-    "AVERAGE": "take the average there",
 }
 ENTITY = {
     "term": "Term",
@@ -196,9 +190,10 @@ def _sums(column: Column) -> tuple[str, str, str]:
             within(r.target) if r.target else r.name
             for r in column.semi_additive_keys
         ]
-        take = AGGREGATE.get(str(column.semi_additive_aggregate), "")
+        named = listed(over) or "some dimensions"
+        take = analysis.instead_of_sum(column, named)
         tail = f"; {take}" if take else ""
-        said = f"Do not sum over {listed(over) or 'some dimensions'}{tail}."
+        said = f"Do not sum over {named}{tail}."
         return "partly", "Semi-additive", said
     if column.additivity == Additivity.NON_ADDITIVE:
         return "no", "Non-additive", "Never sum."

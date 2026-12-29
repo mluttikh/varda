@@ -16,7 +16,6 @@ from .snapshot import (
     Additivity,
     HierarchyKind,
     ReferencedKey,
-    SemiAdditiveAggregate,
 )
 
 if TYPE_CHECKING:
@@ -35,16 +34,6 @@ ADDITIVITY = {
     Additivity.ADDITIVE: "sums across every dimension",
     Additivity.SEMI_ADDITIVE: "does not sum across",
     Additivity.NON_ADDITIVE: "never sum; recompute from components",
-}
-
-#: What a semi-additive measure takes across its exception, as the phrase
-#: that follows the keys it names. Read by subscript, as above.
-AGGREGATE = {
-    SemiAdditiveAggregate.LAST: "take the last",
-    SemiAdditiveAggregate.FIRST: "take the first",
-    SemiAdditiveAggregate.MIN: "take the lowest",
-    SemiAdditiveAggregate.MAX: "take the highest",
-    SemiAdditiveAggregate.AVERAGE: "take the average",
 }
 
 
@@ -112,16 +101,13 @@ def _extended(table: Table, vocabulary: Vocabulary) -> list[str]:
 def _semi_additive(column: Column, phrase: str) -> str:
     """Finish a semi-additive measure's phrase with what it cannot cross.
 
-    `does not sum across `date_key`; take the last` — the keys as written,
-    and the aggregate where the model gave one.
+    The keys as written, and what to do instead where the model says so.
     """
     names = [f"`{ref.name}`" for ref in column.semi_additive_keys if ref.name]
     if names:
         phrase = f"{phrase} {', '.join(names)}"
-    chosen = column.semi_additive_aggregate
-    if chosen is not None:
-        phrase = f"{phrase}; {AGGREGATE[chosen]}"
-    return phrase
+    instead = analysis.instead_of_sum(column)
+    return f"{phrase}; {instead}" if instead else phrase
 
 
 def _reaches(column: Column) -> list[str]:
