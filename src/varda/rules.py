@@ -86,6 +86,12 @@ KINDS_OF_QUANTITY = {
     "width": "m",
 }
 
+#: What a UCUM code is made of: letters, digits and signs, a name of its own
+#: in brackets such as ``[in_i]``, and an annotation such as ``{each}``.
+UCUM = re.compile(
+    r"(?:[A-Za-z0-9%*^'\"_./()+-]|\[[A-Za-z0-9'_./^]+\]|\{[!-z|~]*\})+"
+)
+
 #: Two claims on one physical name is the smallest collision there is.
 COLLIDING = 2
 
@@ -1195,6 +1201,41 @@ def v712(model: Model) -> Iterator[Finding]:
                 f"{column.unit} is what the numbers measure, not their unit; "
                 f"write the unit, such as {instead}",
             )
+
+
+@RULES.rule("V713", "error", "A unit's code and terms can be read")
+def v713(model: Model) -> Iterator[Finding]:
+    """Flag a unit that a program can't look up.
+
+    The label is for people and may be anything. ``ucum_code``,
+    ``has_quantity_kind`` and ``exact_mappings`` are for programs, and go
+    into ``bindings.json`` for them. So a code has to look like UCUM, which
+    has no spaces and only plain letters: ``urad`` for ``µrad``. A term has
+    to lead somewhere, as ``unit:KiloGM`` does. Whether UCUM has the code, or
+    QUDT the term, Varda doesn't know.
+    """
+    for table in model.tables:
+        for column in table.columns:
+            unit = column.unit_of_measure
+            if unit is None:
+                continue
+            code = unit.ucum_code
+            if code is not None and UCUM.fullmatch(code) is None:
+                yield Finding(
+                    column,
+                    f"{code} is no UCUM code: those have no spaces and only "
+                    "plain letters, such as urad, m3/h and {each}",
+                )
+            terms = [("has_quantity_kind", unit.has_quantity_kind)]
+            terms += [("exact_mappings", term) for term in unit.exact_mappings]
+            for part, term in terms:
+                if term is not None and model.expand(term) is None:
+                    yield Finding(
+                        column,
+                        f"{part} of its unit is {term}, which is no term; "
+                        "write one such as quantitykind:Mass or unit:KiloGM, "
+                        "with a prefix varda.yaml knows",
+                    )
 
 
 # -------------------------------------------------------------------------

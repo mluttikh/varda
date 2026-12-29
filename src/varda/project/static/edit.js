@@ -679,13 +679,15 @@
       const now = at.get();
       const deep = now && typeof now === "object";
       const perRow = deep && "from" in now;
+      const label = deep ? now.symbol || now.ucum_code : now;
       const others = ["dimensions", ownSection()].flatMap((s) => (S.data[s] || []).map(([n, d]) => [n, d.title || spoken(n), d]))
         .filter(([n, , d]) => n && d !== holder);
       const one = perRow
         ? select({ get: () => now.from, set: (v) => at.set({ from: v }) },
           [["", others.length ? "Which one holds it?" : "Add a dimension for it first"], ...others.map(([n, title]) => [n, title])],
           { "aria-label": "The column that holds the unit" })
-        : input({ get: () => (deep ? now.symbol || now.ucum_code : now), set: (v) => at.set(deep ? { ...now, symbol: v } : v) },
+        // Another unit has another code, so its codes go with the label.
+        : input({ get: () => label, set: (v) => at.set(deep && v === label ? now : v) },
           { placeholder: "kg, EUR, count" });
       // The likely one is filled in: a dimension named after what it holds.
       const likely = others.find(([n]) => /currency|unit/.test(n))?.[0] || "";

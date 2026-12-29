@@ -232,6 +232,31 @@ A measure should also have a `unit`. Two measures in different currencies add up
 without complaint, and wrongly. The unit is `EUR` or `kg`, not `currency` or
 `weight` ([`V712`](reference/rules.md#v712)).
 
+### A unit that programs can read
+
+A label such as `µrad` is for people. A program that converts numbers, or
+compares them with those of another source, needs a code. Give the unit one:
+
+```yaml
+types:
+  temperature:
+    type: float
+    unit:
+      symbol: mK
+      ucum_code: mK
+      exact_mappings: unit:MilliK
+```
+
+| In `unit:` | What it is | In `bindings.json` |
+|---|---|---|
+| `symbol` | What people read, here and on the website | `unit` |
+| `ucum_code` | The code in [UCUM](https://ucum.org), such as `kg`, `urad` or `m3/h`. What you count goes in braces: `{each}`. Currencies have none | `unit_code` |
+| `exact_mappings` | The same unit in QUDT, such as `unit:KiloGM`. Of several, the first is used | `unit_is` |
+| `has_quantity_kind` | What it measures, such as `quantitykind:Mass`. Leave it out if the column's `means:` says so already | `quantity_kind` |
+
+[`V713`](reference/rules.md#v713) refuses what can't be a code or a term. It
+doesn't know every unit, so look yours up.
+
 ### When the unit differs per row
 
 A sale can be in euros in one row and in dollars in the next. Then name the

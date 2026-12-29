@@ -250,7 +250,9 @@ What it looks at:
 - **A referenced dimension** whose rows are a class: the relation from this
   table's class to that one. When two fit, as *has shipper* and *has consignee*
   both lead to a party, the one with the role's name.
-- **Names**, read as words, without a unit at the end. A name with more in it,
+- **Names**, read as words, without a unit at the end. That is a common one such
+  as `kg`, or the column's own
+  [UCUM code](concepts.md#a-unit-that-programs-can-read). A name with more in it,
   as *total* gross weight, is close. A column gets a property first, and
   otherwise a term. So a vocabulary that is only a list of terms works too:
   `gross_weight_kg` is the term *Gross weight*, and `duration` in the table
@@ -507,7 +509,8 @@ column holds and means, under its name in the database:
      "role": "foreign_key", "joins": "mart.dim_party", "on": "party_key",
      "is": "https://example.org/acme/def/ontology/hasShipper"},
     {"name": "total_gross_weight_kg", "type": "decimal", "required": true,
-     "role": "measure", "unit": "kg", "additivity": "additive",
+     "role": "measure", "unit": "kg", "unit_code": "kg",
+     "additivity": "additive",
      "about": [{"iri": "https://example.org/acme/def/ontology/grossWeight",
                 "match": "close"}]}
   ]
