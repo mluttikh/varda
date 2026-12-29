@@ -46,7 +46,7 @@ table files*, has the reasoning.
 | `vocabulary.py` | ~63 | The metadata around a table and a column: what each extension and a project's `fields/` declare. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `output:` that cannot work are refused. |
 | `api.py` | ~480 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~1900 | The 54 `V` rules. The six `P` rules are in `project/checks.py`, which makes the 60 rules there are. |
+| `rules.py` | ~1900 | The 55 `V` rules. The six `P` rules are in `project/checks.py`, which makes the 61 rules there are. |
 | `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~340 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying what the model says to runtime under the `info` contract in `docs/sqlalchemy-info.md`. |
@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**33,661 lines of source**: 23,526 of code, 4,959 of docstrings, 1,427 of
-comment, 3,749 blank. The prose share is deliberate and is house style —
+**34,028 lines of source**: 23,800 of code, 5,012 of docstrings, 1,434 of
+comment, 3,782 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,699 tests in
-24,038 lines.
+checks and the reference page are all made from it. And 1,720 tests in
+24,298 lines.
 
 ### The five seams
 
@@ -281,6 +281,16 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — a link says which date decides the version.** In the mart of power
+plants, rows of January 2022 led to another version of the same generator, and no
+check saw it: each key exists and each total is right. `as_of: month` on the link
+names the date, and `sql/expectations.sql` returns the rows outside the period of
+their version. It is never guessed, as a fact can have several dates, and so can a
+month: `as_of: month.last_day` is for a load that takes the version at its end. V411
+refuses it where there is no version or no date. Snowflake's semantic views and
+AtScale name the date on the link too, to find a version and not to check a stored
+key. *`tests/test_as_of.py`*
 
 **0.10 — a semi-additive measure says in which order to sum.** `varda mcp`, the
 site and the comments in the database said "take the last value there". For the capacity at the end of each

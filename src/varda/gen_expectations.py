@@ -82,6 +82,7 @@ from .claims import (
     Differs,
     Distance,
     FlaggedIsLatest,
+    InForce,
     OnePerMember,
     PeriodNonEmpty,
     PeriodsDisjoint,
@@ -360,7 +361,53 @@ def _repeated(
     ]
 
 
-def render(  # noqa: C901 — a case for each shape
+def _other_version(
+    claim: InForce, table: Table, place: analysis.Placement
+) -> list[str]:
+    """Render the versions that rows lead to from outside their period.
+
+    A day is compared with the day the version started: on a day with a
+    change at two o'clock, a row that only knows the day is right with both.
+    An unknown date, and a version without a start, are no mistake.
+    """
+    via = analysis.reference(claim.via)
+    if via is None:  # `claims.fault` has looked
+        msg = f"{claim.via} leads nowhere"
+        raise ClaimError(msg)
+    key = quoted(claim.via.physical)
+    start = f'"v".{quoted(claim.start.physical)}'
+    end = f'"v".{quoted(claim.end.physical)}'
+    date = f'"f".{quoted(claim.when.physical)}'
+    joins = [
+        f'JOIN {located(place, via.table)} AS "v"',
+        f'  ON "v".{quoted(via.key.physical)} = "f".{key}',
+    ]
+    if claim.date is not claim.when:
+        behind = analysis.reference(claim.when)
+        if behind is None:
+            msg = f"{claim.when} leads nowhere"
+            raise ClaimError(msg)
+        joins += [
+            f'JOIN {located(place, behind.table)} AS "d"',
+            f'  ON "d".{quoted(behind.key.physical)} = {date}',
+        ]
+        date = f'"d".{quoted(claim.date.physical)}'
+    from_day = start
+    if analysis.DAYS & set(claim.date.type_chain):
+        from_day = f"CAST({start} AS DATE)"
+    return [
+        f'SELECT "f".{key}, {start}, {end},',
+        f'  min({date}) AS "first_date", max({date}) AS "last_date",',
+        '  count(*) AS "row_count"',
+        f'FROM {located(place, table)} AS "f"',
+        *joins,
+        f"WHERE {date} < {from_day}",
+        f"   OR {date} >= {end}",
+        f'GROUP BY "f".{key}, {start}, {end};',
+    ]
+
+
+def render(  # noqa: C901, PLR0912 — a case for each shape
     claim: Claim,
     schema: str = "mart",
     claimant: str = "",
@@ -401,6 +448,10 @@ def render(  # noqa: C901 — a case for each shape
             )
         case OnePerMember():
             query = _repeated(claim, table, place or analysis.Placement(schema))
+        case InForce():
+            query = _other_version(
+                claim, table, place or analysis.Placement(schema)
+            )
         case _:
             assert_never(claim)
     by = f" (claimed by {claimant})" if claimant else ""

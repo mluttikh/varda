@@ -80,6 +80,8 @@ across, and what it joins. It is for people and agents to read. A program reads
 | `lands_on` | Which key of that table the foreign key holds, `"DURABLE_KEY"` | The reference says `joins_on` |
 | `previous_of` | The column this one holds the previous value of | The attribute says `previous_of` |
 | `determines` | The columns that are the same in every row with one value of this one, always a list | The dimension or degenerate dimension says `determines` |
+| `as_of` | The column whose date decides which version the foreign key leads to, such as `"date_key"` | The dimension says `as_of` |
+| `as_of_date` | The date itself: that column, or one of the table it leads to, such as `"dim_month.last_day"` | Same as `as_of` |
 | `natural_key` | `True` for a foreign key that is a part of its table's natural key. Match a member on it together with the columns whose `role` is `"NATURAL_KEY"` | The table's natural or alternate key names the dimension |
 | `additivity` | How the measure may be aggregated, `"ADDITIVE"`, `"SEMI_ADDITIVE"` or `"NON_ADDITIVE"` | The measure has an `additivity`, or takes the table's default |
 | `semi_additive_over` | The columns the measure may not be summed across, always a list | The measure says `not_additive_over` |

@@ -15,7 +15,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from varda import api, bind, suggest
+from varda import analysis, api, bind, suggest
 from varda.snapshot import Column, Place, Table, UnboundReason
 
 from . import (
@@ -75,7 +75,7 @@ SELDOM = frozenset(
     }
     | {"alternate_keys", "version_columns", "default_additivity", "required"}
     | {"previous_of", "minimum", "maximum", "not_additive_over", "aggregate"}
-    | {"determines", "skip"}
+    | {"determines", "as_of", "skip"}
 )
 #: What the parts of a project are called where one says what they need.
 PARTS = {
@@ -174,6 +174,7 @@ class Editor:
                         for c in t.foreign_keys
                         if c.references is not None
                     ],
+                    "dates": _dates(t),
                 }
                 for t in model.tables
                 if not t.is_imported
@@ -287,6 +288,7 @@ class Editor:
                     "used": name in used,
                     "page": site.page_of(used[name]) if name in used else "",
                     "links": fields.tables_in(data),
+                    "dates": _dates(used[name]) if name in used else [],
                 }
             )
         return out
@@ -747,6 +749,22 @@ def _unchanged(path: pathlib.Path, file: str, opened: str) -> str:
         )
         raise StaleError(msg)
     return now
+
+
+def _dates(table: Table) -> list[tuple[str, str, bool]]:
+    """List the dates of a dimension, and which one it is known by.
+
+    What a link to a version can go by. That it is known by two columns says
+    of neither that it is *the* date.
+    """
+    if not table.is_dimension:
+        return []
+    keys = table.natural_keys
+    return [
+        (c.name, words.title(c), keys == (c,))
+        for c in table.columns
+        if analysis.is_dated(c) and c.role in {"NATURAL_KEY", "ATTRIBUTE"}
+    ]
 
 
 def _shown(project: reader.Project) -> list[tuple[str, Field, str]]:

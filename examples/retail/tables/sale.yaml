@@ -5,7 +5,7 @@ grain: one row per product per line of a sales receipt
 grain_columns: [order_number, product]
 dimensions:
   date: Date
-  customer: Customer
+  customer: {to: Customer, as_of: date}
   customer_durable:
     to: Customer
     joins_on: durable_key

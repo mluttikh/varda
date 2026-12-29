@@ -242,9 +242,10 @@ The query says who claimed it:
 
 The shapes are closed: `Determines`, `PeriodNonEmpty`, `PeriodsDisjoint`,
 `AtMostOneFlagged`, `FlaggedIsLatest`, `Requires`, `Differs`, `Reflexive`,
-`Distance`, `Agrees` and `OnePerMember`. Each has a `subject`, the table, column or hierarchy it is about,
+`Distance`, `Agrees`, `OnePerMember` and `InForce`. Each has a `subject`, the table,
+column or hierarchy it is about,
 and a `statement`, the sentence a report shows. Every claim is about one table
-and names only its columns. `Agrees` and `OnePerMember` also name some of a table
+and names only its columns. `Agrees`, `OnePerMember` and `InForce` also name some of a table
 that a foreign key leads to. One that doesn't, or names a table of another model,
 stops the run with a `ClaimError` naming the extension: the query would
 otherwise fail in the warehouse, long after the run that wrote it. Varda's own

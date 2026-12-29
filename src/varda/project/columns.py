@@ -131,6 +131,7 @@ def places(data: Mapping[str, Any], what: _Name, *, own: bool) -> _Places:
         out.values.update(dict.fromkeys(_named(data, what), what.new))
         out.keys.update(dict.fromkeys(_keyed(data, what), what.new))
     out.values.update(_in_hierarchies(data, what, own=own))
+    out.values.update(_in_as_of(data, what, own=own))
     return out
 
 
@@ -209,6 +210,28 @@ def _in_hierarchies(
         steps = [_step(data, s, what, own=own) for s in path.split(">")]
         if ">".join(steps) != path:
             yield at if short else (*at, "path"), ">".join(steps)
+
+
+def _in_as_of(
+    data: Mapping[str, Any], what: _Name, *, own: bool
+) -> Iterator[tuple[Path, str]]:
+    """Find the name in ``as_of``, alone or as ``month.last_day``."""
+    links = data.get("dimensions")
+    if not isinstance(links, Mapping):
+        return
+    for name, held in links.items():
+        said = held.get("as_of") if isinstance(held, Mapping) else None
+        if said is None:
+            continue
+        head, dot, tail = str(said).partition(".")
+        link = links.get(head)
+        to = link.get("to") if isinstance(link, Mapping) else link
+        if own and head == what.old:
+            head = what.new
+        if dot and str(to) == what.table and tail == what.old:
+            tail = what.new
+        if f"{head}{dot}{tail}" != str(said):
+            yield ("dimensions", str(name), "as_of"), f"{head}{dot}{tail}"
 
 
 def _step(data: Mapping[str, Any], step: str, what: _Name, *, own: bool) -> str:

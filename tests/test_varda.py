@@ -5057,6 +5057,7 @@ def test_varda_reads_its_examples_as_claiming_these() -> None:
         ("Requires", "Product.merchandise"),
         ("Requires", "Product.merchandise"),
         # `geography` may skip a level, and says so.
+        ("InForce", "Sale.customer_key"),
     ]
     snowflake = varda_claims.implied(load(SNOWFLAKE))
     assert [(type(c).__name__, str(c.subject)) for c in snowflake] == [

@@ -500,6 +500,14 @@ def _resolve_references(model: Model, table: Table, column: Column) -> None:
     if unit is not None:
         name = unit.strip()
         _set(column, unit_from=Ref(name, table.column(name)))
+    when = column.annotations.text("varda:as_of")
+    if when is not None:
+        name, _, held = when.strip().partition(".")
+        _set(
+            column,
+            as_of=Ref(name, table.column(name)),
+            as_of_attribute=held or None,
+        )
     over = _strings(column.annotations.get("varda:semi_additive_over"))
     _set(
         column,

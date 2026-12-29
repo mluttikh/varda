@@ -804,10 +804,18 @@ def _choice_of(declared: Field, table: Any) -> tuple[list[str], str]:
         case "alternate_keys":
             # A fact's. What a row measures doesn't say which row it is (V204).
             return [*links, *plain], f"dimension or {word}"
-        case "determines":
+        case "determines" | "as_of":
             return [*links, *plain], "dimension or degenerate dimension"
         case _:
             return names_in(table), "column"
+
+
+def _before_dot(value: Any, table: Any) -> str:
+    """Give the link before a dot, or all of it if that is no link."""
+    head, _, tail = str(value).partition(".")
+    return (
+        head if tail and head in (table.get("dimensions") or {}) else str(value)
+    )
 
 
 def _is_columns(
@@ -817,6 +825,9 @@ def _is_columns(
     allowed, what = _choice_of(declared, table)
     article = "an" if what.startswith("attribute") else "a"
     made = _made_keys(table) if declared.name == "natural_key" else {}
+    if declared.name == "as_of":
+        # ``month.last_day``: the dimension says whether it has that one.
+        listed = [_before_dot(value, table)]
     seen: set[str] = set()
     for name in map(str, listed):
         if name in seen:
@@ -828,7 +839,7 @@ def _is_columns(
                 f"{name} is the {made[name]} of this table, which varda adds "
                 "itself; give the key of the source another name",
             )
-        elif declared.name == "determines" and name == path[-2]:
+        elif declared.name in {"determines", "as_of"} and name == path[-2]:
             yield Problem(path, f"{name} is this column itself")
         elif declared.name == "determines" and name in (
             table.get("measures") or {}

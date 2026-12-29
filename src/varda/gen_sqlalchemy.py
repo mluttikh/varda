@@ -190,6 +190,8 @@ COLUMN_INFO = (
     "lands_on",
     "previous_of",
     "determines",
+    "as_of",
+    "as_of_date",
     "natural_key",
     "additivity",
     "semi_additive_over",
@@ -203,6 +205,16 @@ COLUMN_INFO = (
     "means",
     "extensions",
 )
+
+
+def _as_of_date(column: Column) -> str | None:
+    """Name the date a version goes by, with its table if it is another."""
+    date = analysis.as_of_date(column)
+    if date is None:
+        return None
+    if date.table is column.table:
+        return date.physical
+    return f"{date.table.physical}.{date.physical}"
 
 
 def _column_info(column: Column, run: _Run) -> list[tuple[str, object]]:
@@ -236,6 +248,8 @@ def _column_info(column: Column, run: _Run) -> list[tuple[str, object]]:
         "determines": [
             analysis.physical(ref) for ref in column.determines if ref.name
         ],
+        "as_of": analysis.physical(column.as_of),
+        "as_of_date": _as_of_date(column),
         # A link's role is FOREIGN_KEY, also where a member is known by it.
         "natural_key": True if column.identifies else None,
         "additivity": column.additivity,

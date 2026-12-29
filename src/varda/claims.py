@@ -17,8 +17,8 @@ others silently skip.
 Every claim is about one table — the one its ``subject`` belongs to — and
 every column it names is a column of that table. A claim spanning two
 tables is a join, and a join is where a check starts to encode a model of
-its own. :class:`Agrees` and :class:`OnePerMember` are the exceptions, and they
-follow a foreign key that the model declares.
+its own. :class:`Agrees`, :class:`OnePerMember` and :class:`InForce` are the
+exceptions, and they follow a foreign key that the model declares.
 
 ``statement`` is the claim as a sentence, the one a violation report
 shows. Varda's own name the columns as the SQL quotes them, so a report can
@@ -202,6 +202,24 @@ class OnePerMember:
     versions: tuple[tuple[Column, tuple[Column, ...]], ...]
 
 
+@dataclass(frozen=True, eq=False)
+class InForce:
+    """The version ``via`` leads to was in force on the date of ``when``.
+
+    ``when`` is a column of the fact, and ``date`` holds its date: the same
+    column, or one of the dimension that ``when`` leads to. ``start`` and
+    ``end`` are the period of the version, closed and open.
+    """
+
+    subject: TableElement
+    statement: str
+    via: Column
+    start: Column
+    end: Column
+    when: Column
+    date: Column
+
+
 #: Every shape a claim may take. A renderer matches on this and ends in
 #: `assert_never`, so a shape added here is a type error until handled.
 Claim = (
@@ -216,6 +234,7 @@ Claim = (
     | Distance
     | Agrees
     | OnePerMember
+    | InForce
 )
 
 
@@ -244,6 +263,8 @@ def columns(  # noqa: C901 — a case for each shape
             named = (claim.via, claim.column)
         case OnePerMember():
             named = claim.key
+        case InForce():
+            named = (claim.via, claim.when)
         case _:
             assert_never(claim)
     return named
@@ -281,6 +302,10 @@ def _astray(claim: Claim) -> str | None:
         for via, _ in sought:
             if via not in claim.key:
                 return f"looks behind {via}, which is not in its key"
+    elif isinstance(claim, InForce):
+        sought = [(claim.via, (claim.start, claim.end))]
+        if claim.date is not claim.when:
+            sought.append((claim.when, (claim.date,)))
     for via, theirs in sought:
         found = analysis.reference(via)
         for column in theirs:
@@ -722,14 +747,51 @@ def _one_per_member(table: Table) -> list[Claim]:
     ]
 
 
+def _in_force(table: Table) -> list[Claim]:
+    """Claim that a row leads to the version of its own date.
+
+    With another version of the same member every key exists and every total
+    is right, and only a report by an attribute that changed is wrong. Which
+    date decides is for the model to say: an order has several.
+    """
+    out: list[Claim] = []
+    for column in table.foreign_keys:
+        when = column.as_of.target if column.as_of else None
+        found = analysis.reference(column)
+        if (
+            when is None
+            or found is None
+            or found.key.role != (ColumnRole.SURROGATE_KEY)
+        ):
+            continue  # V411 says what is wrong with it
+        date = analysis.as_of_date(column)
+        start = found.table.by_role(ColumnRole.VERSION_START)
+        end = found.table.by_role(ColumnRole.VERSION_END)
+        if date is None or not start or not end:
+            continue
+        out.append(
+            InForce(
+                column,
+                f"{quoted(column.physical)} is the version in force on "
+                f"{analysis.as_of_words(column)}",
+                column,
+                start[0],
+                end[0],
+                when,
+                date,
+            )
+        )
+    return out
+
+
 def implied(model: Model) -> tuple[Claim, ...]:
     """Every claim Varda reads a model as making, table by table.
 
     In creation order of the table each claim is about, so the queries read
     in the order the DDL creates the tables; within a table, its history
-    before its grain, then what its numbers and links determine, what its
-    amounts are in, and its hierarchies. A bridged hierarchy's claims are
-    about its bridge, and sit with the bridge's.
+    before its grain, then the versions it leads to, what its numbers and
+    links determine, what its amounts are in, and its hierarchies. A bridged
+    hierarchy's claims are about its bridge, and sit with the bridge's.
     """
     tables = analysis.creation_order(model)
     order = {t.name: i for i, t in enumerate(tables)}
@@ -739,6 +801,7 @@ def implied(model: Model) -> tuple[Claim, ...]:
         for claim in (
             *_history(table),
             *_one_per_member(table),
+            *_in_force(table),
             *_determined(table),
             *agreeing(table),
             *_units(table),

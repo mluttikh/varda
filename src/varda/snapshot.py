@@ -482,6 +482,13 @@ class Column:
     #: The column of this table that holds each row's unit, such as the
     #: currency of an amount, or ``None``. Then :attr:`unit` is ``None``.
     unit_from: Ref[Column] | None = None
+    #: The column of this table whose date decides which version of a type-2
+    #: member this foreign key leads to, or ``None``.
+    as_of: Ref[Column] | None = None
+    #: Which date of the dimension that :attr:`as_of` leads to, by name, such
+    #: as the last day of a month. ``None`` for the one it is known by. Read
+    #: the column itself from :func:`varda.analysis.as_of_date`.
+    as_of_attribute: str | None = None
     #: Whether this foreign key is a part of what its dimension's members are
     #: recognized by, as a lot is by its tender and a number.
     identifies: bool = False
