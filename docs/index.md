@@ -6,7 +6,7 @@ vocabulary, and turned into SQL.**
 !!! warning "Experimental"
     Varda is published so it can be tried, not because the design has
     settled. The format may still change in ways that break a model written
-    against an earlier version. Pin `varda~=0.9.0` — see [Status](#status).
+    against an earlier version. Pin `varda~=0.10.0` — see [Status](#status).
 
     A model from 0.4 or earlier is a LinkML schema. One command
     [converts it](migrating.md).
@@ -37,7 +37,7 @@ measures:
 
 ```console
 $ varda check examples/retail
-8 tables checked against 61 rules (varda 0.9.0): 0 errors, 0 warnings
+8 tables checked against 61 rules (varda 0.10.0): 0 errors, 0 warnings
 ```
 
 [Get started](getting-started.md){ .md-button .md-button--primary }
@@ -129,9 +129,10 @@ a semi-additive measure must name the dimension it can't cross.
 
 ## Status
 
-**0.9.0 — experimental.** The code is tested and the generators are
-deterministic; what may still change is the format. No warehouse of real size
-has been modeled in Varda yet, and no third party has written an extension.
+**0.10.0 — experimental.** The code is tested and the generators are
+deterministic; what may still change is the format. Varda has been tried on a
+mart with 800,000 rows of public data, and not yet in production that we know
+of. No third party has written an extension.
 
 0.5 is the largest break so far: a model is no longer a LinkML schema, so
 LinkML's own tools can't read it. [From 0.4 to 0.5](migrating.md) says what to
