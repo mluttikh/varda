@@ -657,6 +657,23 @@
   // A value the table gets from its folder or the project, until it has one.
   const from = (usual) => usual && `${[usual.value].flat().join(", ")}, from ${usual.from}`;
 
+  // The dates a version can go by: of the fact itself, or of a dimension. The
+  // one a dimension is known by goes without a dot, the others as month.last_day.
+  const dates = (at, self) => {
+    const of = (d) => [...P.tables, ...P.shared].find((t) => t.name === d.to)?.dates;
+    const out = [["", "None"]];
+    for (const [n, d] of S.data.dimensions || []) {
+      if (!n || n === self) continue;
+      const name = d.title || spoken(n);
+      for (const [held, title, known] of of(d) || []) out.push([known ? n : `${n}.${held}`, `${name} (${title})`]);
+    }
+    for (const [n, d] of S.data[ownSection()] || []) out.push([n, d.title || spoken(n)]);
+    // What the file has stays, also where it is wrong: the finding says so.
+    const now = at.get();
+    if (now && !out.some(([v]) => v === now)) out.push([now, now]);
+    return out;
+  };
+
   const controls = {
     text: (f, at, path, usual) => input(at, { placeholder: from(usual) || f.example }),
     email: (f, at, path, usual) => input(at, { type: "email", placeholder: from(usual) || f.example }),
@@ -713,7 +730,8 @@
     meaning: (f, at, path) => meaning(at, path),
     roles: (f, at) => chips(at, ["dimensions"], true),
     columns: (f, at, path) => (f.name === "determines" ? chips(at, ["dimensions", ownSection()], false, path[1]) : f.name === "natural_key" ? chips(at, ["dimensions", "attributes"], true) : chips(at, ["dimensions", ownSection()])),
-    column: (f, at) => select(at, [["", "None"], ...(S.data[ownSection()] || []).map(([n, d]) => [n, d.title || spoken(n)])]),
+    column: (f, at, path) => (f.name === "as_of" ? select(at, dates(at, path[1]))
+      : select(at, [["", "None"], ...(S.data[ownSection()] || []).map(([n, d]) => [n, d.title || spoken(n)])])),
     dimension: (f, at) =>
       select(at, [["", "Choose…"], ...P.tables.filter((t) => t.kind === "dimension").map((t) => [t.name, t.title]),
         ...[...new Set(P.shared.map((t) => t.by))].map((by) => ({ group: `Shared by ${by}`,
@@ -950,6 +968,12 @@
       if (!d.determines) continue;
       d.determines = [d.determines].flat().map(swapped).filter(Boolean);
       if (!d.determines.length) delete d.determines;
+    }
+    for (const [, d] of S.data.dimensions || []) {
+      const [head, ...held] = (d.as_of || "").split(".");
+      if (head !== from) continue;
+      if (to) d.as_of = [to, ...held].join(".");
+      else delete d.as_of;
     }
     for (const [, m] of S.data.measures || []) {
       if (!m.not_additive_over) continue;

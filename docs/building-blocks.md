@@ -514,8 +514,8 @@ changes](concepts.md#history-what-happens-when-a-value-changes).
     ```
 
     `sql/expectations.sql` has queries that find periods that overlap, and a member
-    with two current versions. That a fact links to the right version is up to the
-    load.
+    with two current versions. If the fact says which date decides, with `as_of`, it
+    also has one that finds links to the wrong version.
 
     Type 3, a column with the previous value, is
     [`previous_of`](concepts.md#one-step-of-history-in-a-column). Type 7 is

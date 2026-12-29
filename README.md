@@ -47,7 +47,7 @@ generates from it:
 
 ```console
 $ varda check examples/retail
-8 tables checked against 60 rules (varda 0.9.0): 0 errors, 0 warnings
+8 tables checked against 61 rules (varda 0.9.0): 0 errors, 0 warnings
 
 $ varda generate examples/retail --out out/
 wrote out/bindings.json
@@ -107,7 +107,7 @@ See [Give AI assistants the tables](https://mluttikh.github.io/varda/agents/).
 **Conformed dimensions, shared.** A mart names another project's folder under
 `shared:` and uses its dimensions as if they were its own.
 
-**Sixty rules** that catch the mistakes worth catching. The code says where
+**Sixty-one rules** that catch the mistakes worth catching. The code says where
 to look:
 
 | | |
@@ -116,7 +116,7 @@ to look:
 | `P101`–`P102` | the example rows — two with the same grain, a value that doesn't fit its column |
 | `V204`–`V208` | grain — a column that locates no row or may be empty, and a number that determines nothing it could |
 | `V304`–`V310` | identity — a business key that repeats, two identities with nothing to tell them apart |
-| `V401`–`V409` | references — a fact without dimensions, a foreign key pointing at a fact, one typed unlike the key it names |
+| `V401`–`V411` | references — a fact without dimensions, a foreign key pointing at a fact, one typed unlike the key it names |
 | `V503`–`V509` | history — a version column on a dimension that keeps no versions, a previous value of nothing |
 | `V602`–`V610` | hierarchies — a path of one level, a level nobody can read, a tree whose parent is no key into its own table |
 | `V704`–`V713` | measures — a decimal without its precision, a last value over two dimensions at once, a unit that is none |

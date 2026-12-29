@@ -81,7 +81,7 @@ _CARRIED = frozenset(
         *("role", "grain", "grain_statement", "hierarchies", "fact_type"),
         *("scd", "default_additivity", "physical_name", "unbound"),
         *("references", "lands_on", "previous_of", "additivity"),
-        *("determines", "unit_from"),
+        *("determines", "unit_from", "as_of"),
         *("semi_additive_over", "semi_additive_aggregate"),
         *("max_length", "precision", "scale"),
     )
@@ -493,6 +493,13 @@ class _Converter:
         details |= self._common(column)
         if column.determines:
             details["determines"] = self._determined(column)  # type: ignore[assignment]
+        if column.as_of is not None:
+            when = column.as_of
+            named = (
+                self._short(when.target) if when.target else _word(when.name)
+            )
+            held = column.as_of_attribute
+            details["as_of"] = f"{named}.{_word(held)}" if held else named
         if not column.required:
             details["required"] = False  # type: ignore[assignment]
         plain = link_column(self._short(column))

@@ -390,6 +390,42 @@ can add the same customer and month twice. `sql/expectations.sql` looks them up
 by their durable key, or else their natural key, and returns the ones with more
 than one row.
 
+Nor does the database see that a row links to the wrong version. The key exists and
+every total is right, but a report by an attribute that changed is wrong. Say which
+date decides, and `sql/expectations.sql` finds those rows:
+
+```yaml
+fact: Sale
+dimensions:
+  date: Date
+  customer: {to: Customer, as_of: date}
+```
+
+`as_of` names another dimension of the fact that is known by a date, or a degenerate
+dimension that is a date. Varda doesn't guess it, because a fact can have several: an
+order date and a delivery date.
+
+A month has several dates too. `as_of: month` takes the one that the month is known by,
+its natural key, which is often the first day. A load that takes the version at the end
+of the month names that date:
+
+```yaml
+fact: Balance
+dimensions:
+  month: Month
+  account: {to: Account, as_of: month.last_day}
+```
+
+*Month* then has an attribute `last_day` with the type `date`. A few things to know:
+
+- **An accumulating snapshot** often moves its rows to the newest version while an order
+  goes through its steps. No date decides then, so leave `as_of` out.
+- **A version that starts in the middle of a day** counts for that whole day if the fact
+  only knows the day.
+- **Rows from before the first version** are returned as well. Usually the first version
+  starts on the day you began to keep history. Give it an earlier start, or expect
+  those rows.
+
 !!! note "Version time is usually not business time"
     In practice `valid_from` records when the warehouse *noticed* a change, not
     when the change was true. dbt's `dbt_valid_from` and Data Vault's

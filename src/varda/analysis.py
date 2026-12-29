@@ -116,6 +116,55 @@ def reference(column: Column) -> Reference | None:
     return Reference(table=target, key=keys[0])
 
 
+#: The types that say a day, and those that say a moment.
+DAYS = frozenset({"date"})
+MOMENTS = frozenset({"datetime"})
+
+
+def is_dated(column: Column) -> bool:
+    """Say whether a column holds a day or a moment."""
+    return bool((DAYS | MOMENTS) & set(column.type_chain))
+
+
+def as_of_date(column: Column) -> Column | None:
+    """Find the date that decides which version a link leads to.
+
+    The column of the fact that ``as_of`` names, or a date of the dimension
+    it leads to: the one named, or else the one it is known by, as a calendar
+    is by its day and a month often by its first day. ``None`` when that is
+    no date.
+    """
+    when = column.as_of.target if column.as_of else None
+    if when is None:
+        return None
+    named = column.as_of_attribute
+    if when.references is None:
+        return when if named is None and is_dated(when) else None
+    found = reference(when)
+    if found is None:
+        return None
+    if named is not None:
+        held = found.table.column(named)
+        return held if held is not None and is_dated(held) else None
+    keys = found.table.natural_keys
+    return keys[0] if len(keys) == 1 and is_dated(keys[0]) else None
+
+
+def as_of_words(column: Column) -> str:
+    """Name the date a version goes by, as the database does, or ``""``.
+
+    With the table for a date in a dimension: that it is the first day of a
+    month, and not the last, is what somebody who loads the fact has to know.
+    """
+    when = column.as_of.target if column.as_of else None
+    date = as_of_date(column)
+    if when is None or date is None:
+        return ""
+    if date is when:
+        return date.physical
+    return f"{date.table.physical}.{date.physical}, by {when.physical}"
+
+
 #: What a semi-additive measure takes in place of the sum. In which order
 #: matters: the last value of each product counts one that was sold out in
 #: June in the stock of December.

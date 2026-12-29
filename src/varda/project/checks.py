@@ -403,6 +403,7 @@ ABOUT = {
     "V204": "grain_columns",
     "V208": "determines",
     "V401": "dimensions",
+    "V411": "as_of",
     "V706": "measures",
     "V707": "type",
     "V806": "minimum",

@@ -224,6 +224,11 @@ link:
     type: columns
     help: "What is the same in every row with this member, such as the tender of a lot. Varda writes a query that finds exceptions."
     read: building-blocks.md#goes-with-it
+  as_of:
+    title: Version as of
+    for: fact
+    type: column
+    help: "The date that decides which version a row leads to, such as month or month.last_day. Only for type 2. Varda writes a query that finds other versions."
   means: {title: Meaning, type: meaning, help: "The relation it stands for, in the vocabulary."}
   also_called: {title: Also called, type: list}
   physical_name: {title: Physical name, type: text}

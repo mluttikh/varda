@@ -1014,8 +1014,8 @@ def _others(
 ) -> dict[str, Any]:
     """Name the other columns of the table that one refers to.
 
-    Those that are the same in every row with a number, and the one that
-    holds the unit of each row.
+    Those that are the same in every row with a number, the one that holds
+    the unit of each row, and the one whose date decides the version.
     """
     links = data.get("dimensions") or {}
 
@@ -1029,6 +1029,9 @@ def _others(
     per_row = fields.unit_from(details.get("unit"))
     if per_row:
         out["varda:unit_from"] = called(per_row)
+    if details.get("as_of"):
+        head, dot, tail = str(details["as_of"]).partition(".")
+        out["varda:as_of"] = f"{called(head)}{dot}{tail}"
     return out
 
 
@@ -1364,6 +1367,14 @@ class _Reader:
             unit = column.annotations.text("varda:unit_from")
             if unit is not None:
                 _set(column, unit_from=Ref(unit, table.column(unit)))
+            when = column.annotations.text("varda:as_of")
+            if when is not None:
+                head, _, tail = when.partition(".")
+                _set(
+                    column,
+                    as_of=Ref(head, table.column(head)),
+                    as_of_attribute=tail or None,
+                )
             over = column.annotations.get("varda:semi_additive_over") or ()
             _set(
                 column,

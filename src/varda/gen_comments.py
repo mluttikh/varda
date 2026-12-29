@@ -201,6 +201,9 @@ class _Words:
                 analysis.physical(ref) or ref.name for ref in column.determines
             )
             parts.append(f"The same in every row with one value: {same}.")
+        when = analysis.as_of_words(column)
+        if when:
+            parts.append(f"The version in force on {when}.")
         if column.enum is not None:
             parts.append(self._codes(column.enum))
         if column.unit:

@@ -633,6 +633,80 @@ def v409(model: Model) -> Iterator[Finding]:
                 )
 
 
+@RULES.rule("V411", "error", "A date decides which version a link leads to")
+def v411(model: Model) -> Iterator[Finding]:
+    """Flag ``as_of`` where no query could look up the version.
+
+    A customer of type 2 has a row for each version, and a sale leads to the
+    one that was in force on some date. ``as_of`` says which: the order date
+    or the delivery date. So the link has to lead to a version, the version
+    has to have a period, and what is named has to have one date. That is a
+    column with a date, or a link to a dimension with a date: the one it is
+    known by, as a calendar is by its day, or the one named after a dot, as
+    in ``month.last_day``.
+    """
+    for table in model.tables:
+        for column in table.columns:
+            if column.as_of is None:
+                continue
+            problem = _as_of_problem(column, column.as_of)
+            if problem:
+                yield Finding(column, problem)
+
+
+def _as_of_problem(column: Column, when: Ref[Column]) -> str:
+    """Say why a version can't be looked up by a date, if it can't."""
+    target = column.references.target if column.references else None
+    if column.references is None:
+        return "as_of is for a link to a type 2 dimension"
+    if target is None:
+        return ""  # V404
+    if target.scd != "TYPE_2" or column.lands_on == "DURABLE_KEY":
+        why = (
+            "this link leads to the member and not to a version"
+            if target.scd == "TYPE_2"
+            else f"{target.name} keeps no versions"
+        )
+        return f"{why}; leave as_of out"
+    period = (ColumnRole.VERSION_START, ColumnRole.VERSION_END)
+    if not all(target.by_role(role) for role in period):
+        return (
+            f"the versions of {target.name} have no start and end to compare "
+            "a date with; leave as_of out, or give it both"
+        )
+    return _when_problem(column, when)
+
+
+def _when_problem(column: Column, when: Ref[Column]) -> str:
+    """Say why a column holds no date to go by, if it doesn't."""
+    if when.target is None:
+        return (
+            f"as_of names {when.name!r}, which is not a column of "
+            f"{column.table.name}"
+        )
+    if when.target is column:
+        return "as_of names this column itself"
+    if analysis.as_of_date(column) is not None:
+        return ""
+    return _undated(column, when)
+
+
+def _undated(column: Column, when: Ref[Column]) -> str:
+    """Say why there is no date behind the column that ``as_of`` names."""
+    named = column.as_of_attribute
+    if named is None:
+        return (
+            f"as_of names {when.name!r}, which has no date; name a date, or "
+            "a dimension with one date as its natural key"
+        )
+    found = analysis.reference(when.target) if when.target else None
+    if found is None:
+        return f"as_of names a {named!r} of {when.name!r}, which is no link"
+    if found.table.column(named) is None:
+        return f"{found.table.name} has no column {named!r}"
+    return f"{named!r} of {found.table.name} is not a date"
+
+
 # -------------------------------------------------------------------------
 # V5xx — time
 #

@@ -838,6 +838,18 @@ can be compared by it; a number says it is used in several roles.</p>
                 for c in table.columns
                 if c.determines
             ]
+            out += [
+                (
+                    "Version",
+                    (
+                        f"{words.title(c)} as it was on the date of "
+                        f"{words.as_of(c)}."
+                    ),
+                    "",
+                )
+                for c in table.columns
+                if c.as_of is not None and c.as_of.target is not None
+            ]
             if table.fact_type:
                 found = words.choice("fact_type", table.fact_type)
                 out.append(("Fact type", *found))

@@ -43,7 +43,7 @@ import sys
 from difflib import get_close_matches
 from typing import TYPE_CHECKING, Any, TextIO
 
-from . import __version__, api, gen_bindings
+from . import __version__, analysis, api, gen_bindings
 from .project import explain, words
 from .snapshot import Additivity, SlowlyChangingType
 
@@ -393,6 +393,7 @@ class Answers:
         summed = column.additivity not in {None, Additivity.ADDITIVE}
         if summed or column.unit_from is not None:
             out["summing"] = words.sums(column)[2]
+        out["version_as_of"] = analysis.as_of_words(column)
         out.update(self._meaning(said))
         out["relationship"] = self._relationship(column)
         codes = self.lists.get(str(said.get("codes", "")))

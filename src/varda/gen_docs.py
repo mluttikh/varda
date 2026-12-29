@@ -124,6 +124,9 @@ def _reaches(column: Column) -> list[str]:
         out.append(target)
     if column.previous_of is not None and column.previous_of.name:
         out.append(f"`{column.previous_of}` before its last change")
+    when = analysis.as_of_words(column)
+    if when:
+        out.append(f"the version in force on {when}")
     if column.determines:
         named = ", ".join(f"`{ref}`" for ref in column.determines)
         out.append(f"each has one {named}")

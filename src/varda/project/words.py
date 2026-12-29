@@ -200,6 +200,15 @@ def _sums(column: Column) -> tuple[str, str, str]:
     return "unsaid", "Additivity unknown", "Nobody said over what it sums."
 
 
+def as_of(column: Column) -> str:
+    """Name what a version goes by, and which date of it: Month (Last day)."""
+    when = column.as_of.target if column.as_of else None
+    date = analysis.as_of_date(column)
+    if when is None or date is None or date is when:
+        return title(when) if when else ""
+    return f"{title(when)} ({title(date)})"
+
+
 def is_machinery(column: Column) -> bool:
     """Say whether a column is there for the database, not for a reader."""
     return column.role in {ColumnRole.SURROGATE_KEY, ColumnRole.DURABLE_KEY}
