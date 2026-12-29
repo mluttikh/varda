@@ -32,6 +32,9 @@ version: 0.1.0
 It also wrote a README, and a workflow in `.github/` that checks each pull
 request and [publishes the website](publishing.md).
 
+Do you have the tables in SQLAlchemy already? Then [import them](#import-them)
+instead, and fill in what they don't say.
+
 ## See that it works
 
 ```console
@@ -356,7 +359,48 @@ generate them all. A generated table that no code uses yet does no harm, so
 don't mark it as a [draft](table-files.md#drafts): a draft is unfinished, and is
 checked less.
 
-A table and its columns need the names they have in the database.
+### Import them
+
+Varda writes the first version of the table files. Install it in the environment
+your tables are used in, and name the module and the `MetaData` in it:
+
+```console
+$ varda import sqlalchemy legacy:metadata --out my-mart
+$ varda check my-mart
+```
+
+With `legacy:Base`, a declarative base, the docstrings of the classes become
+descriptions too. The module is imported, so whatever it does on import happens.
+
+**What the tables say comes over**: names, types, `NOT NULL`, keys, references,
+code lists, bounds and comments. Names of another convention become
+[`naming:`](table-files.md#name-the-keys) or a `physical_name:`.
+
+**What they don't say stays empty**, and `varda check` asks for it: the fact
+type, the grain in words, the SCD type, and over what each measure may be summed.
+Varda doesn't guess these. A stock level that is said to be additive passes every
+check and gives wrong numbers. Nothing asks for
+[hierarchies](#add-a-hierarchy), so add those yourself.
+
+The command ends with a report:
+
+| Under | What is there |
+|---|---|
+| *Inferred* | What follows from a name or a shape only, such as which tables are facts, which numbers are measures, and a reference without a foreign key. Look at each |
+| *Changed* | What varda has in another way. `BIGINT` becomes `INTEGER`, for example, and a fact's primary key becomes a unique key |
+| *Left behind* | What a table file has no place for, such as [indexes](#add-indexes), defaults, other `CHECK` constraints, and `info`. Put metadata of your own in [`fields/`](table-files.md#your-own-metadata) |
+
+In a Git repository, `varda upgrade my-mart --add` then adds the workflow that
+checks each pull request.
+
+This is for once. It never writes into a folder that has something in it, and
+from then on you change the table files. An AI assistant can help to fill in what
+is missing, but read its answers: it sees the same names as you.
+
+### Use the names of the database
+
+A table and its columns need the names they have in the database. The import has
+seen to that. If you write the files yourself:
 [`naming:`](table-files.md#name-the-keys) says how your keys are called,
 `--schema` which schema they are in, and `physical_name:` any other name.
 

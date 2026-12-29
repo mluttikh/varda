@@ -17,6 +17,7 @@ from . import (
     binding,
     codeowners,
     doctor,
+    importer,
     making,
     reader,
     schema,
@@ -166,6 +167,35 @@ def _add_files(
     p_convert.add_argument("model", help="the LinkML file")
     p_convert.add_argument("--out", required=True, help="a new folder")
     p_convert.set_defaults(fn=cmd_convert, apart=True)
+
+    p_import = sub.add_parser(
+        "import", help="start a project from tables you have already"
+    )
+    import_sub = p_import.add_subparsers(dest="import_command", required=True)
+    p_tables = import_sub.add_parser(
+        "sqlalchemy",
+        help="start a project from tables in SQLAlchemy",
+        description=(
+            "Write a table file for each table in a SQLAlchemy MetaData, "
+            "once. It copies what the tables say. What they don't say, such "
+            "as whether a measure can be summed, it leaves out, and `varda "
+            "check` asks for it. Your own files stay as they are."
+        ),
+    )
+    p_tables.add_argument(
+        "tables",
+        metavar="MODULE:NAME",
+        help=(
+            "where the MetaData is, such as legacy:metadata, or a declarative "
+            "base, such as legacy:Base; the module is imported, so it runs"
+        ),
+    )
+    p_tables.add_argument("--out", required=True, help="a new folder")
+    p_tables.add_argument(
+        "--schema",
+        help='only the tables in this schema; "" is for those without one',
+    )
+    p_tables.set_defaults(fn=cmd_import, apart=True)
 
     p_schema = sub.add_parser(
         "schema",
@@ -335,6 +365,37 @@ def cmd_convert(args: argparse.Namespace) -> int:
     print(f"wrote {len(files)} files to {out}")
     for what in left:
         print(what)
+    return EXIT_OK
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    """Write a project from SQLAlchemy tables, in a folder that is empty."""
+    out = pathlib.Path(args.out)
+    if out.exists() and any(out.iterdir()):
+        print(f"{out} is not empty; nothing was written", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        found = importer.load(args.tables)
+        name = making.slug(out.resolve().name)
+        made = importer.tables(found, name, args.schema)
+    except importer.ImportFailedError as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_USAGE
+    _write(out, made.files)
+    print(f"wrote {len(made.files)} files to {out}")
+    for heading, lines in (
+        ("Inferred, so look at each", made.inferred),
+        ("Changed", made.changed),
+        ("Left behind", made.left),
+    ):
+        if lines:
+            print(f"\n{heading}:")
+            print("\n".join(f"- {line}" for line in lines))
+    print(
+        f"\nNow run  varda check {out}  for what the tables don't say. It "
+        "doesn't ask for\nhierarchies, so add those yourself. The options in "
+        "varda.yaml are for PostgreSQL\nunless you add a dialect."
+    )
     return EXIT_OK
 
 

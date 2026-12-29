@@ -199,6 +199,7 @@ change what `semi_additive` means. See
 | `varda rules` | list every rule, `-v` for the reasoning |
 | `varda explain WORD` | say what a word (`grain`) or a rule (`V204`) means, and where it is explained in full |
 | `varda ext` | describe the active extensions |
+| `varda import sqlalchemy MODULE:NAME --out FOLDER` | write table files from tables you have in SQLAlchemy, and list what they don't say |
 | `varda convert MODEL --out FOLDER` | turn a LinkML model of Varda 0.4 or earlier into table files; needs `pip install "varda[linkml]"` |
 
 Each works on the project you are in. For another one, name its folder after the

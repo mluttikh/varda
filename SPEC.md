@@ -66,18 +66,18 @@ table files*, has the reasoning.
 | `suggest.py` | ~920 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `mcp.py` | ~810 | `varda mcp`: the tables for AI assistants, over the Model Context Protocol. The three tools (`Answers`), the files read again when they change (`Server`), and the protocol. |
 | `cli.py` | ~880 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~12100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
+| `project/` | ~13100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**30,728 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
+**31,833 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
 comment, 3,847 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,484 tests in
-21,563 lines.
+checks and the reference page are all made from it. And 1,507 tests in
+22,072 lines.
 
 ### The five seams
 
@@ -214,7 +214,7 @@ add early.
 | --- | --- |
 | **Analytical functions** — parameters, implementation bindings | Many fields for a feature most models never touch. It would double what a newcomer meets. |
 | **Model diffing / evolution** | Needs a stable format to compare against. Building it before 1.0 means rebuilding it. |
-| **A second format** | Two formats mean every message, page and feature twice. `varda convert` reads the old one, once. |
+| **A second format** | Two formats mean every message, page and feature twice. `varda convert` reads the old one, once, and `varda import` somebody's tables. |
 | **Lineage** | Every organization's is different; this is extension territory until a second real consumer exists. |
 | **Extension conformance kit** | A test harness proving a third-party extension is deterministic and stays inside the public API. Worth nothing until third-party extensions exist. |
 | **Data quality** | Claims about whether *rows* are right, beyond what the model itself says. A different layer with a different audience; do not blur it into the rules. |
@@ -282,6 +282,15 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — start from the tables there are.** `varda import sqlalchemy` writes
+table files from a SQLAlchemy `MetaData`, once. It copies what the tables say and
+leaves out what they don't, so `varda check` asks for it. A trial that guessed
+instead had 4 of 10 measures of the examples wrong, and no check noticed. What
+follows from a name only, what is not as it was and what stays behind are each
+listed. No hooks: the files are text, to be changed by whatever is at hand.
+*`test_the_tables_are_the_same_again`,
+`test_nothing_that_the_tables_do_not_say_is_filled_in`*
 
 **0.10 — a click that was lost.** The list of changes in the editor was drawn
 again when a new count came in, also between the press and the release of a
