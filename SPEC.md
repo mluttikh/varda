@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~12100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**30,581 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
+**30,640 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
 comment, 3,847 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,441 tests in
-21,059 lines.
+checks and the reference page are all made from it. And 1,450 tests in
+21,292 lines.
 
 ### The five seams
 
@@ -282,6 +282,14 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — proposals that fit.** On a project of 171 tables, `varda bind suggest`
+called each part of a composite key the identifier of the row: 21 of its 33
+proposals for columns. Only a key of one column is that. A boolean is no longer
+close to a term. Titles and other names count for columns too, and for close
+matches: abbreviated names have their words there. A list of words to ignore was
+asked for and not made: `docs/binding.md` says why.
+*`tests/test_proposals.py`*
 
 **0.10 — a code list says what its type is called.** `physical_name:` on a code
 list, for `--enums native`. SQLAlchemy calls the type of a class `CustomerId`

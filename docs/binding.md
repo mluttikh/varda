@@ -254,14 +254,24 @@ What it looks at:
   as *total* gross weight, is close. A column gets a property first, and
   otherwise a term. So a vocabulary that is only a list of terms works too:
   `gross_weight_kg` is the term *Gross weight*, and `duration` in the table
-  `Shipment` is *Shipment duration*.
+  `Shipment` is *Shipment duration*. A yes or no is never close to a term:
+  `is_customer` isn't a customer.
+- **Titles and other names**, where the name itself says nothing. `wdg_tns` with
+  `title: Winding tension` is found by its title.
 - **What every table has**: its natural key is the identifier
   (`dcterms:identifier`), a `…_name` the label (`rdfs:label`), and a
-  `…_description` the description (`dcterms:description`).
+  `…_description` the description (`dcterms:description`). A key of several
+  columns gets no identifier, because none of them identifies a row by itself.
 - **Code lists** whose values are the codes of one term's narrower terms.
 
 Retired terms are never proposed. A draft is, and the reason says so. A name
 that fits two things equally is left for you.
+
+If a name of yours isn't found, there are two places to add it. When everybody
+calls the thing so, make it a synonym of the term in the vocabulary. When only
+your table does, write [`also_called:`](reference/fields.md) there. Varda has no
+list of words to ignore: *settings* of a machine are not a machine, and the
+references of that table would get the relations of one.
 
 Nothing is written until you say so. `--apply` writes every proposal, and
 `--accept Shipment.carrier_key` (once for each) the ones you name. The form
