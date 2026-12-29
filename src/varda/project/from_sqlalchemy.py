@@ -146,8 +146,14 @@ def _column(one: sa.Column[Any], table: Table) -> Column:
 
 
 def _plain(kind: Any) -> Any:
-    """Look through a type of somebody's own at what the database has."""
+    """Look through a type of somebody's own at what the database has.
+
+    But not through the `Variant` that varda writes: it is a `sa.JSON` to
+    SQLAlchemy only.
+    """
     while hasattr(kind, "impl") and _is(kind, "TypeDecorator"):
+        if _is(kind, "Variant") and _is(kind.impl, "JSON"):
+            break
         kind = kind.impl
     return kind
 
@@ -163,6 +169,7 @@ def _kind(kind: Any) -> str:
         return "timestamptz"
     for names, word in (
         (("Uuid",), "uuid"),
+        (("JSONB", "VARIANT", "Variant"), "variant"),
         (("JSON",), "json"),
         (("Boolean",), "boolean"),
         (("DateTime",), "timestamp"),
@@ -192,7 +199,6 @@ def _lost(kind: Any, word: str) -> str:
             "text of a fixed length, now of at most that length",
         ),
         (("Text",), "TEXT, now VARCHAR without a limit"),
-        (("JSONB",), "JSONB, now JSON"),
         (("REAL",), "numbers of single precision, now double"),
     ):
         if word and _is(kind, *names):

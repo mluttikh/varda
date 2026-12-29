@@ -1421,15 +1421,20 @@ def v807(model: Model) -> Iterator[Finding]:
                 )
 
 
-@RULES.rule("V808", "error", "JSON is no key, level or measure")
+#: The types that hold a whole document, as a message says them.
+WORDS = {"json": "JSON", "variant": "a variant"}
+
+
+@RULES.rule("V808", "error", "JSON or a variant is no key, level or measure")
 def v808(model: Model) -> Iterator[Finding]:
-    """Flag a JSON column that has to be compared or summed.
+    """Flag a JSON or variant column that has to be compared or summed.
 
     One value can be written in many ways. DuckDB takes `{"a": 1}` and
     `{"a":1}` as two keys, so a unique key over such a column keeps nothing
     apart. PostgreSQL refuses the key, as it can't compare two `JSON` values
-    at all. Nobody can drill into one or add it up either. Take the part that
-    counts out of it, into a column of its own.
+    at all. DuckDB refuses a key over a `VARIANT`. Nobody can drill into one
+    or add it up either. Take the part that counts out of it, into a column of
+    its own.
     """
     for table in model.tables:
         used: dict[Column, str] = {}
@@ -1443,11 +1448,12 @@ def v808(model: Model) -> Iterator[Finding]:
         for column in (c for key in keys for c in key):
             used[column] = "part of a key"
         for column, what in used.items():
-            if analysis.storage(column) == "json":
+            stored = analysis.storage(column)
+            if stored in WORDS:
                 yield Finding(
                     column,
-                    f"this is JSON and {what}; put the part of it that counts "
-                    "in a column of its own",
+                    f"this is {WORDS[stored]} and {what}; put the part of "
+                    "it that counts in a column of its own",
                 )
 
 

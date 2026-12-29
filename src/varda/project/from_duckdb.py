@@ -36,6 +36,7 @@ _KINDS = {
     "TIMESTAMP WITH TIME ZONE": "timestamptz",
     "UUID": "uuid",
     "JSON": "json",
+    "VARIANT": "variant",
 }
 #: Those that become another, which holds each of their values. A `UBIGINT`
 #: is what `hash()` gives and a `HUGEINT` what `sum()` does, and half of the

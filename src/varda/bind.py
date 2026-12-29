@@ -116,6 +116,9 @@ FITS: Mapping[str, frozenset[str]] = MappingProxyType(
         "datetime": frozenset({XSD + "dateTime", XSD + "dateTimeStamp"}),
         "boolean": frozenset({XSD + "boolean"}),
         "json": frozenset({"http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON"}),
+        "variant": frozenset(
+            {"http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON"}
+        ),
         "uri": frozenset({XSD + "anyURI"}),
         "uriorcurie": frozenset({XSD + "anyURI"}),
     }

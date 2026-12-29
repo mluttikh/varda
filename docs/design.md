@@ -589,6 +589,7 @@ varda generate my-mart --dialect sqlserver
 | `double` | `DOUBLE PRECISION` | `FLOAT` |
 | `uuid` | `UUID` | `UNIQUEIDENTIFIER` |
 | `json` | `JSON`, and `VARIANT` in Snowflake | `NVARCHAR(MAX)` |
+| `variant` | `JSONB` · `VARIANT` · `VARIANT` | `NVARCHAR(MAX)` |
 
 A `Dialect` carries what actually differs and nothing else: the types with
 another name, and how a schema is asked for. It is not an abstraction over
