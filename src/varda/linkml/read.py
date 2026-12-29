@@ -273,6 +273,7 @@ def _enumeration(name: str, enum: Any, read: _Read) -> Enumeration:
             )
             for text, value in (enum.permissible_values or {}).items()
         ),
+        physical=physical_name(name),
         origin=read.origin(enum),
         annotations=Annotations(annotations_of(enum)),
     )

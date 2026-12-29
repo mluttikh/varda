@@ -376,6 +376,8 @@ class Enumeration:
     #: The term whose codes these are, as written, or ``None``.
     uri: str | None
     values: tuple[PermissibleValue, ...]
+    #: What its type is called where the database has one for each list.
+    physical: str
     #: The project that shares it, or ``None`` when it is this one's own.
     origin: str | None = None
     #: Only a LinkML model has these; converting it says so.

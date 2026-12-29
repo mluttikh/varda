@@ -799,14 +799,21 @@ nor added once the table exists. A list that an ontology owns is easiest
 to follow under `check` with `--checks asserted`, where the list is a query
 and not part of the table, whatever the level does with the keys.
 
-**A name derived, not configured.** The type is the list's name made
-physical, the way a table's name is: `TransportMode` is
-`transport_mode`. A database already holding types named that way meets
-them, and `create_all` leaves them as it found them. A type whose name a
-table already has stops generation, because PostgreSQL gives every table a
-type of its own name. Two lists whose names make one type name stop it too.
-A database whose type is named otherwise is best met by naming the list
-after it.
+**The type's name is derived, unless the list says its own.** It is made
+from the list's name the way a table's is: `TransportMode` is
+`transport_mode`. A database already holding that type meets it, and
+`create_all` leaves it as it found it. `physical_name:` is for a database
+that calls it something else. SQLAlchemy does by default: its type for a class
+`TransportMode` is `transportmode`. Naming the list `Transportmode` instead
+would change the Python class and what people read, only to suit the database.
+
+There is no `naming:` for these types. What `naming:` has is a prefix or a
+pattern, and `transportmode` is neither. One setting for all lists would also
+rename the types that are already right.
+
+A type whose name a table already has stops generation, because PostgreSQL
+gives every table a type of its own name. Two lists with one type name stop it
+too. A `physical_name:` solves both.
 
 It is a flag rather than a generator's setting, for the reason
 `--surrogate-keys` is. The DDL and the module must agree on it, and so

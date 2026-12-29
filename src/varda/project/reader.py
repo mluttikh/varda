@@ -1188,6 +1188,7 @@ def _enum(doc: Source, origin: str | None = None) -> Enumeration:
         description=str(data.get("description") or ""),
         uri=means if isinstance(means, str) else None,
         values=tuple(values),
+        physical=str(data.get("physical_name") or snake(str(data["codes"]))),
         origin=origin,
     )
 

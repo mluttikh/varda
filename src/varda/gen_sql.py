@@ -399,7 +399,7 @@ def countable(column: Column) -> bool:
 #: a constraint, which the weaker levels may leave to the loader.
 #:
 #: `native` makes each code list a type of its own, `CREATE TYPE … AS
-#: ENUM`, named after the enum, on the engines that have one. A type is
+#: ENUM`, by its physical name, on the engines that have one. A type is
 #: what the column is rather than a claim about it, so it holds at every
 #: level, as a `VARCHAR(20)` does. It is also a commitment: PostgreSQL can
 #: add a value to an enum and never remove one, and DuckDB changes one only
@@ -418,9 +418,9 @@ def enum_types(
     """Name the type each code list is stored as, by enum name, or none.
 
     Empty under `check`. Under `native`, every enum a column of a table the
-    run creates holds codes of, in the order the tables are created, named
-    as a physical name is derived: `TransportMode` is `transport_mode`.
-    Raises listing the modes for one Varda does not know, and naming both
+    run creates holds codes of, in the order the tables are created, by its
+    physical name: `TransportMode` is `transport_mode`, unless it says its
+    own. Raises listing the modes for one Varda does not know, and naming both
     when a type would take a table's name or another type's: PostgreSQL
     gives every table a type of its own name, so the DDL would stop at the
     second.
@@ -434,7 +434,8 @@ def enum_types(
     created = (place or analysis.Placement()).tables(
         analysis.creation_order(model)
     )
-    tables = {t.physical for t in created}
+    # Compared without case, as V801 compares tables: DuckDB does.
+    tables = {t.physical.casefold() for t in created}
     out: dict[str, str] = {}
     owners: dict[str, str] = {}
     for table in created:
@@ -442,22 +443,23 @@ def enum_types(
             enum = column.enum
             if enum is None or not enum.codes or enum.name in out:
                 continue
-            name = analysis.physical_name(enum.name)
+            name, key = enum.physical, enum.physical.casefold()
             taken = (
                 f"table {name}"
-                if name in tables
-                else f"the type of {owners[name]}"
-                if name in owners
+                if key in tables
+                else f"the type of {owners[key]}"
+                if key in owners
                 else None
             )
             if taken is not None:
                 msg = (
                     f"{enum.name}: its type would be named {name!r}, which "
-                    f"is already {taken}"
+                    f"is already {taken}; give the code list another "
+                    "physical_name:"
                 )
                 raise GenerationError(msg)
             out[enum.name] = name
-            owners[name] = enum.name
+            owners[key] = enum.name
     return out
 
 

@@ -336,6 +336,11 @@ codes:
   title: {title: Title, type: text}
   means: {title: Meaning, type: meaning, essential: true, help: The term whose kinds the codes are.}
   values: {title: Codes, type: values, level: required, locked: true, essential: true}
+  physical_name:
+    title: Physical name
+    type: text
+    help: "What its type is called in the database, for a type that exists already. Only used with enums: native."
+    read: table-files.md#name-the-type-of-a-code-list
 
 value:
   title: {title: Name, type: text, essential: true}

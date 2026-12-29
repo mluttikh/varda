@@ -360,6 +360,28 @@ A table and its columns need the names they have in the database.
 [`naming:`](table-files.md#name-the-keys) says how your keys are called,
 `--schema` which schema they are in, and `physical_name:` any other name.
 
+If your codes are stored as PostgreSQL enums, generate with `--enums native`, and
+give each type the name it has. For a class `CustomerId`, SQLAlchemy has made
+`customerid`, and varda's own name would be `customer_id`. So write
+[`physical_name: customerid`](table-files.md#name-the-type-of-a-code-list) in the
+code list. This lists the types, and how many columns use each:
+
+```sql
+SELECT n.nspname AS schema, t.typname AS type, count(c.oid) AS columns
+FROM pg_type AS t
+JOIN pg_namespace AS n ON n.oid = t.typnamespace
+LEFT JOIN pg_attribute AS a
+    ON a.atttypid IN (t.oid, t.typarray) AND NOT a.attisdropped
+LEFT JOIN pg_class AS c ON c.oid = a.attrelid AND c.relkind IN ('r', 'p')
+WHERE t.typtype = 'e'
+GROUP BY n.nspname, t.typname
+ORDER BY n.nspname, t.typname;
+```
+
+Do this before `create_all()`: that makes every type it doesn't find, also when
+all the tables are there. A type with 0 columns may be left from such a run.
+`DROP TYPE` removes it, and refuses while something still uses it.
+
 ### Compare them with the database
 
 [Alembic](https://alembic.sqlalchemy.org) says where a generated table differs
@@ -384,6 +406,9 @@ with engine.connect() as connection:
 ```
 
 `remove_table` is a table that you haven't described, or one with another name.
+`modify_type` between two enums with the same codes is a type with another name.
+Correct the name, and don't run that migration: Alembic changes the column, but
+doesn't make the new type.
 Alembic
 [doesn't see everything](https://alembic.sqlalchemy.org/en/latest/autogenerate.html#what-does-autogenerate-detect-and-what-does-it-not-detect):
 compare the primary keys and `CHECK` constraints yourself.
