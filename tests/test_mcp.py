@@ -255,6 +255,29 @@ def test_a_measure_says_whether_it_is_summed(
     assert column(sale, "unit_price")["summing"]
 
 
+def test_a_unit_has_its_code_and_terms(copy: pathlib.Path) -> None:
+    """All that the manifest has, to convert a number with."""
+    settings = copy / "varda.yaml"
+    written = settings.read_text(encoding="utf-8")
+    plain = "{symbol: kg, ucum_code: kg}"
+    assert plain in written
+    full = (
+        "{symbol: kg, ucum_code: kg, exact_mappings: unit:KiloGM, "
+        "has_quantity_kind: quantitykind:Mass}"
+    )
+    settings.write_text(written.replace(plain, full), encoding="utf-8")
+
+    table = tool(mcp.Server(copy), "get_table", table="fct_shipment")
+
+    weight = column(table, "total_gross_weight_kg")
+    assert {k: weight[k] for k in ("unit", "unit_code")} == {
+        "unit": "kg",
+        "unit_code": "kg",
+    }
+    assert weight["unit_is"] == "http://qudt.org/vocab/unit/KiloGM"
+    assert weight["quantity_kind"].endswith("/quantitykind/Mass")
+
+
 def test_a_code_says_what_it_means_and_is_a_kind_of(
     logistics: mcp.Server,
 ) -> None:

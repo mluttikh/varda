@@ -58,6 +58,8 @@ What `get_table` says of a table:
   relationship has
 - each measure's unit, whether it may be **summed**, over what not, and what to
   take instead; or the column that holds the unit of each row
+- the unit's [UCUM code and QUDT term](concepts.md#a-unit-that-programs-can-read),
+  if it has them, so that an assistant can convert with it
 - each **code**, what it stands for, and which other code it is a kind of: a
   Euro pallet is a pallet
 - the ways to roll it up, its example rows, and its page on your website
