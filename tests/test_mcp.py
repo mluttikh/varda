@@ -167,6 +167,33 @@ def test_a_wrong_call_says_how_to_do_it_right(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("aggregate", "said"),
+    [
+        ("last", "take only the rows of its last snapshot date, and sum those"),
+        ("first", "take only the rows of its first snapshot date, and sum"),
+        ("max", "sum over the other dimensions first, then take the highest"),
+        ("average", "first, then take the average of the totals"),
+    ],
+)
+def test_it_says_in_which_order_to_sum(
+    copy: pathlib.Path, aggregate: str, said: str
+) -> None:
+    """Each product's own last value is not what the last day had.
+
+    One that was sold out in June then counts in the stock of December.
+    """
+    path = copy / "tables/warehousing/inventory_snapshot.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert "aggregate: last" in text
+    text = text.replace("aggregate: last", f"aggregate: {aggregate}")
+    path.write_text(text, encoding="utf-8")
+    table = tool(mcp.Server(copy), "get_table", table="InventorySnapshot")
+    told = [c["summing"] for c in table["columns"] if "aggregate" in c]
+    assert told
+    assert all(said in one for one in told)
+
+
 def test_it_names_the_database_the_project_is_for(
     copy: pathlib.Path,
 ) -> None:

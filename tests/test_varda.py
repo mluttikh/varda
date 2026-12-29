@@ -1492,8 +1492,8 @@ def test_the_docs_say_what_a_semi_additive_measure_takes(
     )
     page = generate_docs(model)
     assert (
-        "does not sum across `date_key`, `scenario_key`; take the average"
-        in page
+        "does not sum across `date_key`, `scenario_key`; sum over the other "
+        "dimensions first, then take the average of the totals" in page
     )
 
 
@@ -10648,7 +10648,8 @@ def test_the_comments_say_what_each_column_means(
     )
     assert said["fct_shipment.weight"] == (
         "Close to: gross weight (acmeo:grossWeight). Unit: kg. "
-        "Do not sum across shipper_key; take the last value."
+        "Do not sum across shipper_key; for a period, take only the rows of "
+        "its last DimParty, and sum those over the other dimensions."
     )
     assert said["fct_shipment.temp_c"] == (
         "The temperature the goods were kept at. "

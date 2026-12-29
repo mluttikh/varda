@@ -293,8 +293,8 @@ def _summing(column: Column) -> str:
     over = ", ".join(
         _physical(column, r.name) for r in column.semi_additive_keys
     )
-    chosen = column.semi_additive_aggregate
-    take = f"; take the {chosen.value.lower()} value" if chosen else ""
+    instead = analysis.instead_of_sum(column)
+    take = f"; {instead}" if instead else ""
     return f"Do not sum across {over}{take}."
 
 

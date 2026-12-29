@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**33,637 lines of source**: 23,511 of code, 4,954 of docstrings, 1,426 of
-comment, 3,746 blank. The prose share is deliberate and is house style —
+**33,661 lines of source**: 23,526 of code, 4,959 of docstrings, 1,427 of
+comment, 3,749 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,695 tests in
-24,010 lines.
+checks and the reference page are all made from it. And 1,699 tests in
+24,038 lines.
 
 ### The five seams
 
@@ -281,6 +281,13 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — a semi-additive measure says in which order to sum.** `varda mcp`, the
+site and the comments in the database said "take the last value there". For the capacity at the end of each
+year, Haiku 5.5 then took the last value of each generator, so one that stopped
+in June still counted in December: right 1 time in 10. With "for a period, take
+only the rows of its last month, and sum those over the other dimensions" it
+was right 7 times in 10. *`tests/test_mcp.py`*
 
 **0.10 — a grain is about the member, not its version.** A mart of 809,256 real
 rows had one row per generator per month, with a type-2 generator. A row for the

@@ -3839,7 +3839,7 @@ def test_the_unit_of_a_row_is_said_once(valued: pathlib.Path) -> None:
     change(valued, SHIPMENT, "[shipped_date, currency]", "shipped_date")
     assert not said(valued)
     page = site.build(api.load(valued))["tables/shipment.html"]
-    assert "take the last value there. Add up or compare only rows" in page
+    assert "the other dimensions. Add up or compare only rows" in page
 
 
 def test_a_named_type_has_no_unit_of_a_row(valued: pathlib.Path) -> None:
