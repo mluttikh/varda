@@ -15,7 +15,7 @@ import json
 import pathlib
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -42,6 +42,10 @@ STATIC = pathlib.Path(__file__).parent / "static"
 #: A copy of termloom's design kit: its colours, shared parts and icons.
 #: ``scripts/design_kit.py`` brings a newer one.
 KIT = STATIC / "kit"
+#: The editor's own files, which its page asks for beside the site's.
+EDITS = ("edit.js", "edit.css", "palette.js", "tryout.js", "matrix.js")
+#: With more tables than this the overview shows its groups closed.
+MANY = 40
 
 
 @functools.cache
@@ -277,7 +281,11 @@ class Site:
                 f"By {_e(field.title.lower())}",
             )
         out["assets/site.css"] = styles()
-        for script in (KIT / "theme.js", STATIC / "site.js"):
+        for script in (
+            KIT / "theme.js",
+            STATIC / "matrix.js",
+            STATIC / "site.js",
+        ):
             out[f"assets/{script.name}"] = script.read_text(encoding="utf-8")
         return out
 
@@ -309,6 +317,11 @@ class Site:
         if body.startswith(PAGE):
             # Beside the fact box, so that it starts where the page does.
             body, crumbs = body.replace(PAGE, PAGE + crumbs, 1), ""
+        matrix = (
+            f'<script src="{up}assets/matrix.js"></script>\n'
+            if '<table class="matrix">' in body
+            else ""
+        )
         finds = "terms and tables" if self._terms() else "tables"
         return f"""<!doctype html>
 <html lang="en">
@@ -346,7 +359,7 @@ class Site:
 </div>
 {self._foot()}
 <script src="{up}assets/search.js"></script>
-<script src="{up}assets/site.js"></script>
+{matrix}<script src="{up}assets/site.js"></script>
 </body>
 </html>
 """
@@ -492,14 +505,12 @@ class Site:
         if self.folders:
             lists = _join(self._section(f, found) for f, found in self.folders)
             lists += _join(
-                f"<section><h2>Shared by {_e(name)}</h2>"
-                f"{self._cards(found)}</section>"
+                self._group(f"Shared by {_e(name)}", found)
                 for name, found in self.shared.items()
             )
         else:
             lists = _join(
-                f"<section><h2>{name}{self._ask(name.lower()[:-1])}</h2>"
-                f"{self._cards(found)}</section>"
+                self._group(name, found, ask=self._ask(name.lower()[:-1]))
                 for name, found in self._kinds()
                 if found
             )
@@ -514,13 +525,41 @@ class Site:
 
     def _section(self, folder: Folder, found: list[Table]) -> str:
         """Write one folder of the overview."""
-        name, said = "In no folder", ""
-        if folder.path:
-            at = _folder_page(folder)
-            name = f'<a href="{at}">{_e(folder.title)}</a>'
-            said = folder.description
+        if not folder.path:
+            return self._group("In no folder", found)
+        said = folder.description
         lead = f'<p class="muted">{_e(said)}</p>' if said else ""
-        return f"<section><h2>{name}</h2>{lead}{self._cards(found)}</section>"
+        return self._group(
+            _e(folder.title), found, at=_folder_page(folder), lead=lead
+        )
+
+    def _group(
+        self,
+        name: str,
+        found: Sequence[Table],
+        *,
+        at: str = "",
+        ask: str = "",
+        lead: str = "",
+    ) -> str:
+        """Write some tables under a heading, closed when there are many.
+
+        What opens it holds no link of its own: a click there would both go
+        somewhere and open it.
+        """
+        cards = self._cards(found)
+        if len(self.model.tables) <= MANY:
+            head = f'<a href="{at}">{name}</a>' if at else name
+            return f"<section><h2>{head}{ask}</h2>{lead}{cards}</section>"
+        if at:
+            lead += f'<p><a href="{at}">About this folder</a></p>'
+        elif ask:
+            lead += f'<p class="muted">What this means{ask}</p>'
+        return (
+            f'<details class="group"><summary><h2>{name}</h2>'
+            f'<span class="count">{len(found)}</span></summary>'
+            f"{lead}{cards}</details>"
+        )
 
     def _ask(self, place: str, asked: set[str] | None = None) -> str:
         """Put a question mark beside a word that needs explaining.
@@ -545,7 +584,7 @@ class Site:
     def _cards(self, tables: Iterable[Table], up: str = "") -> str:
         cards = _join(
             f'<li class="card">{self._link(t, up=up)}'
-            f"<p>{_e(' '.join(t.description.split()))}</p>"
+            f"<p>{_e(words.first_sentence(t.description))}</p>"
             f'<ul class="badges"><li>{_chip(t)}</li>'
             f"{self._badges(t, up=up)}</ul></li>"
             for t in tables
@@ -1337,7 +1376,8 @@ can be compared by it; a number says it is used in several roles.</p>
             + "<ul>"
             + _join(
                 f"<li>{self._link(t)} "
-                f'<span class="muted">{_e(_first(t.description))}</span></li>'
+                f'<span class="muted">'
+                f"{_e(words.first_sentence(t.description))}</span></li>"
                 for t in found[value]
             )
             + "</ul></section>"
@@ -1362,7 +1402,7 @@ can be compared by it; a number says it is used in several roles.</p>
                     grade = f" ({term['grade']})" if term["grade"] else ""
                     entry[1].append(where + _e(grade))
                 if element.unbound == UnboundReason.PENDING:
-                    said = _e(_first(_wish(element)))
+                    said = _e(words.first_sentence(_wish(element)))
                     answer = self._answer(answers.get(str(element)))
                     wanted.append(f"<li>{said} <br>{where}{answer}</li>")
         # A code list and its codes mean terms too, wherever a table uses it.
@@ -1437,7 +1477,7 @@ code holds what each one means.</p></div></header>
                     "k": kind,
                     "u": at,
                     "a": " ".join(also),
-                    "d": _first(table.description),
+                    "d": words.first_sentence(table.description),
                 }
             )
             for column in table.columns:
@@ -1451,7 +1491,7 @@ code holds what each one means.</p></div></header>
                         "k": f"in {words.title(table)}",
                         "u": f"{at}#{column.name}",
                         "a": " ".join(also),
-                        "d": _first(column.description),
+                        "d": words.first_sentence(column.description),
                     }
                 )
         out += [
@@ -1460,7 +1500,7 @@ code holds what each one means.</p></div></header>
                 "k": "Code list",
                 "u": f"codes/{slug(e.name)}.html",
                 "a": " ".join([*e.codes, *(v.title or "" for v in e.values)]),
-                "d": _first(e.description),
+                "d": words.first_sentence(e.description),
             }
             for e in self.model.enums
         ]
@@ -1495,7 +1535,9 @@ code holds what each one means.</p></div></header>
                 "a": " ".join(
                     n for n in words.names_of(model, [iri]) if n != name
                 ),
-                "d": _first(digest.text(entity.get("definition"))),
+                "d": words.first_sentence(
+                    digest.text(entity.get("definition"))
+                ),
                 "s": str(entity.get("status") or ""),
                 "w": digest.modules.get(str(entity.get("module")), ""),
             }
@@ -1700,12 +1742,6 @@ def _clip(text: str, most: int = 24) -> str:
 def _wish(element: Table | Column) -> str:
     """Say what a wanted term should mean."""
     return element.wanted or element.description or words.title(element)
-
-
-def _first(text: str) -> str:
-    """Read a text's first sentence."""
-    text = " ".join(text.split())
-    return re.split(r"(?<=[.!?]) ", text)[0] if text else ""
 
 
 def _value(value: Any) -> str:
