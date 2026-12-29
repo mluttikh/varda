@@ -212,7 +212,9 @@ def _add_files(
         ),
     )
     p_duckdb.add_argument(
-        "database", metavar="FILE", help="the database, such as mart.duckdb"
+        "database",
+        metavar="FILE",
+        help="the database, such as warehouse.duckdb",
     )
     p_duckdb.add_argument("--out", required=True, help="a new folder")
     p_duckdb.add_argument("--schema", help="only the tables in this schema")
@@ -415,6 +417,8 @@ def cmd_import(args: argparse.Namespace) -> int:
         if lines:
             print(f"\n{heading}:")
             print("\n".join(f"- {line}" for line in lines))
+    if made.clash:
+        print(f"\nLook out: {made.clash}")
     print(
         f"\nNow run  varda check {out}  for what the tables don't say. It "
         "doesn't ask for\nhierarchies, so add those yourself."

@@ -28,6 +28,23 @@ class Found:
     options: Mapping[str, str] = field(default_factory=dict)
     #: The views, as tables with nothing but columns. The import names them.
     views: list[Table] = field(default_factory=list)
+    #: What the database is called, where a schema can have the same name.
+    database: str = ""
+
+    def clash(self, schema: str) -> str:
+        """Say that a schema and its database have one name, if they do.
+
+        The generated SQL then stops at its first table, and so does a query
+        of anybody's own.
+        """
+        if not schema or self.database.casefold() != schema.casefold():
+            return ""
+        return (
+            f"the database is called {self.database}, from the name of its "
+            f"file, and so is the schema. DuckDB can't tell them apart, and "
+            "refuses the SQL that varda generates. Rename the file, or attach "
+            "it as another name: ATTACH '<file>' AS warehouse; USE warehouse;"
+        )
 
 
 @dataclass(eq=False)

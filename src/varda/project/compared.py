@@ -69,6 +69,8 @@ def compare(model: Model, options: Options, path: str) -> Comparison:
     tables = {t.name.casefold(): t for t in there.tables}
     views = {t.name.casefold(): t for t in there.views}
     out = Comparison()
+    if clash := there.clash(options.schema):
+        out.remarks.append(clash)
     for mine in wanted.tables:
         name = mine.name.casefold()
         table = tables.get(name) or views.get(name)
@@ -105,6 +107,7 @@ def _within(found: Found, schema: str) -> Found:
         [t for t in found.tables if t.schema == schema],
         found.options,
         [t for t in found.views if t.schema == schema],
+        found.database,
     )
 
 
