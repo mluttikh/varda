@@ -432,6 +432,11 @@ keys, or else by the names of their columns:
 - It is a fact if it has the key of another table and nobody has its own. It is
   one too if it has a date in its primary key and amounts in its rows.
 
+Names are compared as words. `ProductKey` is read as `product_key`, and letters
+that a table puts before its columns are left out: `ss_item_sk` in `store_sales`
+leads to `i_item_sk` in `item`. An abbreviation is not always understood, such as
+`addr` for `address`.
+
 The report gives the reason for each. If a table is of the other kind, change the
 first word of its file, and put its columns under the headings of that kind. DuckDB
 also has lists and structs, for which varda has [no type](concepts.md#types). Such
@@ -584,8 +589,19 @@ For the rest, [make the database again](#make-it-again-with-its-rows).
 
 **If your tables change often**, set `constraints: asserted` in `varda.yaml`. The
 database then keeps its primary keys, and has no foreign keys, unique keys or checks.
-Each of these changes is an `ALTER TABLE`, or nothing at all for a code. Run `sql/assertions.sql` after each load, because nothing else finds a
-wrong key. A database that has its keys already loses them by making it again once.
+Each of these changes is an `ALTER TABLE`, or nothing at all for a code. Run
+`sql/assertions.sql` after each load, because nothing else finds a wrong key. A
+database that has its keys already loses them by making it again once.
+
+**If your tables are large**, do the same. DuckDB keeps an index for each key, and
+looks up every row that you load. For the 23.5 million rows of TPC-DS we measured:
+
+| `constraints` | Load | File |
+| --- | --- | --- |
+| `enforced`, the default | 51 seconds | 2.0 GB |
+| `asserted` | 3 seconds | 340 MB |
+
+All 162 queries of `sql/assertions.sql` together then took about a second.
 
 Put the statements of one change between `BEGIN` and `COMMIT`. If one fails, `ROLLBACK`
 undoes the others.

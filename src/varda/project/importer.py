@@ -22,13 +22,13 @@ from . import limits, source
 from .fields import COLUMNS, NAME, WORD
 from .found import ImportFailedError
 from .kinds import (
-    IDENTIFIES,
     NUMBERS,
     Kinds,
     alike,
     called,
-    likely_key,
+    identifies,
     named_kind,
+    plain,
     versions,
     whole,
 )
@@ -135,6 +135,7 @@ class _Importer:
             for t in found
             for c in t.columns.values()
         )
+        self.kinds = Kinds(found)
         self.readings = self._readings(found)
         self.naming: dict[str, str] = {}
 
@@ -176,12 +177,11 @@ class _Importer:
 
     def _readings(self, found: Sequence[Table]) -> list[_Reading]:
         """Say of each table what kind it is, and name it."""
-        kinds = Kinds(found)
         out: list[_Reading] = []
         for table in found:
             kind, start, stem = named_kind(table.name)
             if not kind:
-                kind, why = kinds.of(table)
+                kind, why = self.kinds.of(table)
                 self.out.inferred.append(
                     f"{table.name} is a {kind}, because {why}"
                 )
@@ -209,7 +209,7 @@ class _Importer:
                     "integer; if the source gives it, it is the natural key"
                 )
             return
-        if not key and (likely := likely_key(table)) is not None:
+        if not key and (likely := self.kinds.likely_key(table)) is not None:
             reading.surrogate = likely
             self.out.inferred.append(
                 f"{likely} is the surrogate key, by its name; there is no "
@@ -265,9 +265,9 @@ class _Importer:
 
         Many a warehouse declares no foreign keys.
         """
-        if column.references:
+        if column.references or self.kinds.is_own(column):
             return None
-        name = f"_{column.name.lower()}"
+        name = f"_{plain(column.name)}"
         ends = [
             (len(end), r)
             for r in self.readings
@@ -704,7 +704,7 @@ def _measured(
         and column.name not in reading.codes
         and reading.names[column.name] not in unique | reading.telling
         and column not in reading.table.key
-        and IDENTIFIES.fullmatch(column.name) is None
+        and not identifies(column)
     )
 
 
@@ -758,7 +758,13 @@ def _distinct(name: str, taken: Iterable[str]) -> str:
 
 
 def _role(column: str) -> tuple[str, str]:
-    """Take a reference's name apart: the role, and what is around it."""
+    """Take a reference's name apart: the role, and what is around it.
+
+    ``naming:`` has no words for ``ProductKey``, so that is read as
+    ``product_key``, and the column gets its name in the file.
+    """
+    if not column.isupper() and not column.islower():
+        column = plain(column)
     found = _REFERENCE.fullmatch(column)
     if found is None:
         return column, "{role}"
