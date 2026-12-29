@@ -390,8 +390,8 @@ The command ends with a report:
 | *Changed* | What varda has in another way. `BIGINT` becomes `INTEGER`, for example, and a fact's primary key becomes a unique key |
 | *Left behind* | What a table file has no place for, such as [indexes](#add-indexes), defaults, other `CHECK` constraints, and `info`. Put metadata of your own in [`fields/`](table-files.md#your-own-metadata) |
 
-`varda init my-mart --title "Orders"` then adds the README and the workflow, and
-leaves the files that are there alone.
+In a Git repository, `varda upgrade my-mart --add` then adds the workflow that
+checks each pull request.
 
 This is for once. It never writes into a folder that has something in it, and
 from then on you change the table files. An AI assistant can help to fill in what
