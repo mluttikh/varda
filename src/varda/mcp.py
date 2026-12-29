@@ -367,7 +367,8 @@ class Answers:
         """Describe one column."""
         plain = (
             *("name", "title", "type", "required", "role", "description"),
-            *("unit", "unit_from", "additivity", "not_summed_over"),
+            *("unit", "unit_code", "unit_is", "quantity_kind"),
+            *("unit_from", "additivity", "not_summed_over"),
             "aggregate",
             *("joins", "on", "unbound"),
         )

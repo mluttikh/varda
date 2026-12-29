@@ -69,7 +69,7 @@ table files*, has the reasoning.
 | `project/` | ~13100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**31,929 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
+**31,930 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
 comment, 3,847 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -77,7 +77,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 1,507 tests in
-22,237 lines.
+22,268 lines.
 
 ### The five seams
 
@@ -285,8 +285,8 @@ title. Nothing is counted or tracked.
 
 **0.10 — a unit for programs.** `unit:` could hold a UCUM code and terms of QUDT,
 and the design notes said the manifest carried them. It carried the label. Now
-`bindings.json` has `unit_code`, `unit_is` and `quantity_kind`, and `V713` refuses
-what can't be one. The form kept the code of the old unit when somebody typed
+`bindings.json` and `varda mcp` have `unit_code`, `unit_is` and `quantity_kind`,
+and `V713` refuses what can't be one. The form kept the code of the old unit when somebody typed
 another. `varda bind suggest` leaves a column's own code out of its name, so no
 list has to know `urad`. The label won't do for that: an `order_count` is no order.
 *`tests/test_units.py`*
