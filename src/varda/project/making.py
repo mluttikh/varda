@@ -147,7 +147,8 @@ def _places(root: pathlib.Path, name: str) -> tuple[pathlib.Path, str, str]:
     return top / WORKFLOWS, inside, "" if inside == "." else f"{name}-"
 
 
-def _slug(title: str) -> str:
+def slug(title: str) -> str:
+    """Make a short name from a title."""
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "model"
 
 
@@ -196,7 +197,7 @@ def start(  # noqa: PLR0913 - what varda init asks
     if repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         msg = f"write the repository as owner/name, not {repo}"
         raise MakingError(msg)
-    name = name or _slug(title)
+    name = name or slug(title)
     owner, _, short = repo.lower().partition("/")
     site = f"https://{owner}.github.io/"
     if short != f"{owner}.github.io":  # the repository of the owner's own site

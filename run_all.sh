@@ -66,6 +66,13 @@ for model in tests/fixtures/linkml/*.yaml; do
   "$PY/varda" check "$made" --strict
 done
 
+step "varda import reads the module varda generates"
+for model in retail logistics snowflake; do
+  "$PY/varda" generate "examples/$model" --out "$CONV/$model-tables" >/dev/null
+  PYTHONPATH="$CONV/$model-tables/python" "$PY/varda" import sqlalchemy \
+    mart:metadata --out "$CONV/$model-again" >/dev/null
+done
+
 step "generation is deterministic"
 OUT2=$(mktemp -d)
 trap 'rm -rf "$OUT" "$DIA" "$CONV" "$OUT2"' EXIT

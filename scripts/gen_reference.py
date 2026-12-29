@@ -343,6 +343,7 @@ def cli_page() -> str:
         "bind fix",
         "rules",
         "ext",
+        "import sqlalchemy",
         "convert",
     ):
         tail = cmd.split()
