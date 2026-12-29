@@ -15,7 +15,7 @@ from an older one. You need Python 3.11 or newer; the only dependency is PyYAML.
 ## Start a project
 
 ```console
-$ varda init mart --title "Orders" --description "What customers order, line by line."
+$ varda init mart --title "Orders" --description "What customers order, line by line." --dialect duckdb
 $ cd mart
 ```
 
@@ -27,7 +27,14 @@ name: orders
 title: Orders
 description: What customers order, line by line.
 version: 0.1.0
+options:
+  dialect: duckdb
 ```
+
+`--dialect` says which database the tables are for: `postgres`, `duckdb`,
+`snowflake` or `sqlserver`. Without it the SQL is for PostgreSQL, and [an AI
+assistant](agents.md) that asks is told that nobody has said. You can add it to
+`varda.yaml` later.
 
 It also wrote a README, and a workflow in `.github/` that checks each pull
 request and [publishes the website](publishing.md).
@@ -165,7 +172,7 @@ for, and `varda rules -v` lists every rule with the reasoning behind it.
 ## Generate from it
 
 ```console
-$ varda generate --out out --dialect duckdb
+$ varda generate --out out
 wrote out/bindings.json
 wrote out/docs/model.md
 wrote out/python/mart.py
@@ -212,9 +219,10 @@ an example of one, see
 years of train data into DuckDB. Its `load.py` reads what it needs, such as the
 keys and the code lists, from the table definitions.
 
-`--dialect` says which database the SQL is for: `postgres` (the default),
-`duckdb`, `snowflake` or `sqlserver`. SQL Server, for one, has no `BOOLEAN`,
-and reads `TIMESTAMP` as a counter without a date in it.
+The SQL is for the database that `dialect:` names in `varda.yaml`. With
+`--dialect` you get it for another one, for that run. They differ: SQL Server,
+for one, has no `BOOLEAN`, and reads `TIMESTAMP` as a counter without a date in
+it.
 
 With DuckDB, don't call the file `mart.duckdb`. DuckDB names a database after its
 file, and can't tell the database `mart` from the schema `mart`. Call it

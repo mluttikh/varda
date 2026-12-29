@@ -59,6 +59,10 @@ table holding every column they name.
 tender, every row with one lot has one tender, and it is the one the lot
 itself links to.
 
+**A grain is about the member.** A fact with one row per customer per month
+links to a version of the customer, so its unique key takes the same customer
+twice on two versions. The query goes to the dimension for who it is.
+
 **An amount says what it is in.** Where each row has its own currency, a row
 with an amount and no currency is one nobody can add up.
 
@@ -78,6 +82,7 @@ from .claims import (
     Differs,
     Distance,
     FlaggedIsLatest,
+    OnePerMember,
     PeriodNonEmpty,
     PeriodsDisjoint,
     Reflexive,
@@ -318,6 +323,43 @@ def _disagrees(
     ]
 
 
+def _repeated(
+    claim: OnePerMember, table: Table, place: analysis.Placement
+) -> list[str]:
+    """Render the members that have several rows where one is claimed."""
+    behind = dict(claim.versions)
+    names: list[str] = []
+    joins: list[str] = []
+    for column in claim.key:
+        if column not in behind:
+            names.append(f'"f".{quoted(column.physical)}')
+            continue
+        found = analysis.reference(column)
+        if found is None:  # `claims.fault` has looked
+            msg = f"{column} leads nowhere"
+            raise ClaimError(msg)
+        alias = f"v{len(joins) + 1}"
+        joins.append(
+            f"JOIN {located(place, found.table)} AS {quoted(alias)}\n"
+            f"  ON {quoted(alias)}.{quoted(found.key.physical)} = "
+            f'"f".{quoted(column.physical)}'
+        )
+        names += [
+            f"{quoted(alias)}.{quoted(c.physical)}" for c in behind[column]
+        ]
+    return [
+        f'SELECT {", ".join(names)}, count(*) AS "row_count"',
+        f'FROM {located(place, table)} AS "f"',
+        *joins,
+        *(
+            f"{'WHERE' if i == 0 else '  AND'} {name} IS NOT NULL"
+            for i, name in enumerate(names)
+        ),
+        f"GROUP BY {', '.join(names)}",
+        "HAVING count(*) > 1;",
+    ]
+
+
 def render(  # noqa: C901 — a case for each shape
     claim: Claim,
     schema: str = "mart",
@@ -357,6 +399,8 @@ def render(  # noqa: C901 — a case for each shape
             query = _disagrees(
                 claim, table, place or analysis.Placement(schema)
             )
+        case OnePerMember():
+            query = _repeated(claim, table, place or analysis.Placement(schema))
         case _:
             assert_never(claim)
     by = f" (claimed by {claimant})" if claimant else ""

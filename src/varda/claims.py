@@ -17,8 +17,8 @@ others silently skip.
 Every claim is about one table — the one its ``subject`` belongs to — and
 every column it names is a column of that table. A claim spanning two
 tables is a join, and a join is where a check starts to encode a model of
-its own. :class:`Agrees` is the one exception, and it follows a foreign key
-that the model declares.
+its own. :class:`Agrees` and :class:`OnePerMember` are the exceptions, and they
+follow a foreign key that the model declares.
 
 ``statement`` is the claim as a sentence, the one a violation report
 shows. Varda's own name the columns as the SQL quotes them, so a report can
@@ -187,6 +187,21 @@ class Agrees:
     theirs: Column
 
 
+@dataclass(frozen=True, eq=False)
+class OnePerMember:
+    """Rows are unique by ``key``, whichever version of a member they name.
+
+    ``versions`` are the foreign keys in ``key`` that lead to a version, each
+    with the columns that name the member itself. The keys of two versions
+    differ, so a unique key over them lets one member in twice.
+    """
+
+    subject: TableElement
+    statement: str
+    key: tuple[Column, ...]
+    versions: tuple[tuple[Column, tuple[Column, ...]], ...]
+
+
 #: Every shape a claim may take. A renderer matches on this and ends in
 #: `assert_never`, so a shape added here is a type error until handled.
 Claim = (
@@ -200,10 +215,13 @@ Claim = (
     | Reflexive
     | Distance
     | Agrees
+    | OnePerMember
 )
 
 
-def columns(claim: Claim) -> tuple[Column, ...]:
+def columns(  # noqa: C901 — a case for each shape
+    claim: Claim,
+) -> tuple[Column, ...]:
     """Every column a claim names, in the order its fields name them."""
     match claim:
         case Determines():
@@ -224,6 +242,8 @@ def columns(claim: Claim) -> tuple[Column, ...]:
             named = (claim.start, claim.end, claim.distance)
         case Agrees():
             named = (claim.via, claim.column)
+        case OnePerMember():
+            named = claim.key
         case _:
             assert_never(claim)
     return named
@@ -248,11 +268,25 @@ def fault(claim: Claim, model: Model) -> str | None:
             f"names {stray[0]}, which is not a column of {table.name}; a "
             "claim is about one table"
         )
+    return _astray(claim) or _empty(claim)
+
+
+def _astray(claim: Claim) -> str | None:
+    """Say which column of a second table no foreign key leads to."""
+    sought: list[tuple[Column, tuple[Column, ...]]] = []
     if isinstance(claim, Agrees):
-        found = analysis.reference(claim.via)
-        if found is None or claim.theirs.table is not found.table:
-            return f"names {claim.theirs}, which {claim.via} doesn't lead to"
-    return _empty(claim)
+        sought = [(claim.via, (claim.theirs,))]
+    elif isinstance(claim, OnePerMember):
+        sought = list(claim.versions)
+        for via, _ in sought:
+            if via not in claim.key:
+                return f"looks behind {via}, which is not in its key"
+    for via, theirs in sought:
+        found = analysis.reference(via)
+        for column in theirs:
+            if found is None or column.table is not found.table:
+                return f"names {column}, which {via} doesn't lead to"
+    return None
 
 
 def _empty(claim: Claim) -> str | None:
@@ -266,6 +300,10 @@ def _empty(claim: Claim) -> str | None:
             not claim.key
         ):
             return "has no key"
+        case OnePerMember() if not all(
+            (claim.key, claim.versions, *(m for _, m in claim.versions))
+        ):
+            return "has no key, or no version to look behind"
         case _:
             return None
 
@@ -647,14 +685,51 @@ def _determined(table: Table) -> list[Claim]:
     ]
 
 
+def _one_per_member(table: Table) -> list[Claim]:
+    """Claim a fact's grain holds for the member, and not for each version.
+
+    "One row per customer per month" is about customers. When one is on two
+    versions in a month, both rows pass the unique key and a sum counts them
+    twice. A member goes by its durable key, as that stays when the source
+    changes its number. Not for a bridge: it may list a member's groups again
+    for each version, and then is right to.
+    """
+    grain = table.grain_columns
+    if not table.is_fact:
+        return []
+    versions = []
+    for column in grain:
+        found = analysis.reference(column)
+        if (
+            found is None
+            or found.table.scd != SlowlyChangingType.TYPE_2
+            or found.key.role != ColumnRole.SURROGATE_KEY
+        ):
+            continue
+        member = found.table.durable_keys[:1] or found.table.natural_keys
+        if member:
+            versions.append((column, member))
+    if not versions:
+        return []
+    names = " or ".join(quoted(via.physical) for via, _ in versions)
+    return [
+        OnePerMember(
+            table,
+            f"one row for each {_shown(grain)}, whichever version {names} is",
+            grain,
+            tuple(versions),
+        )
+    ]
+
+
 def implied(model: Model) -> tuple[Claim, ...]:
     """Every claim Varda reads a model as making, table by table.
 
     In creation order of the table each claim is about, so the queries read
     in the order the DDL creates the tables; within a table, its history
-    before what its numbers and links determine, then what its amounts are
-    in, and then its hierarchies. A bridged
-    hierarchy's claims are about its bridge, and sit with the bridge's.
+    before its grain, then what its numbers and links determine, what its
+    amounts are in, and its hierarchies. A bridged hierarchy's claims are
+    about its bridge, and sit with the bridge's.
     """
     tables = analysis.creation_order(model)
     order = {t.name: i for i, t in enumerate(tables)}
@@ -663,6 +738,7 @@ def implied(model: Model) -> tuple[Claim, ...]:
         for table in tables
         for claim in (
             *_history(table),
+            *_one_per_member(table),
             *_determined(table),
             *agreeing(table),
             *_units(table),

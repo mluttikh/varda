@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**33,484 lines of source**: 23,396 of code, 4,929 of docstrings, 1,425 of
-comment, 3,734 blank. The prose share is deliberate and is house style —
+**33,637 lines of source**: 23,511 of code, 4,954 of docstrings, 1,426 of
+comment, 3,746 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,688 tests in
-23,829 lines.
+checks and the reference page are all made from it. And 1,695 tests in
+24,010 lines.
 
 ### The five seams
 
@@ -95,7 +95,7 @@ An extension plugs in at exactly five places. Everything else is internal.
 4. **Claims** — a function from the model to what it claims about its
    data, built from the closed shapes in `varda.claims` and rendered beside
    Varda's own in `sql/expectations.sql`. A claim is about one table of the
-   model being generated from (`Agrees` follows one of its foreign keys), and one that is not stops the run with a
+   model being generated from (`Agrees` and `OnePerMember` follow its foreign keys), and one that is not stops the run with a
    `ClaimError` naming the extension.
 5. **Distribution** — a `varda.extensions` entry point, or a module named under
    `extensions:` in `varda.yaml`.
@@ -281,6 +281,20 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — a grain is about the member, not its version.** A mart of 809,256 real
+rows had one row per generator per month, with a type-2 generator. A row for the
+same generator and month on another version passed the unique key, and nothing
+else noticed. The new claim `OnePerMember` looks behind each version in the
+grain of a fact, by its durable or else its natural key. Not for a bridge, which
+may list a member's groups again for each version.
+*`tests/test_grain_of_versions.py`*
+
+**0.10 — the project says which database it is for.** The tutorial gave
+`--dialect` to `varda generate` only, so `varda mcp` told an assistant that a
+DuckDB mart was PostgreSQL. `varda init --dialect` writes it in `varda.yaml`, and
+without it `varda mcp` says that nobody has said.
+*`tests/test_start.py`, `tests/test_mcp.py`*
 
 **0.10 — a space typed is kept.** When the form was drawn again while somebody
 typed a name, the space at its end was lost: "Country of" became "Countryof".

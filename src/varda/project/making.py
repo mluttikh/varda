@@ -160,6 +160,7 @@ def _settings(  # noqa: PLR0913 - what varda.yaml says
     iri: str,
     site: str,
     repository: str,
+    dialect: str,
 ) -> str:
     said = [f"name: {_yaml(name)}", f"title: {_yaml(title)}"]
     if description:
@@ -174,6 +175,8 @@ def _settings(  # noqa: PLR0913 - what varda.yaml says
         ]
     if repository:
         said += ["generators:", "  bindings:", f"    repository: {repository}"]
+    if dialect:
+        said += ["options:", f"  dialect: {dialect}"]
     return "\n".join(said) + "\n"
 
 
@@ -186,6 +189,7 @@ def start(  # noqa: PLR0913 - what varda init asks
     iri: str = "",
     repo: str = "",
     spec: str = "",
+    dialect: str = "",
 ) -> list[pathlib.Path]:
     """Write a new project; a file that is there already stays as it is."""
     if (root / reader.PROJECT).exists():
@@ -213,6 +217,7 @@ def start(  # noqa: PLR0913 - what varda init asks
             iri=iri,
             site=site if repo else "",
             repository=f"https://github.com/{repo}" if repo else "",
+            dialect=dialect,
         ),
         root / "README.md": readme.replace("__TITLE__", title),
         root / ".gitignore": IGNORED,
