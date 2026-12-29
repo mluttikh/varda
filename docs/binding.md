@@ -782,7 +782,8 @@ Two things in the database don't change when the vocabulary does:
 
 `sql/binding_assertions.sql` finds both. Like `assertions.sql`, each query
 returns nothing when all is well. Run it after a load and after applying the
-comments:
+comments. In DuckDB a table of the model can also be a view, such as one over
+Parquet files:
 
 ```sql
 -- dim_transport_mode: transport_mode_code holds a retired code

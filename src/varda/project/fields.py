@@ -108,6 +108,7 @@ DATATYPES = {
     "time": ("time", "Time"),
     "boolean": ("boolean", "Boolean"),
     "uuid": ("uuid", "UUID"),
+    "json": ("json", "JSON"),
     "float": ("float", "Float"),
     "double": ("double", "Double"),
     "uri": ("uri", "URI"),
@@ -120,6 +121,7 @@ COMES_DOWN_TO = {
     "bigint": "integer",
     "timestamptz": "datetime",
     "uuid": "string",
+    "json": "string",
     "uri": "string",
 }
 

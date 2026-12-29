@@ -55,6 +55,7 @@ TYPES = {
     "timestamptz": "TIMESTAMP WITH TIME ZONE",
     "time": "TIME",
     "uuid": "UUID",
+    "json": "JSON",
     "uri": "VARCHAR",
     "uriorcurie": "VARCHAR",
     "ncname": "VARCHAR",
@@ -137,7 +138,8 @@ DIALECTS: dict[str, Dialect] = {
     ),
     # Also accepts the base table. `UUID` is a real type here as of its
     # general availability, so a key that arrives as one stays 16 bytes
-    # rather than becoming a 36-character string.
+    # rather than becoming a 36-character string. JSON is in a `VARIANT`,
+    # and it has no type called that.
     #
     # Snowflake enforces `NOT NULL` and nothing else: it records a primary,
     # unique or foreign key and never checks it. `RELY` is the difference
@@ -155,6 +157,7 @@ DIALECTS: dict[str, Dialect] = {
     # than a function given its name.
     "snowflake": Dialect(
         "snowflake",
+        types={"json": "VARIANT"},
         unenforced="RELY",
         checks=False,
         next_value="{name}.NEXTVAL",
@@ -173,6 +176,9 @@ DIALECTS: dict[str, Dialect] = {
             "float": "FLOAT",
             "double": "FLOAT",
             "uuid": "UNIQUEIDENTIFIER",
+            # Only SQL Server 2025 has a type for it. This one holds it in
+            # every version, and the JSON functions read it.
+            "json": "NVARCHAR(MAX)",
         },
         # `CREATE SCHEMA` must be the first statement in its batch, so it
         # cannot be guarded by an `IF` directly and goes through `EXEC`.

@@ -172,6 +172,7 @@ STORAGE: dict[str, str] = {
     "timestamptz": "timestamptz",
     "time": "time",
     "uuid": "uuid",
+    "json": "json",
 }
 
 

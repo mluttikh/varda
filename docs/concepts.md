@@ -79,7 +79,7 @@ reference can [say why](table-files.md#when-a-warning-doesnt-hold).
 ### Types
 
 A column has a type: `text(20)`, `integer`, `bigint`, `decimal(18,2)`, `date`,
-`timestamp`, `timestamptz`, `time`, `boolean`, `uuid`, `uri`, `float` or
+`timestamp`, `timestamptz`, `time`, `boolean`, `uuid`, `json`, `uri`, `float` or
 `double`. It can also be a [code list](table-files.md#what-is-in-the-folder), or
 a type of your own from `varda.yaml`:
 
@@ -110,6 +110,14 @@ An `integer` ends at 2,147,483,647, and the database refuses a larger number. A
 `bigint` is for what can pass that, such as bytes, or the key of a source with
 many rows. A `timestamptz` is a moment, the same one in every time zone. A
 `timestamp` is what a clock says, and doesn't say where.
+
+A `json` column keeps what a source sent, to be looked into later. It can't be a
+key, a level or a measure ([`V808`](reference/rules.md#v808)), because the same
+value can be written in many ways. Put a part that people filter or count by in a
+column of its own.
+
+There is no type for a list or a struct. A list, such as the tags of a customer,
+is a [bridge](building-blocks.md#bridge). The parts of a struct are columns.
 
 A decimal measure without digits gets [`V707`](reference/rules.md#v707), because
 the database would choose them for you: DuckDB stores a price of 0.123456 in a

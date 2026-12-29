@@ -20,7 +20,8 @@ applies it, the database still describes the old meaning to every SQL tool
 and agent that reads it. One query per kind of thing, tables and columns,
 compares the catalog with the comments ``comments.sql`` sets, and returns
 each table and column whose comment is missing or different. The catalog is
-the engine's own: ``duckdb_tables()`` and ``duckdb_columns()`` on DuckDB,
+the engine's own: ``duckdb_tables()``, ``duckdb_views()`` and
+``duckdb_columns()`` on DuckDB,
 ``pg_description`` through ``obj_description`` and ``col_description`` on
 PostgreSQL, ``information_schema`` on Snowflake, and the ``MS_Description``
 extended property on SQL Server, compared byte for byte there because its
@@ -283,13 +284,23 @@ def _drift(
 #: is the schema as a literal, rendered by ``literal``, never pasted in —
 #: or, where the run names none, the engine's own current schema.
 CATALOGS: dict[str, tuple[str, str]] = {
+    # A table of the model can be a view, over Parquet files for example:
+    # `COMMENT ON TABLE` takes one here. And another database can be
+    # attached that has the same schema.
     "duckdb": (
         """    SELECT table_name, comment
     FROM duckdb_tables()
-    WHERE schema_name = {schema}""",
+    WHERE database_name = current_database()
+      AND schema_name = {schema}
+    UNION ALL
+    SELECT view_name, comment
+    FROM duckdb_views()
+    WHERE database_name = current_database()
+      AND schema_name = {schema}""",
         """    SELECT table_name, column_name, comment
     FROM duckdb_columns()
-    WHERE schema_name = {schema}""",
+    WHERE database_name = current_database()
+      AND schema_name = {schema}""",
     ),
     "snowflake": (
         """    SELECT table_name, comment
