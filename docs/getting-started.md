@@ -414,7 +414,18 @@ The command ends with a report:
 
 A table made with `CREATE TABLE … AS` declares no keys, as is usual in DuckDB. A
 dimension's key is then found by its name, such as `customer_key`, and so are the
-references to it. `varda check` asks for the natural keys and the grain. DuckDB
+references to it. `varda check` asks for the natural keys and the grain.
+
+Tables without `dim_` or `fct_` in their name are told apart by their foreign
+keys, or else by the names of their columns:
+
+- A table is a dimension if another one has its key, such as `customer_id` for
+  `customers`.
+- It is a fact if it has the key of another table and nobody has its own. It is
+  one too if it has a date in its primary key and amounts in its rows.
+
+The report gives the reason for each. If a table is of the other kind, change the
+first word of its file, and put its columns under the headings of that kind. DuckDB
 also has lists and structs, for which varda has [no type](concepts.md#types). Such
 a column has none in the table file until you choose one, or take it out.
 

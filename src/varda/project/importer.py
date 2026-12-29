@@ -21,6 +21,17 @@ from typing import TYPE_CHECKING, Any
 from . import limits, source
 from .fields import COLUMNS, NAME, WORD
 from .found import ImportFailedError
+from .kinds import (
+    IDENTIFIES,
+    NUMBERS,
+    Kinds,
+    alike,
+    called,
+    likely_key,
+    named_kind,
+    versions,
+    whole,
+)
 from .reader import NAMING, VERSIONED_BY, VERSIONS, link_column, snake
 
 if TYPE_CHECKING:
@@ -45,28 +56,8 @@ class Imported:
     clash: str = ""
 
 
-#: What a table's name says about its kind, before or after its own name.
-_KIND = {
-    "dimension": r"dim(?:ension)?",
-    "fact": r"fct|facts?",
-    "bridge": r"bridge|brg",
-}
 #: How the column of a reference starts and ends, around the role.
 _REFERENCE = re.compile(r"(dim_|fk_)?(.+?)(_key|_id|_sk|_fk)?", re.IGNORECASE)
-#: A number with such a name stands for something, and is not a measure.
-_IDENTIFIES = re.compile(
-    r"(?:.*_)?(?:key|id|sk|fk|code|number|no|nr|year)", re.IGNORECASE
-)
-#: What a version column may be called, and the types it then has.
-_VERSION_NAMES = {
-    "valid_from": r"(?:row_)?(?:valid|effective|start)_(?:from|date|at)",
-    "valid_to": r"(?:row_)?(?:valid|effective|expir\w+|end)_(?:to|date|at)",
-    "is_current": r"(?:is_)?current(?:_flag|_row)?|is_current_row",
-}
-_MOMENTS = ("date", "timestamp", "timestamptz")
-#: The kinds of number, and those that are whole.
-_WHOLE = frozenset({"integer", "bigint"})
-_NUMBERS = _WHOLE | {"decimal", "float", "double"}
 
 
 def project(found: Found, name: str, schema: str | None = None) -> Imported:
@@ -185,18 +176,12 @@ class _Importer:
 
     def _readings(self, found: Sequence[Table]) -> list[_Reading]:
         """Say of each table what kind it is, and name it."""
-        led_to = {
-            reference.target.table
-            for t in found
-            for column in t.columns.values()
-            for reference in column.references
-            if reference.target and reference.target.table is not t
-        }
+        kinds = Kinds(found)
         out: list[_Reading] = []
         for table in found:
-            kind, start, stem = _named_kind(table.name)
+            kind, start, stem = named_kind(table.name)
             if not kind:
-                kind, why = _shaped(table, referenced=table in led_to)
+                kind, why = kinds.of(table)
                 self.out.inferred.append(
                     f"{table.name} is a {kind}, because {why}"
                 )
@@ -209,7 +194,7 @@ class _Importer:
         table = reading.table
         if reading.kind != "dimension":
             return
-        reading.versions = _versions(table)
+        reading.versions = versions(table)
         if reading.versions:
             listed = ", ".join(c.name for c in reading.versions.values())
             self.out.inferred.append(
@@ -218,13 +203,13 @@ class _Importer:
         key = table.key
         if len(key) == 1:
             reading.surrogate = key[0]
-            if not _whole(key[0]):
+            if not whole(key[0]):
                 self.out.inferred.append(
                     f"{key[0]} is the surrogate key, though it is no "
                     "integer; if the source gives it, it is the natural key"
                 )
             return
-        if not key and (likely := _likely_key(reading)) is not None:
+        if not key and (likely := likely_key(table)) is not None:
             reading.surrogate = likely
             self.out.inferred.append(
                 f"{likely} is the surrogate key, by its name; there is no "
@@ -278,23 +263,22 @@ class _Importer:
     def _undeclared(self, column: Column) -> _Reading | None:
         """Follow a name that ends as the key of one dimension does.
 
-        Many a warehouse declares no foreign keys. A key called ``id`` says
-        nothing, so it needs a name of its own.
+        Many a warehouse declares no foreign keys.
         """
         if column.references:
             return None
-        name = column.name.lower()
-        found = [
-            r
+        name = f"_{column.name.lower()}"
+        ends = [
+            (len(end), r)
             for r in self.readings
             if r.surrogate is not None
-            and "_" in _stored(r)
-            and f"_{name}".endswith(f"_{_stored(r).lower()}")
-            and _alike(r.surrogate, column)
             and r.table is not column.table
+            and alike(r.surrogate, column)
+            for end in called(r.surrogate, r.table)
+            if name.endswith(f"_{end}")
         ]
-        longest = max((len(_stored(r)) for r in found), default=0)
-        found = [r for r in found if len(_stored(r)) == longest]
+        longest = max((size for size, _ in ends), default=0)
+        found = [r for size, r in ends if size == longest]
         if len(found) != 1:
             return None
         self.out.inferred.append(
@@ -476,7 +460,7 @@ class _Importer:
             len(key) == 1
             and key[0] not in reading.links
             and key[0] not in reading.codes
-            and (_whole(table.key[0]) or table.key[0].kind == "uuid")
+            and (whole(table.key[0]) or table.key[0].kind == "uuid")
         )
         grain: tuple[str, ...] = ()
         others = dict(unique)
@@ -710,92 +694,17 @@ class _Importer:
 # --- reading a table ------------------------------------------------------
 
 
-def _whole(column: Column) -> bool:
-    """Say whether a column holds whole numbers, however wide."""
-    return column.kind in _WHOLE or (
-        column.kind == "decimal"
-        and column.precision is not None
-        and not column.scale
-    )
-
-
-def _alike(one: Column, other: Column) -> bool:
-    """Say whether two columns can hold the same key, whatever the size."""
-    return one.kind == other.kind or (_whole(one) and _whole(other))
-
-
-def _likely_key(reading: _Reading) -> Column | None:
-    """Find the key of a dimension that declares none, by its name.
-
-    Many a pipeline makes its tables from a query, and those have no keys.
-    An ``_id`` may well be the source's, and is in each version of a row. So
-    it counts only for a number or a uuid, where there are no versions.
-    """
-    named = {c.name.lower(): c for c in reading.table.columns.values()}
-    stems = (reading.base, reading.table.name.lower())
-    for end in ("key", "sk"):
-        for stem in stems:
-            if found := named.get(f"{stem}_{end}"):
-                return found
-    if not reading.versions:
-        for name in (*(f"{stem}_id" for stem in stems), "id"):
-            found = named.get(name)
-            if found and (_whole(found) or found.kind == "uuid"):
-                return found
-    return None
-
-
-def _named_kind(name: str) -> tuple[str, str, str]:
-    """Read a table's kind from its name: the kind, the start, the rest."""
-    for kind, words in _KIND.items():
-        if found := re.fullmatch(rf"((?:{words})_)(.+)", name, re.IGNORECASE):
-            return kind, found[1], found[2]
-        titled = re.fullmatch(rf"((?i:{words}))([A-Z].*)", name)
-        if titled and name[0].isupper() and not name.isupper():
-            return kind, titled[1], titled[2]
-        if found := re.fullmatch(rf"(.+)_(?:{words})", name, re.IGNORECASE):
-            return kind, "", found[1]
-    return "", "", name
-
-
-def _shaped(table: Table, *, referenced: bool) -> tuple[str, str]:
-    """Read a table's kind from its shape, and say why."""
-    links = [c for c in table.columns.values() if c.references]
-    if referenced:
-        return "dimension", "another table references it"
-    if not links:
-        return "dimension", "it references no table"
-    if len(links) == 2 and len(table.columns) <= 3:  # noqa: PLR2004 - a pair
-        return "bridge", "it is little more than two references"
-    return "fact", "it references others and none references it"
-
-
-def _versions(table: Table) -> dict[str, Column]:
-    """Find the version columns, if it has a start and another one."""
-    out: dict[str, Column] = {}
-    for word, pattern in _VERSION_NAMES.items():
-        typed = ("boolean",) if word == "is_current" else _MOMENTS
-        found = [
-            c
-            for c in table.columns.values()
-            if re.fullmatch(pattern, c.name, re.IGNORECASE) and c.kind in typed
-        ]
-        if len(found) == 1:
-            out[word] = found[0]
-    return out if "valid_from" in out and len(out) > 1 else {}
-
-
 def _measured(
     column: Column, reading: _Reading, unique: frozenset[str]
 ) -> bool:
     """Say whether a number can be a measure: it stands for nothing else."""
     return (
-        column.kind in _NUMBERS
+        column.kind in NUMBERS
         and column.name not in reading.links
         and column.name not in reading.codes
         and reading.names[column.name] not in unique | reading.telling
         and column not in reading.table.key
-        and _IDENTIFIES.fullmatch(column.name) is None
+        and IDENTIFIES.fullmatch(column.name) is None
     )
 
 
@@ -808,7 +717,7 @@ def _bounded(reading: _Reading, text: str) -> bool:
     column, found = limits.bounds(reading.table, text)
     if column is None or column is reading.surrogate:
         return False
-    if column.name in reading.links or column.kind not in _NUMBERS:
+    if column.name in reading.links or column.kind not in NUMBERS:
         return False
     mine = reading.bounds.setdefault(column.name, {})
     if set(mine) & set(found):
