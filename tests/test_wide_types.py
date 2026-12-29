@@ -97,6 +97,24 @@ def test_a_reference_has_the_type_of_a_wide_key(root: pathlib.Path) -> None:
     assert (key.range, analysis.storage(key)) == ("bigint", "bigint")
 
 
+@pytest.mark.parametrize("key", ["decimal(20,0)", "text(32)"])
+def test_a_reference_has_the_size_of_its_key_too(
+    root: pathlib.Path, key: str
+) -> None:
+    """DuckDB refuses a `DECIMAL(18,3)` that refers to a `DECIMAL(20,0)`."""
+    file = root / "tables/device.yaml"
+    text = file.read_text(encoding="utf-8")
+    file.write_text(text.replace("bigint", f'"{key}"'), encoding="utf-8")
+    model = api.load(root)
+    with duckdb.connect() as database:
+        database.execute(gen_sql.generate(model, dialect_name="duckdb"))
+    device, event = model.table("Device"), model.table("Event")
+    assert device is not None
+    assert event is not None
+    (one,), (other,) = device.surrogate_keys, event.foreign_keys
+    assert analysis.type_params(one) == analysis.type_params(other) != ()
+
+
 def test_the_module_has_both(
     root: pathlib.Path, tmp_path: pathlib.Path
 ) -> None:

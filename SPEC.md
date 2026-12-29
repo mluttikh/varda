@@ -66,18 +66,18 @@ table files*, has the reasoning.
 | `suggest.py` | ~920 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `mcp.py` | ~810 | `varda mcp`: the tables for AI assistants, over the Model Context Protocol. The three tools (`Answers`), the files read again when they change (`Server`), and the protocol. |
 | `cli.py` | ~880 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
+| `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**32,524 lines of source**: 22,736 of code, 4,801 of docstrings, 1,381 of
-comment, 3,606 blank. The prose share is deliberate and is house style —
+**32,995 lines of source**: 23,069 of code, 4,853 of docstrings, 1,394 of
+comment, 3,679 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,583 tests in
-22,797 lines.
+checks and the reference page are all made from it. And 1,644 tests in
+23,108 lines.
 
 ### The five seams
 
@@ -281,6 +281,15 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — is the database still the model?** `varda compare FILE` says where a
+DuckDB database differs. Its other side is not a list of what DuckDB calls each
+type, but the model's own DDL, run in memory and read from the same catalog, so
+the two can't drift apart. It compares a constraint only where the options ask
+the database to hold it. A type that a table file can't say is a remark: as a
+difference it would stay for good, and hide what is new. It found one thing at
+once: a reference to a `decimal(20,0)` key had lost the size, and DuckDB refused
+it. *`tests/test_compare.py`*
 
 **0.10 — start from a DuckDB database.** `varda import duckdb` reads DuckDB's
 own catalog, as SQLAlchemy's reflection fails on it. The rules of the import are
@@ -1496,17 +1505,15 @@ change that repairs a feature for this user is not a new feature.
 
 #### First: dependable on DuckDB
 
-Importing one works, 64-bit integers and time zones included. The first three
-below were reproduced on 29 December 2026, with DuckDB 2.0.1. The fourth is V22
+Importing one works, and so does comparing one with the model. The first two
+below were reproduced on 29 December 2026, with DuckDB 2.0.1. The third is V22
 in the findings of `dutch-rail-mart`.
 
-1. **Compare a model with a DuckDB database.** The tutorial does it with Alembic,
-   which doesn't know DuckDB.
-2. **The file `mart.duckdb`.** With the default schema `mart`, the generated DDL
+1. **The file `mart.duckdb`.** With the default schema `mart`, the generated DDL
    stops at its first table: the name is ambiguous. Say so, or avoid it.
-3. **Lists, structs and JSON.** The import leaves these columns without a type.
+2. **Lists, structs and JSON.** The import leaves these columns without a type.
    Decide whether a table file can name them, or say that it can't.
-4. **Comments on views.** `binding_assertions.sql` reads tables only, so a fact
+3. **Comments on views.** `binding_assertions.sql` reads tables only, so a fact
    that is a view over Parquet files is not checked.
 
 #### Also during the pause

@@ -20,7 +20,8 @@ from typing import TYPE_CHECKING, Any
 
 from . import __version__, api, bind, gen_sql, linkml, project
 from .ext import ExtensionError, Options, RuleError
-from .project import commands, explain
+from .project import commands, compared, explain
+from .project.found import ImportFailedError
 from .registry import Config, Registry, installed
 from .vocabulary import TARGETS
 
@@ -395,6 +396,50 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# compare
+# ---------------------------------------------------------------------------
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    """Say where a DuckDB database differs from the tables of the model.
+
+    Exits ``1`` on a difference, as ``verify`` does. A table that only the
+    database has is named and is none: a schema may hold more than the mart.
+    """
+    model = _load(args)
+    options = _options(args, model.registry.options)
+    try:
+        found = compared.compare(model, options, args.database)
+    except (ImportFailedError, gen_sql.GenerationError) as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_USAGE
+    broken = len(api.check(model).errors)
+    if broken:
+        print(
+            f"Errors in the table files: {broken}, so this may not be what "
+            "you mean. See varda check.\n"
+        )
+    for table, lines in found.differs.items():
+        print(table)
+        print("\n".join(f"- {line}" for line in lines))
+        print()
+    for heading, lines in (
+        ("No difference, but good to know", found.remarks),
+        ("Only in the database", found.apart),
+    ):
+        if lines:
+            print(f"{heading}:")
+            print("\n".join(f"- {line}" for line in lines))
+            print()
+    several = len(found.differs)
+    if several:
+        print(f"tables that differ from the model: {several}")
+        return EXIT_FAIL
+    print(f"no differences, in tables compared: {found.both}")
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------------------
 # bind
 # ---------------------------------------------------------------------------
 
@@ -523,14 +568,10 @@ def cmd_ext(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
-def _generation_arguments(parser: argparse.ArgumentParser) -> None:
-    """Add the flags ``generate`` and ``verify`` share.
-
-    One definition, so a run ``verify`` compares is the run ``generate``
-    with the same flags would write.
-    """
-    parser.add_argument("model", nargs="?", help=commands.FOLDER)
-    parser.add_argument("--out", default="out", help="output directory")
+def _run_options(
+    parser: argparse.ArgumentParser, *, dialect: bool = True
+) -> None:
+    """Add a flag for each of ``options:`` in ``varda.yaml``."""
     # Each defaults to None, meaning not given: then `options:` in
     # varda.yaml answers, and the default after that. See `_options`.
     run = parser.add_argument_group(
@@ -550,11 +591,12 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
     # an extension shipping its own SQL generator may know names the core
     # does not — argparse refusing them here would make the core's table the
     # limit of everyone's. `gen_sql.dialect` raises, naming what it knows.
-    run.add_argument(
-        "--dialect",
-        metavar="NAME",
-        help=f"which database the DDL is for ({_dialects()})",
-    )
+    if dialect:
+        run.add_argument(
+            "--dialect",
+            metavar="NAME",
+            help=f"which database the DDL is for ({_dialects()})",
+        )
     # Not `choices`, for the reason above: the levels are Varda's vocabulary
     # but the string reaches a generator, and an extension's SQL generator
     # may resolve it against engines the core does not name.
@@ -601,6 +643,17 @@ def _generation_arguments(parser: argparse.ArgumentParser) -> None:
             "database.schema; they are then referred to there, not created"
         ),
     )
+
+
+def _generation_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the flags ``generate`` and ``verify`` share.
+
+    One definition, so a run ``verify`` compares is the run ``generate``
+    with the same flags would write.
+    """
+    parser.add_argument("model", nargs="?", help=commands.FOLDER)
+    parser.add_argument("--out", default="out", help="output directory")
+    _run_options(parser)
     parser.add_argument(
         "--only",
         action="append",
@@ -652,6 +705,26 @@ def _explain_options(sub: argparse._SubParsersAction[Any]) -> None:
         "word", nargs="*", help="the word or the rule; all words without it"
     )
     p_explain.set_defaults(fn=cmd_explain)
+
+
+def _compare_options(sub: argparse._SubParsersAction[Any]) -> None:
+    """Describe ``varda compare``."""
+    p_compare = sub.add_parser(
+        "compare",
+        help="say where a DuckDB database differs from the model",
+        description=(
+            "Compare the tables in a DuckDB database with those that `varda "
+            "generate` would make: columns, types, nulls, and the keys and "
+            "checks that --constraints asks the database to hold. The "
+            "database is opened to read only, and no row of it is read."
+        ),
+    )
+    p_compare.add_argument(
+        "database", metavar="FILE", help="the database, such as mart.duckdb"
+    )
+    p_compare.add_argument("model", nargs="?", help=commands.FOLDER)
+    _run_options(p_compare, dialect=False)
+    p_compare.set_defaults(fn=cmd_compare, dialect=None)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -710,6 +783,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="show how each file that differs would change",
     )
     p_verify.set_defaults(fn=cmd_verify)
+
+    _compare_options(sub)
 
     p_bind = sub.add_parser(
         "bind", help="say what the model means, in a pinned vocabulary"

@@ -80,6 +80,7 @@ for model in retail logistics snowflake; do
   "$PY/python" -c 'import duckdb, pathlib, sys
 duckdb.connect(sys.argv[2]).execute(pathlib.Path(sys.argv[1]).read_text())' \
     "$CONV/$model-duck/sql/mart.sql" "$CONV/$model.duckdb"
+  "$PY/varda" compare "$CONV/$model.duckdb" "examples/$model" >/dev/null
   "$PY/varda" import duckdb "$CONV/$model.duckdb" \
     --out "$CONV/$model-from-duck" >/dev/null
 done
