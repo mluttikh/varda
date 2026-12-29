@@ -1,6 +1,6 @@
 # Varda — implementation specification
 
-**Version 0.9.0 · status: experimental. The format is new and may still
+**Version 0.10.0 · status: experimental. The format is new and may still
 change; 1.0 is where that stops.**
 
 This document is the brief for whoever takes Varda forward. It says what
@@ -300,11 +300,11 @@ AtScale name the date on the link too, to find a version and not to check a stor
 key. *`tests/test_as_of.py`*
 
 **0.10 — a semi-additive measure says in which order to sum.** `varda mcp`, the
-site and the comments in the database said "take the last value there". For the capacity at the end of each
-year, Haiku 5.5 then took the last value of each generator, so one that stopped
-in June still counted in December: right 1 time in 10. With "for a period, take
-only the rows of its last month, and sum those over the other dimensions" it
-was right 7 times in 10. *`tests/test_mcp.py`*
+site and the comments in the database said "take the last value there". For the
+capacity at the end of each year, Haiku 5.5 then took the last value of each
+generator, so one that stopped in June still counted in December: right 1 time in
+10. With "for a period, take only the rows of its last month, and sum those over
+the other dimensions" it was right 7 times in 10. *`tests/test_mcp.py`*
 
 **0.10 — a grain is about the member, not its version.** A mart of 809,256 real
 rows had one row per generator per month, with a type-2 generator. A row for the
