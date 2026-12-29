@@ -476,7 +476,26 @@ class _Builder:
                         "type": "string",
                         "description": "The dimension or column that holds "
                         "the unit of each row, such as currency.",
-                    }
+                    },
+                    "symbol": {
+                        "type": "string",
+                        "description": "What people read, such as kg.",
+                    },
+                    "ucum_code": {
+                        "type": "string",
+                        "description": "The unit's code in UCUM, for "
+                        "programs, such as kg, urad or {each}.",
+                    },
+                    "exact_mappings": {
+                        "type": ["string", "array"],
+                        "description": "The same unit elsewhere, such as "
+                        "unit:KiloGM in QUDT.",
+                    },
+                    "has_quantity_kind": {
+                        "type": "string",
+                        "description": "What it measures, such as "
+                        "quantitykind:Mass in QUDT.",
+                    },
                 },
             },
             "rows": {"type": "array", "items": {"type": "object"}},

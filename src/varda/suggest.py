@@ -341,13 +341,36 @@ def _subject(table: Table) -> tuple[str, ...]:
     return found
 
 
+def _without_unit(column: Column, found: tuple[str, ...]) -> tuple[str, ...]:
+    """Leave out the column's own unit, where its UCUM code ends the name.
+
+    ``speed_km_h`` with the code ``km/h`` is a speed. The label would not do:
+    with the unit *count*, ``order_count`` would be an order. UCUM has such
+    words in braces, as they are no units.
+    """
+    unit = column.unit_of_measure
+    code = unit.ucum_code if unit is not None else None
+    plain = re.sub(r"\{[^}]*\}|[^A-Za-z0-9]", "", code or "").lower()
+    if not re.search("[a-z]", plain):
+        return found
+    for start in range(len(found) - 1, 0, -1):
+        ending = "".join(word for word in found[start:] if word != "per")
+        if ending == plain:
+            rest = found[:start]
+            return rest[:-1] if len(rest) > 1 and rest[-1] == "per" else rest
+    return found
+
+
 def _column_words(column: Column, text: str = "") -> tuple[str, ...]:
     """Read a column's name as words, without a key word or unit at the end.
 
     Or ``text``, another name it goes by.
     """
     found = words(text or column.name)
-    if len(found) > 1 and found[-1] in UNIT_WORDS:
+    measured = _without_unit(column, found)
+    if measured != found:
+        found = measured
+    elif len(found) > 1 and found[-1] in UNIT_WORDS:
         found = found[:-1]
     if (
         column.role == ColumnRole.FOREIGN_KEY

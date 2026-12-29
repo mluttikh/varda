@@ -46,7 +46,7 @@ table files*, has the reasoning.
 | `vocabulary.py` | ~63 | The metadata around a table and a column: what each extension and a project's `fields/` declare. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `output:` that cannot work are refused. |
 | `api.py` | ~480 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~1900 | The 52 `V` rules. The six `P` rules are in `project/checks.py`, which makes the 58 rules there are. |
+| `rules.py` | ~1900 | The 53 `V` rules. The six `P` rules are in `project/checks.py`, which makes the 59 rules there are. |
 | `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~340 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying what the model says to runtime under the `info` contract in `docs/sqlalchemy-info.md`. |
@@ -69,7 +69,7 @@ table files*, has the reasoning.
 | `project/` | ~13100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**31,833 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
+**31,929 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
 comment, 3,847 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -77,7 +77,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 1,507 tests in
-22,072 lines.
+22,237 lines.
 
 ### The five seams
 
@@ -282,6 +282,14 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — a unit for programs.** `unit:` could hold a UCUM code and terms of QUDT,
+and the design notes said the manifest carried them. It carried the label. Now
+`bindings.json` has `unit_code`, `unit_is` and `quantity_kind`, and `V713` refuses
+what can't be one. The form kept the code of the old unit when somebody typed
+another. `varda bind suggest` leaves a column's own code out of its name, so no
+list has to know `urad`. The label won't do for that: an `order_count` is no order.
+*`tests/test_units.py`*
 
 **0.10 — start from the tables there are.** `varda import sqlalchemy` writes
 table files from a SQLAlchemy `MetaData`, once. It copies what the tables say and

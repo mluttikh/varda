@@ -303,6 +303,7 @@ def _column(
         "about": _about(model, column.mappings),
         "codes": column.enum.name if column.enum else None,
         "unit": column.unit,
+        **_unit(model, column),
         "unit_from": (
             _physical(column.table, column.unit_from.name)
             if column.unit_from
@@ -322,6 +323,18 @@ def _column(
             else None
         ),
         "unbound": _reason(column.unbound),
+    }
+
+
+def _unit(model: Model, column: Column) -> dict[str, str | None]:
+    """Give a unit's code and terms: a label is for people, not to join on."""
+    unit = column.unit_of_measure
+    if unit is None:
+        return {}
+    return {
+        "unit_code": unit.ucum_code,
+        "unit_is": _iri(model, next(iter(unit.exact_mappings), None)),
+        "quantity_kind": _iri(model, unit.has_quantity_kind),
     }
 
 

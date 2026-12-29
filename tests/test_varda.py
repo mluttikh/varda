@@ -10507,6 +10507,7 @@ def test_the_manifest_says_what_each_column_means(
         "role": "measure",
         "about": [{"iri": f"{ONT}grossWeight", "match": "close"}],
         "unit": "kg",
+        "unit_code": "kg",
         "additivity": "semi_additive",
         "not_summed_over": ["shipper_key"],
         "aggregate": "last",

@@ -458,9 +458,9 @@ changes when a measure is euros rather than kilograms: the grain, the join
 paths and the additivity are the same either way.
 
 So `unit: EUR` is enough, and Varda does not check that it exists. A project
-that wants more can be as precise as it needs, with a UCUM code or a QUDT term,
-as in `unit: {symbol: kg, ucum_code: kg}`. The generators use the label, and the
-manifest carries the rest.
+that wants more can be as precise as it needs, with
+[a UCUM code or a QUDT term](concepts.md#a-unit-that-programs-can-read). The
+generators use the label, and `bindings.json` carries the rest.
 
 Varda does recommend one on every measure: two measures in different currencies
 add up cleanly and wrongly.
