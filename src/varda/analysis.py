@@ -173,6 +173,7 @@ STORAGE: dict[str, str] = {
     "time": "time",
     "uuid": "uuid",
     "json": "json",
+    "variant": "variant",
 }
 
 

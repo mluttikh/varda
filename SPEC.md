@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**33,095 lines of source**: 23,141 of code, 4,867 of docstrings, 1,405 of
-comment, 3,682 blank. The prose share is deliberate and is house style —
+**33,214 lines of source**: 23,222 of code, 4,878 of docstrings, 1,417 of
+comment, 3,697 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,663 tests in
-23,333 lines.
+checks and the reference page are all made from it. And 1,672 tests in
+23,518 lines.
 
 ### The five seams
 
@@ -281,6 +281,12 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — `variant`, for JSON that is queried.** DuckDB stores a `VARIANT` in
+parts: one sum over 2 million documents took 0.005 seconds, and 0.12 over `JSON`.
+It is a type of its own, as `->>` doesn't work on it, and a JSON text put in one
+stays a text without an error. `assertions.sql` finds those. A `JSONB` is imported
+as one. *`tests/test_variant.py`*
 
 **0.10 — a view's comments are looked at.** `binding_assertions.sql` read
 DuckDB's tables only, so a fact that is a view over Parquet files was without its

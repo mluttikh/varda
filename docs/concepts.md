@@ -79,8 +79,8 @@ reference can [say why](table-files.md#when-a-warning-doesnt-hold).
 ### Types
 
 A column has a type: `text(20)`, `integer`, `bigint`, `decimal(18,2)`, `date`,
-`timestamp`, `timestamptz`, `time`, `boolean`, `uuid`, `json`, `uri`, `float` or
-`double`. It can also be a [code list](table-files.md#what-is-in-the-folder), or
+`timestamp`, `timestamptz`, `time`, `boolean`, `uuid`, `json`, `variant`, `uri`,
+`float` or `double`. It can also be a [code list](table-files.md#what-is-in-the-folder), or
 a type of your own from `varda.yaml`:
 
 ```yaml
@@ -111,10 +111,24 @@ An `integer` ends at 2,147,483,647, and the database refuses a larger number. A
 many rows. A `timestamptz` is a moment, the same one in every time zone. A
 `timestamp` is what a clock says, and doesn't say where.
 
-A `json` column keeps what a source sent, to be looked into later. It can't be a
-key, a level or a measure ([`V808`](reference/rules.md#v808)), because the same
-value can be written in many ways. Put a part that people filter or count by in a
-column of its own.
+A `json` column keeps what a source sent, as the text it was. A `variant` holds
+the same in parts, so a query reads only the parts that it asks for. In DuckDB
+that is much faster: a sum over one part of 2 million documents took 0.005
+seconds instead of 0.12. Use a `variant` for what people query, and `json` to keep
+the text or where a program needs `JSON`.
+
+A `variant` is a `VARIANT` in DuckDB and Snowflake, and a `JSONB` in PostgreSQL.
+SQL Server has none, and keeps the text. In DuckDB:
+
+- It needs DuckDB 1.5 or later, and a file in the storage format of 1.5. A file
+  from an older version doesn't take one. In DuckDB 1.5 a new file doesn't either,
+  unless you make it with `ATTACH 'mart.duckdb' (STORAGE_VERSION 'v1.5.0')`.
+- Load JSON text with `payload::JSON::VARIANT`. DuckDB takes the text itself too,
+  but stores it as one long string. A query in `assertions.sql` finds that.
+- Read a part with `payload.kind`. The `->>` of `JSON` gives an error.
+
+Neither can be a key, a level or a measure ([`V808`](reference/rules.md#v808)). Put
+a part that people filter or count by in a column of its own.
 
 There is no type for a list or a struct. A list, such as the tags of a customer,
 is a [bridge](building-blocks.md#bridge). The parts of a struct are columns.

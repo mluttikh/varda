@@ -109,6 +109,7 @@ DATATYPES = {
     "boolean": ("boolean", "Boolean"),
     "uuid": ("uuid", "UUID"),
     "json": ("json", "JSON"),
+    "variant": ("variant", "Variant"),
     "float": ("float", "Float"),
     "double": ("double", "Double"),
     "uri": ("uri", "URI"),
@@ -122,6 +123,7 @@ COMES_DOWN_TO = {
     "timestamptz": "datetime",
     "uuid": "string",
     "json": "string",
+    "variant": "string",
     "uri": "string",
 }
 

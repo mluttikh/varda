@@ -79,6 +79,7 @@ import sqlglot
 import yaml
 from sqlalchemy.dialects import mssql as sa_mssql
 from sqlalchemy.dialects import postgresql as sa_postgresql
+from sqlalchemy.ext.compiler import compiles as sa_compiles
 from sqlalchemy.schema import CreateSequence, CreateTable
 from sqlglot import expressions as sqlglot_exp
 
@@ -3714,7 +3715,14 @@ TYPE_ALIASES = {
 
 #: Where Varda means another type than sqlglot. SQL Server has `JSON` from
 #: 2025 on only, and the text holds it in every version.
-NOT_SQLGLOTS = {("sqlserver", "json"): "NVARCHAR(MAX)"}
+NOT_SQLGLOTS = {
+    ("sqlserver", "json"): "NVARCHAR(MAX)",
+    ("sqlserver", "variant"): "NVARCHAR(MAX)",
+    # sqlglot reads a `JSONB` as the `JSON` of these two. A `VARIANT` is the
+    # one that is stored in parts, as a `JSONB` is.
+    ("duckdb", "variant"): "VARIANT",
+    ("snowflake", "variant"): "VARIANT",
+}
 
 
 def _sqlglot_type(base: str, write: str) -> str:
@@ -6107,6 +6115,7 @@ KNOWN_TYPE_DIVERGENCE = {
     ("sqlserver", "ncname"): "VARCHAR(max)",
     # One type, in another case.
     ("sqlserver", "json"): "NVARCHAR(max)",
+    ("sqlserver", "variant"): "NVARCHAR(max)",
 }
 
 
@@ -6125,11 +6134,13 @@ def test_every_range_renders_what_it_is_expected_to(dialect_name: str) -> None:
     """
     sql = gen_sql.dialect(dialect_name)
     compiler = {"postgres": sa_postgresql, "sqlserver": sa_mssql}[dialect_name]
+    names: dict[str, Any] = {"sa": sa, "compiles": sa_compiles}
+    exec(gen_sqlalchemy.VARIANT, names)  # noqa: S102 - varda's own text
     for rng in gen_sql.TYPES:
         named = gen_sqlalchemy.TYPES[rng]
         built = eval(  # noqa: S307 - the table's own values, no input
             named if named.endswith(")") else f"{named}()",
-            {"sa": sa},
+            names,
         )
         rendered = built.compile(dialect=_sa_dialect(compiler))
         rendered = rendered.replace(" WITHOUT TIME ZONE", "")

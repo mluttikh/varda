@@ -56,6 +56,7 @@ TYPES = {
     "time": "TIME",
     "uuid": "UUID",
     "json": "JSON",
+    "variant": "JSONB",
     "uri": "VARCHAR",
     "uriorcurie": "VARCHAR",
     "ncname": "VARCHAR",
@@ -119,6 +120,9 @@ class Dialect:
     #: takes a longer one all the same. Empty where the type holds what it
     #: says, and `assertions.sql` has nothing to add.
     text_length: str = ""
+    #: Whether a `variant`, given as `{name}`, holds JSON as one long text.
+    #: Empty where the engine reads a text that is put in such a column.
+    unread_json: str = ""
 
     def type_of(self, rng: str) -> str | None:
         """Give this dialect's name for a range, or ``None`` if it has none."""
@@ -130,11 +134,19 @@ DIALECTS: dict[str, Dialect] = {
     # because "the default" and "PostgreSQL" being the same string is the
     # claim being made and a reader should be able to see it.
     "postgres": Dialect("postgres", native_enums=True),
-    # Accepts every spelling in the base table, `DOUBLE PRECISION` and `UUID`
-    # included, and is the engine the test suite executes against. It reads
-    # the length of a `VARCHAR` and forgets it: every text is stored whole.
+    # Accepts every spelling in the base table but `JSONB`, `DOUBLE PRECISION`
+    # and `UUID` included, and is the engine the test suite executes against.
+    # It reads the length of a `VARCHAR` and forgets it: every text is stored
+    # whole.
     "duckdb": Dialect(
-        "duckdb", native_enums=True, text_length="length({name})"
+        "duckdb",
+        types={"variant": "VARIANT"},
+        native_enums=True,
+        text_length="length({name})",
+        unread_json=(
+            "variant_typeof({name}) = 'VARCHAR'\n"
+            "  AND left(ltrim(CAST({name} AS VARCHAR)), 1) IN ('{{', '[')"
+        ),
     ),
     # Also accepts the base table. `UUID` is a real type here as of its
     # general availability, so a key that arrives as one stays 16 bytes
@@ -157,7 +169,7 @@ DIALECTS: dict[str, Dialect] = {
     # than a function given its name.
     "snowflake": Dialect(
         "snowflake",
-        types={"json": "VARIANT"},
+        types={"json": "VARIANT", "variant": "VARIANT"},
         unenforced="RELY",
         checks=False,
         next_value="{name}.NEXTVAL",
@@ -179,6 +191,7 @@ DIALECTS: dict[str, Dialect] = {
             # Only SQL Server 2025 has a type for it. This one holds it in
             # every version, and the JSON functions read it.
             "json": "NVARCHAR(MAX)",
+            "variant": "NVARCHAR(MAX)",
         },
         # `CREATE SCHEMA` must be the first statement in its batch, so it
         # cannot be guarded by an `IF` directly and goes through `EXEC`.
