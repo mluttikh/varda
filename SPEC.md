@@ -282,6 +282,10 @@ title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
 
+**0.10 — a space typed is kept.** When the form was drawn again while somebody
+typed a name, the space at its end was lost: "Country of" became "Countryof".
+The field now keeps what is typed, and the place in it. *`scripts/web_check.py`*
+
 **0.10 — an overview of hundreds of tables.** With 380 tables the first page of
 the site was 129 screens high, and that of the editor much the same. With more
 than 40 tables each group is now closed at first, and a list shows only the

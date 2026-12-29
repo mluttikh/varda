@@ -199,7 +199,14 @@ def visit(browser: str, home: str, address: str, shots: str | None) -> str:
         first = open_editor()
         shot("open")
         page.get_by_role("button", name="Add an attribute").click()
-        page.keyboard.type(NAME)
+        # Drawn again just after a space, which was lost.
+        first_word, rest = NAME.split(" ", 1)
+        page.keyboard.type(f"{first_word} ")
+        page.evaluate(
+            "document.activeElement.dispatchEvent(new Event('change'))"
+        )
+        page.wait_for_timeout(200)
+        page.keyboard.type(rest)
         page.locator("#save").click()
         expect(page.locator("#changes")).to_contain_text("1")
         page.close()

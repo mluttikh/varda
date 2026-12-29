@@ -1479,6 +1479,15 @@
       h("dl", { class: "levels" }, Object.entries(P.levels).map(([l, said]) => [h("dt", {}, l), h("dd", {}, said)]))),
     asks(S.data, P.asked.declared, "Default")];
 
+  // Somebody may be typing when the form is drawn again. What the file gets
+  // has no space at the end, but they are only between two words.
+  const retype = (from, to) => {
+    const bare = (text) => text.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
+    if (!from.matches("input, textarea") || from.type !== to.type || bare(from.value) !== bare(to.value)) return;
+    if (to.value !== from.value) to.value = from.value;
+    if (from.selectionStart !== null) to.setSelectionRange(from.selectionStart, from.selectionEnd);
+  };
+
   const draw = () => {
     const scroll = window.scrollY;
     // The same place in the same field, as other fields may come and go. An
@@ -1503,7 +1512,9 @@
     else view.replaceChildren(h("div", { class: "split" }, form, pane()));
     if (focus >= 0) {
       const again = form.querySelector(`[data-path="${CSS.escape(at.dataset.path)}"]`);
-      (row ? again?.querySelectorAll(".entry")[nth] : again)?.querySelectorAll(CONTROLS)[focus]?.focus({ preventScroll: true });
+      const next = (row ? again?.querySelectorAll(".entry")[nth] : again)?.querySelectorAll(CONTROLS)[focus];
+      next?.focus({ preventScroll: true });
+      if (next) retype(active, next);
     }
     window.scrollTo(0, scroll);
     paint();
