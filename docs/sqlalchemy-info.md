@@ -65,6 +65,7 @@ across, and what it joins. It is for people and agents to read. A program reads
 | `scd` | How the dimension keeps history, `"TYPE_0"`, `"TYPE_1"` or `"TYPE_2"` | The dimension has an `scd_type` |
 | `fact_type` | The kind of fact table, `"TRANSACTION"`, `"PERIODIC_SNAPSHOT"`, `"ACCUMULATING_SNAPSHOT"` or `"FACTLESS"` | The fact has a `fact_type` |
 | `hierarchies` | The drill paths, as a list of mappings; see [Hierarchies](#hierarchies) | The dimension has `hierarchies` |
+| `means` | What each row is or is about, as whole IRIs; see [Meaning](#meaning) | The table has a `means` with a term |
 | `extensions` | Your own metadata, and that of each extension; see [Your own metadata](#your-own-metadata) | The table has a value for it |
 
 ## On a column
@@ -88,6 +89,8 @@ across, and what it joins. It is for people and agents to read. A program reads
 | `minimum_value` | The lowest value the column may hold, a number | A number column, or its type, has a `minimum` |
 | `maximum_value` | The highest value the column may hold, a number | A number column, or its type, has a `maximum` |
 | `codes` | The module's enum class holding the column's codes, by name, such as `"TransportMode"` | The column's type is a code list |
+| `codes_mean` | The IRI of the term that the codes are kinds of | The column's type is a code list with a `means` |
+| `means` | What the column holds, as whole IRIs; see [Meaning](#meaning) | The column has a `means` with a term |
 | `extensions` | Your own metadata, and that of each extension; see [Your own metadata](#your-own-metadata) | The column has a value for it |
 
 Without a `ForeignKey`, which `asserted` and `none` do not declare,
@@ -136,6 +139,41 @@ mart.CONTRACT_KIND_FROM_SOURCE["public-works"]  # ContractKind.PUBLIC_WORKS
 What it gives is the code itself, ready to insert. A text that isn't listed
 raises a `KeyError`. In pandas, `.map()` with the dictionary makes it `NaN`
 instead, so look for those before you load.
+
+## Meaning
+
+`means` has the terms of the vocabulary, by how close each one is:
+
+```python
+shipment.info["means"]
+# {"is": "https://example.org/acme/def/ontology/Shipment"}
+shipment.c["total_gross_weight_kg"].info["means"]
+# {"close": ["https://example.org/acme/def/ontology/grossWeight"]}
+```
+
+| Key | Value |
+|---|---|
+| `is` | The class each row is, or the property or relation the column holds: one IRI |
+| `exact`, `close`, `related`, `narrow`, `broad` | Terms that say the same, almost the same, and so on: always a list |
+
+A term that is a concept, and not a class or a property, is under `exact`, also
+when the table file only says `means: acme:shipping-unit`.
+[`bindings.json`](binding.md#publish-what-the-model-means) makes the same
+difference.
+
+A column with a code list often has its meaning there, so read `codes_mean` as
+well. What each code means is in a dictionary beside the class, with only the
+codes that have a meaning:
+
+```python
+mode = shipment.c["mode"]
+mode.info["codes_mean"]  # "https://example.org/acme/def/transport-mode"
+mart.TRANSPORT_MODE_MEANS["SEA"]
+# "https://example.org/acme/def/sea-transport"
+```
+
+The names and definitions of the terms are in [the comment](#the-comment) and in
+`bindings.json`. A `means` that only says `wanted` or `nothing` isn't here.
 
 ## Hierarchies
 

@@ -131,6 +131,7 @@ TABLE_INFO = (
     "scd",
     "fact_type",
     "hierarchies",
+    "means",
     "extensions",
 )
 
@@ -153,6 +154,8 @@ COLUMN_INFO = (
     "minimum_value",
     "maximum_value",
     "codes",
+    "codes_mean",
+    "means",
     "extensions",
 )
 
@@ -171,9 +174,12 @@ def _column_info(column: Column, run: _Run) -> list[tuple[str, object]]:
     ``codes`` names the module's enum class holding the column's codes, by
     the variable it is bound to, which is the code list's name
     wherever Python takes that: the way to it under `--enums check`, where
-    the column is typed as text.
+    the column is typed as text. ``codes_mean`` is what those codes are kinds
+    of. A column often means something only through its list, and would look
+    as if it meant nothing without it.
     """
     found = analysis.reference(column)
+    model, enum = run.model, column.enum
     values: dict[str, object] = {
         "role": column.role,
         "references": _name(column.references),
@@ -199,10 +205,34 @@ def _column_info(column: Column, run: _Run) -> list[tuple[str, object]]:
         "unit_from": analysis.physical(column.unit_from),
         "minimum_value": _plain(analysis.bounds(column)[0]),
         "maximum_value": _plain(analysis.bounds(column)[1]),
-        "codes": run.classes.get(column.enum.name) if column.enum else None,
+        "codes": run.classes.get(enum.name) if enum else None,
+        "codes_mean": _iri(model, enum.uri) if enum and enum.uri else None,
+        "means": _means(model, column),
         "extensions": _extensions(column, "column", run.vocabulary),
     }
     return [(key, values[key]) for key in COLUMN_INFO]
+
+
+def _iri(model: Model, written: str) -> str:
+    """Write an IRI in full, as the module has no prefixes to read it with."""
+    return model.expand(written) or written
+
+
+def _means(model: Model, element: Table | Column) -> dict[str, object]:
+    """Say what a table or column means, by how closely, as whole IRIs.
+
+    The term it is, and a list for each grade, by the words of ``means:``. No
+    name or definition: they are in the comment, and change with the
+    vocabulary's releases, where an IRI stays.
+    """
+    out: dict[str, object] = {}
+    if element.uri:
+        out["is"] = _iri(model, element.uri)
+    for grade, written in element.mappings.items():
+        terms = out.setdefault(grade, [])
+        assert isinstance(terms, list)  # noqa: S101
+        terms.append(_iri(model, written))
+    return out
 
 
 def _name(ref: object) -> str | None:
@@ -525,6 +555,7 @@ WITHOUT_NATIVE_ENUMS = "without_native_enums"
 class _Run:
     """What every table is rendered against, decided once for the module."""
 
+    model: Model
     rule: Enforcement
     vocabulary: Vocabulary
     #: Each surrogate key's sequence, as its name and its variable.
@@ -726,6 +757,7 @@ def _table(table: Table, variable: str, run: _Run) -> str:
         "scd": table.scd,
         "fact_type": table.fact_type,
         "hierarchies": _hierarchies(table),
+        "means": _means(run.model, table),
         "extensions": _extensions(table, "table", run.vocabulary),
     }
     info = _mapping([(key, values[key]) for key in TABLE_INFO], 4)
@@ -789,7 +821,14 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
     sequenced = _bind(list(names.values()), taken)
     native = [e.name for e in lists if e.name in types]
     typed = _bind([types[n] for n in native], taken)
+    # Bound last, so that a code given a meaning renames nothing else.
+    meant = [e for e in lists if any(v.meaning for v in e.values)]
+    meanings = _bind(
+        [f"{analysis.physical_name(e.name).upper()}_MEANS" for e in meant],
+        taken,
+    )
     run = _Run(
+        model=model,
         rule=rule,
         vocabulary=model.vocabulary,
         drawn={
@@ -814,6 +853,10 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
     blocks += [
         _from_source(e, run.classes[e.name], v)
         for e, v in zip(read, lookups, strict=True)
+    ]
+    blocks += [
+        _code_meanings(model, e, run.classes[e.name], v)
+        for e, v in zip(meant, meanings, strict=True)
     ]
     blocks += [
         _enum_type(types[e.name], run.typed[e.name], c)
@@ -950,6 +993,23 @@ def _from_source(enum: Enumeration, cls: str, variable: str) -> str:
         for value in enum.values
         for said in value.source_values
     ]
+    return "\n".join([*lines, "}"])
+
+
+def _code_meanings(
+    model: Model, enum: Enumeration, cls: str, variable: str
+) -> str:
+    """Render the term each code means, for the codes that mean one.
+
+    By member, and so by code too: a member of a `StrEnum` is its text.
+    """
+    names = {code: name for name, code in _members(enum.codes)}
+    lines = [f"{variable}: dict[str, str] = {{"]
+    for value in enum.values:
+        if value.meaning:
+            head = f"    {cls}.{names[value.text]}: "
+            iri = _string(_iri(model, value.meaning), len(head), 4)
+            lines.append(f"{head}{iri},")
     return "\n".join([*lines, "}"])
 
 
