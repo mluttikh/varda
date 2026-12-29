@@ -57,6 +57,31 @@ CORS = {
     "Access-Control-Allow-Headers": "*, Authorization",
     "Access-Control-Allow-Methods": "*",
 }
+# Keeps back what changed, from ``hold()`` until ``release()``.
+SLOW = """(() => {
+  let made;
+  let held = false;
+  let waiting = [];
+  window.hold = () => { held = true; };
+  window.release = () => {
+    held = false;
+    waiting.splice(0).forEach((go) => go());
+  };
+  Object.defineProperty(window, "vardaWeb", {
+    get: () => made,
+    set: (web) => {
+      const ask = web.ask;
+      web.ask = async (path, body) => {
+        const said = await ask(path, body);
+        if (held && path === "/api/changes") {
+          await new Promise((go) => waiting.push(go));
+        }
+        return said;
+      };
+      made = web;
+    },
+  });
+})()"""
 
 
 def git(folder: pathlib.Path, *args: str) -> None:
@@ -250,7 +275,7 @@ class Maintainer:
             content_type="text/html",
         )
 
-    def computer(self) -> Page:
+    def computer(self, script: str = "") -> Page:
         """Open the editor in a browser that knows nothing yet."""
         context = self.browser.new_context(
             viewport={"width": 1280, "height": 900}
@@ -258,6 +283,8 @@ class Maintainer:
         context.set_default_timeout(WAIT)
         context.route("https://api.github.com/**", self.answer)
         context.route(f"{SERVICE}/**", self.serve)
+        if script:
+            context.add_init_script(script)
         page = context.new_page()
         page.on("pageerror", lambda e: self.wrong.append(str(e)))
         page.on("console", self.hear)
@@ -312,6 +339,21 @@ class Maintainer:
     def has(self, ref: str, text: str) -> bool:
         """Say whether the carrier is described so on GitHub."""
         return text in self.github.files(ref)[INSIDE + CARRIER]
+
+    def presses(self, _: Page) -> None:
+        """Press a button while the list it is in gets another change."""
+        page = self.computer(SLOW)
+        page.evaluate("hold()")
+        self.describe(page, "Written before the press.")
+        self.sees(page, "#status", "Saved in this browser")
+        page.locator("#changes").click()
+        page.get_by_role("button", name="Sign in to GitHub").hover()
+        page.mouse.down()
+        page.evaluate("release()")
+        page.wait_for_timeout(300)
+        page.mouse.up()
+        self.sees(page, "#dialog-title", "Sign in to GitHub")
+        page.context.close()
 
     def drafts(self, page: Page) -> None:
         """Sign in: what was changed before goes to a branch."""
@@ -462,6 +504,7 @@ def maintain(browser: str, home: str, address: str, shots: str | None) -> str:
         somebody = Maintainer(started, pathlib.Path(home), address, where)
         page = somebody.computer()
         for step in (
+            somebody.presses,
             somebody.drafts,
             somebody.renames,
             somebody.meets,

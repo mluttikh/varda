@@ -675,6 +675,22 @@ def _bind(names: list[str], bound: set[str]) -> list[str]:
     return [out[i] for i in range(len(names))]
 
 
+def _unique(names: list[str]) -> str:
+    """Render one ``sa.UniqueConstraint``, broken where `ruff format` would.
+
+    On one line, with the names on a line of their own, or one name a line.
+    """
+    quoted = [_quote(name) for name in names]
+    listed = ", ".join(quoted)
+    flat = f"    sa.UniqueConstraint({listed}),"
+    if len(flat) <= LINE_LIMIT:
+        return flat
+    inner = [f"        {listed}"]
+    if len(inner[0]) > LINE_LIMIT:
+        inner = [f"        {name}," for name in quoted]
+    return "\n".join(["    sa.UniqueConstraint(", *inner, "    ),"])
+
+
 def _table(table: Table, variable: str, run: _Run) -> str:
     """Render one ``sa.Table``, bound to ``variable``.
 
@@ -703,8 +719,7 @@ def _table(table: Table, variable: str, run: _Run) -> str:
     claims = analysis.unique_claims(table)
     if rule.unique:
         for claim in claims:
-            cols = ", ".join(_quote(c.physical) for c in claim)
-            lines.append(f"    sa.UniqueConstraint({cols}),")
+            lines.append(_unique([c.physical for c in claim]))
     # An enum column's code list, as an expression rather than SQL text, so
     # each engine quotes it its own way; one code a line, as in the DDL.
     # Where the code list is an `sa.Enum`, the constraint is emitted only on
