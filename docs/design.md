@@ -584,6 +584,7 @@ varda generate my-mart --dialect sqlserver
 | | `postgres` · `duckdb` · `snowflake` | `sqlserver` |
 | --- | --- | --- |
 | `timestamp` | `TIMESTAMP` | `DATETIME2` |
+| `timestamptz` | `TIMESTAMP WITH TIME ZONE` | `DATETIMEOFFSET` |
 | `boolean` | `BOOLEAN` | `BIT` |
 | `double` | `DOUBLE PRECISION` | `FLOAT` |
 | `uuid` | `UUID` | `UNIQUEIDENTIFIER` |
@@ -727,8 +728,9 @@ asks for, and a date dimension keyed `20240101` both give their own, and
 both work unchanged under either mode.
 
 **Only a whole number draws.** A sequence yields integers, so a key draws
-only when its type is `integer` or is declared in terms of it. A `uuid` key
-with `DEFAULT nextval(...)` is refused by PostgreSQL at `CREATE TABLE`.
+only when its type is `integer` or `bigint`, or is declared in terms of one. A
+`uuid` key with `DEFAULT nextval(...)` is refused by PostgreSQL at
+`CREATE TABLE`.
 DuckDB accepts it and then fails the first insert that leaves the key out.
 So any other key stays the loader's, and the DDL says so in a comment
 beneath the table. Refusing the run instead would make the mode unusable

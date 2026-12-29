@@ -521,7 +521,7 @@ def _bridged(hierarchy: Hierarchy) -> list[Claim]:
         )
     ]
     depth = hierarchy.depth.target if hierarchy.depth else None
-    if depth is not None and analysis.storage(depth) == "integer":
+    if depth is not None and analysis.storage(depth) in analysis.WHOLE:
         out.append(
             Distance(
                 bridge,

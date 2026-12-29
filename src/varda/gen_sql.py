@@ -45,12 +45,14 @@ if TYPE_CHECKING:
 TYPES = {
     "string": "VARCHAR",
     "integer": "INTEGER",
+    "bigint": "BIGINT",
     "float": "DOUBLE PRECISION",
     "double": "DOUBLE PRECISION",
     "decimal": "NUMERIC",
     "boolean": "BOOLEAN",
     "date": "DATE",
     "datetime": "TIMESTAMP",
+    "timestamptz": "TIMESTAMP WITH TIME ZONE",
     "time": "TIME",
     "uuid": "UUID",
     "uri": "VARCHAR",
@@ -165,6 +167,7 @@ DIALECTS: dict[str, Dialect] = {
             # produces a type-2 dimension whose version period holds no
             # dates, and nothing anywhere reports it.
             "datetime": "DATETIME2",
+            "timestamptz": "DATETIMEOFFSET",
             # There is no boolean type; `BIT` is what everyone uses.
             "boolean": "BIT",
             "float": "FLOAT",
@@ -386,7 +389,8 @@ def sequences(
 def countable(column: Column) -> bool:
     """Flag a column a sequence can fill: a whole number.
 
-    By its type chain, where `uuid` comes down to text and so is not one.
+    By its type chain, where `bigint` comes down to `integer`, and `uuid` to
+    text, so it is not one.
     """
     return "integer" in column.type_chain
 

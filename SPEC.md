@@ -66,18 +66,18 @@ table files*, has the reasoning.
 | `suggest.py` | ~920 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `mcp.py` | ~810 | `varda mcp`: the tables for AI assistants, over the Model Context Protocol. The three tools (`Answers`), the files read again when they change (`Server`), and the protocol. |
 | `cli.py` | ~880 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~13100 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
+| `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**31,930 lines of source**: 20,122 of code, 3,818 of docstrings, 1,264 of
-comment, 3,847 blank. The prose share is deliberate and is house style —
+**32,524 lines of source**: 22,736 of code, 4,801 of docstrings, 1,381 of
+comment, 3,606 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,507 tests in
-22,268 lines.
+checks and the reference page are all made from it. And 1,583 tests in
+22,797 lines.
 
 ### The five seams
 
@@ -212,8 +212,7 @@ add early.
 
 | Deferred | Why |
 | --- | --- |
-| **Analytical functions** — parameters, implementation bindings | Many fields for a feature most models never touch. It would double what a newcomer meets. |
-| **Model diffing / evolution** | Needs a stable format to compare against. Building it before 1.0 means rebuilding it. |
+| **Analytical functions** — parameters, implementation bindings, free formulas | Many fields for a feature most models never touch. It would double what a newcomer meets. Two fixed shapes, a ratio and a distinct count, are accepted for the core: see *After the pause* below. |
 | **A second format** | Two formats mean every message, page and feature twice. `varda convert` reads the old one, once, and `varda import` somebody's tables. |
 | **Lineage** | Every organization's is different; this is extension territory until a second real consumer exists. |
 | **Extension conformance kit** | A test harness proving a third-party extension is deterministic and stays inside the public API. Worth nothing until third-party extensions exist. |
@@ -282,6 +281,22 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — start from a DuckDB database.** `varda import duckdb` reads DuckDB's
+own catalog, as SQLAlchemy's reflection fails on it. The rules of the import are
+the same as before: `found.py` holds the few facts they need of a table, and each
+reader fills those, so neither needs the other's library. A table made by a query
+declares no key, and most in a pipeline are. The key of a dimension is then found
+by its name, and said to be. A `UBIGINT`, which `hash()` gives, becomes
+`decimal(20,0)`: half of the hashes don't fit in a `BIGINT`. A list, struct or
+`JSON` gets no type, and is named. *`tests/test_import_duckdb.py`*
+
+**0.10 — whole numbers above two billion, and time zones.** `bigint` and
+`timestamptz` are types. The import made an `integer` of a `BIGINT`, and the
+generated table refused 5,000,000,000. It dropped the time zone too. Each comes
+down to the type it is a kind of, as `uuid` does to text, so the rules for whole
+numbers hold, and `bindings.json` keeps the types that its readers know.
+A reference has the type of its key, as before. *`tests/test_wide_types.py`*
 
 **0.10 — a unit for programs.** `unit:` could hold a UCUM code and terms of QUDT,
 and the design notes said the manifest carried them. It carried the label. Now
@@ -1471,44 +1486,71 @@ them as one paragraph, so every page ran "`fct_sale` **Grain:** …" on.
 
 ### Next, in the order it is worth doing
 
-**Finish the drift gate when something needs it.** `verify` compares text,
-which is right while every generator's output is deterministic text. Add
-`Artifact(path, compare)` when a generator's output can differ harmlessly —
-RDF, where two serializations of one graph are equal — so it can declare how
-it compares. And `verify` sees a file left behind only if a generator that
-ran declares it. Under a claimed directory that now covers every file, so a
-table removed from the model is caught; one left by a generator since
-removed still needs a manifest of what the last run wrote, which `write`
-could keep and prune against. Neither is worth building before the case
-that needs it.
+**The first user.** Somebody with a dimensional model in a DuckDB database that
+exists already, which pipelines fill and which people and AI assistants query.
+They don't use dbt. What helps them comes first.
 
-**Exports to where models are used.** dbt (sources, models and tests) and the
-Open Data Contract Standard, each from the snapshot, each with the project's own
-metadata.
+**New features wait.** Until that user works with Varda on their own mart, the
+work is on what there is: what fails, what loses data, and what misleads. A
+change that repairs a feature for this user is not a new feature.
 
-**Make extensions safe to depend on.** The conformance kit: `varda ext --check NAME` runs a third-party extension against
-a fixture model twice, asserts identical findings and identical artifacts, and
-AST-scans for imports of anything outside `varda.ext`. The scan exists in
-narrow form as `test_the_worked_example_imports_only_the_interface_module`,
-which is worth reading first — it is what settled I12. The question it would
-otherwise have had to assume an answer to, whether the model's read API is
-public, is settled: it is `varda.snapshot`.
+#### First: dependable on DuckDB
 
-**What the settled interface makes small.** Each follows from it and was
-kept out of it so the interface broke once: `varda check --format
-json|sarif`, now a formatter over `Report` rather than a parser; and dialects
-an extension registers rather than names.
+Importing one works, 64-bit integers and time zones included. The first three
+below were reproduced on 29 December 2026, with DuckDB 2.0.1. The fourth is V22
+in the findings of `dutch-rail-mart`.
 
-**Finish the SQLAlchemy generator.** The generator and its equivalence check
-have shipped, and so has the `info` contract; one thing from
-`design/sqlalchemy-generator.md` has not. Decide on a constraint naming
-convention, which Alembic needs to alter or drop a constraint and which
-costs the byte-level agreement between the module and `sql/mart.sql` — then
-run Alembic autogenerate against a live database before any documentation
-says it works.
+1. **Compare a model with a DuckDB database.** The tutorial does it with Alembic,
+   which doesn't know DuckDB.
+2. **The file `mart.duckdb`.** With the default schema `mart`, the generated DDL
+   stops at its first table: the name is ambiguous. Say so, or avoid it.
+3. **Lists, structs and JSON.** The import leaves these columns without a type.
+   Decide whether a table file can name them, or say that it can't.
+4. **Comments on views.** `binding_assertions.sql` reads tables only, so a fact
+   that is a view over Parquet files is not checked.
 
-**More generators on demand.** An ERD is the next most asked for, and is
-mechanical against `snapshot.py`.
+#### Also during the pause
+
+- `varda generate` refuses a project without tables. It now writes nine files
+  and exits 0.
+- `varda init` writes a first dimension, and `varda.yaml` says which version of
+  the format it is in.
+- An installed extension is active only in a project that names it.
+- The tests of the rules and the generators describe their models in table files,
+  not in LinkML.
+- `bench/` asks its questions about the first user's schema, `comments` included.
+
+#### After the pause
+
+**Compare two versions of a model.** `varda diff` names what breaks a report
+without breaking its SQL: another grain, additivity, unit or SCD type. It
+compares two snapshots, not two files, so it doesn't wait for a stable format:
+the snapshot stayed when the format went from LinkML to table files.
+
+**A ratio and a distinct count.** A non-additive measure says that it can't be
+summed, and not what to do instead. `ratio:` names two measures and
+`count_distinct:` a column or a role. They are closed shapes, as the claims are,
+so every generator handles each of them, and no file holds SQL.
+
+**`varda check --format json|sarif`,** a formatter over `Report`.
+
+#### When somebody asks
+
+- **Exports**: dbt (sources, models and tests), Apache Ossie and the Open Data
+  Contract Standard, each from the snapshot, with the project's own metadata.
+- **More databases**: BigQuery and Databricks, and dialects that an extension
+  registers rather than names.
+- **An ERD**, which is mechanical against `snapshot.py`.
+- **The conformance kit.** `varda ext --check NAME` runs a third-party extension
+  against a fixture model twice, asserts identical findings and artifacts, and
+  scans for imports of anything outside `varda.ext`. The scan exists in narrow
+  form as `test_the_worked_example_imports_only_the_interface_module`.
+- **A constraint naming convention** for the SQLAlchemy module, which Alembic
+  needs to alter or drop a constraint. It costs the byte-level agreement between
+  the module and `sql/mart.sql`.
+- **The rest of the drift gate**: `Artifact(path, compare)`, for output that can
+  differ harmlessly, and a manifest of what the last run wrote, so a file left by
+  a generator since removed is found.
 
 **1.0 — freeze the format.**
 The commitment at 1.0 is that the words of a table file and the rule codes do

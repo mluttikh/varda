@@ -100,7 +100,7 @@ def _asked(table: Table) -> list[tuple[Column, Column, Column | None]]:
         (measure, part, of)
         for measure in table.measures
         if measure.additivity == Additivity.ADDITIVE
-        and analysis.storage(measure) in analysis.NUMBERS - {"integer"}
+        and analysis.storage(measure) in analysis.NUMBERS - analysis.WHOLE
         for part, of in parts
     ]
 

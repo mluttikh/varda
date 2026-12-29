@@ -150,7 +150,9 @@ def type_params(column: Column) -> tuple[int, ...]:
 #: by a `string` column joins character for character. `float` and `double`
 #: are one storage for the same reason. Everything else is its own, and
 #: `uuid` above all: it is declared `typeof: string`, and a `UUID` key is
-#: still not something a `VARCHAR` column can reference.
+#: still not something a `VARCHAR` column can reference. `bigint` is not
+#: `integer` either: the narrow one can't hold every key of the wide one,
+#: and the load finds that out at the first key above 2,147,483,647.
 #:
 #: The keys are :data:`varda.gen_sql.TYPES`'s and a test says so, and a
 #: test holds every dialect to rendering one storage as one type.
@@ -160,12 +162,14 @@ STORAGE: dict[str, str] = {
     "uriorcurie": "string",
     "ncname": "string",
     "integer": "integer",
+    "bigint": "bigint",
     "float": "double",
     "double": "double",
     "decimal": "decimal",
     "boolean": "boolean",
     "date": "date",
     "datetime": "datetime",
+    "timestamptz": "timestamptz",
     "time": "time",
     "uuid": "uuid",
 }
@@ -183,6 +187,10 @@ def storage(column: Column) -> str | None:
         (STORAGE[t] for t in column.type_chain if t in STORAGE),
         None,
     )
+
+
+#: The storages that hold whole numbers only.
+WHOLE = frozenset({"integer", "bigint"})
 
 
 def level_key(level: Level) -> Column | None:

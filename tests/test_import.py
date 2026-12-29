@@ -13,7 +13,8 @@ import sqlalchemy as sa
 import yaml
 
 from varda import api, cli, gen_sqlalchemy
-from varda.project import importer
+from varda.project import from_sqlalchemy, importer
+from varda.project.found import ImportFailedError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -53,6 +54,8 @@ class Supplier(Base):
     name = mapped_column(Trimmed, comment="As registered.")
     extra = mapped_column(sa.JSON)
     country = mapped_column(sa.CHAR(2), info={"owner": "x"})
+    rank = mapped_column(sa.SmallInteger)
+    since = mapped_column(sa.DateTime(timezone=True))
 
 
 class Lot(Base):
@@ -101,7 +104,7 @@ class LotSupplier(Base):
     __tablename__ = "lot_supplier"
     dim_lot_id = mapped_column(sa.ForeignKey(Lot.id), primary_key=True)
     dim_supplier_id = mapped_column(
-        sa.ForeignKey(Supplier.id), primary_key=True
+        sa.Integer, sa.ForeignKey(Supplier.id), primary_key=True
     )
 '''
 
@@ -122,6 +125,12 @@ def built(*columns: Any, name: str = "dim_store", **more: Any) -> sa.MetaData:
     metadata = sa.MetaData()
     sa.Table(name, metadata, *columns, **more)
     return metadata
+
+
+def imported(
+    source: Any, name: str, schema: str | None = None
+) -> importer.Imported:
+    return importer.project(from_sqlalchemy.read(source), name, schema)
 
 
 def read(made: importer.Imported, path: str) -> Any:
@@ -211,7 +220,7 @@ def test_the_tables_are_the_same_again(
 ) -> None:
     """Import, answer what is asked, generate: the same columns and keys."""
     was = bare(generated(EXAMPLES / example, tmp_path / "was.py", enums=enums))
-    root = write(importer.tables(was, "again"), tmp_path / "again")
+    root = write(imported(was, "again"), tmp_path / "again")
     stored = root / "varda.yaml"
     options = yaml.safe_load(stored.read_text(encoding="utf-8"))["options"]
     lists = (root / "codes").exists()
@@ -226,7 +235,7 @@ def test_nothing_that_the_tables_do_not_say_is_filled_in(
 ) -> None:
     """A guess would pass every check, and nobody would look at it again."""
     was = bare(generated(EXAMPLES / "logistics", tmp_path / "was.py"))
-    root = write(importer.tables(was, "again"), tmp_path / "again")
+    root = write(imported(was, "again"), tmp_path / "again")
     asked = {
         (f.message.split(" is missing")[0])
         for f in api.check(api.load(root)).issues
@@ -286,10 +295,8 @@ def test_tables_as_people_write_them(
         "- lot_supplier is a bridge, because",
         "- fact_award.awarded_date_key leads to calendar, by its name",
         "- the measures of fact_award are amount, paid, share",
-        (
-            "- whole numbers of another size, now integer: dim_supplier.id, "
-            "fact_award.dim_supplier_id"
-        ),
+        "- SMALLINT, now integer: dim_supplier.rank",
+        "lead to, now of its type: lot_supplier.dim_supplier_id",
         "- TEXT, now VARCHAR without a limit: fact_award.Odd Name",
         "- types that varda doesn't have, so choose one: dim_supplier.extra",
         "- info of columns: dim_supplier.country (owner)",
@@ -313,12 +320,11 @@ def test_tables_as_people_write_them(
         # Only what the report names: a size, a fixed length, a type of
         # somebody's own, one varda doesn't have, a fact's primary key, and
         # a foreign key that was not declared.
-        "dim_supplier.id",
+        "dim_supplier.rank",
         "dim_supplier.country",
         "dim_supplier.name",
         "dim_supplier.extra",
         "fact_award.award_id",
-        "fact_award.dim_supplier_id",
         "fact_award.awarded_date_key",
         "fact_award.Odd Name",
         "lot_supplier.dim_lot_id",
@@ -432,14 +438,14 @@ def test_one_table(
     metadata: Callable[[], sa.MetaData], path: str, expected: dict[str, Any]
 ) -> None:
     """Each rule of reading a table, by itself."""
-    assert read(importer.tables(metadata(), "m"), path) == expected
+    assert read(imported(metadata(), "m"), path) == expected
 
 
 def test_names_that_would_be_one_file_stay_apart() -> None:
     """A file system may not tell `Store` from `store`."""
     metadata = built(sa.Column(*KEY, primary_key=True))
     sa.Table("store", metadata, sa.Column("id", sa.Integer, primary_key=True))
-    made = importer.tables(metadata, "m")
+    made = imported(metadata, "m")
     assert {"tables/store.yaml", "tables/store2.yaml"} <= set(made.files)
 
 
@@ -450,7 +456,7 @@ def test_a_reference_to_what_is_not_there_is_named() -> None:
         sa.Column("amount", sa.Integer),
         name="fct_sale",
     )
-    made = importer.tables(metadata, "m")
+    made = imported(metadata, "m")
     assert "dimensions" not in read(made, "tables/sale.yaml")
     assert any("fct_sale.other to elsewhere.thing.id" in s for s in made.left)
 
@@ -492,12 +498,12 @@ def test_one_schema_at_a_time() -> None:
     """A project has one, so somebody has to choose."""
     metadata = built(sa.Column(*KEY, primary_key=True))
     sa.Table("raw", metadata, sa.Column("a", sa.Text), schema="staging")
-    with pytest.raises(importer.ImportFailedError, match="--schema"):
-        importer.tables(metadata, "m")
-    made = importer.tables(metadata, "m", "")
+    with pytest.raises(ImportFailedError, match="--schema"):
+        imported(metadata, "m")
+    made = imported(metadata, "m", "")
     assert set(made.files) == {"varda.yaml", "tables/store.yaml"}
-    with pytest.raises(importer.ImportFailedError, match="no tables"):
-        importer.tables(metadata, "m", "mart")
+    with pytest.raises(ImportFailedError, match="no tables"):
+        imported(metadata, "m", "mart")
 
 
 def test_without_sqlalchemy_it_says_where_to_install_varda(
@@ -505,5 +511,5 @@ def test_without_sqlalchemy_it_says_where_to_install_varda(
 ) -> None:
     """Not a dependency: the tables are in an environment that has it."""
     monkeypatch.setitem(sys.modules, "sqlalchemy", None)
-    with pytest.raises(importer.ImportFailedError, match="environment"):
-        importer.load("legacy:metadata")
+    with pytest.raises(ImportFailedError, match="environment"):
+        from_sqlalchemy.load("legacy:metadata")

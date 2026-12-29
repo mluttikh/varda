@@ -20,7 +20,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from varda import bind, relation
+from varda import analysis, bind, relation
 from varda.snapshot import (
     Column,
     Enumeration,
@@ -974,7 +974,7 @@ can be compared by it; a number says it is used in several roles.</p>
             for n in names
             if n in by_name
             and by_name[n].references is None
-            and by_name[n].range in {"integer", "decimal", "float", "double"}
+            and analysis.numeric(by_name[n])
         }
         right = {n: " class=number" if n in numeric else "" for n in names}
         heads = _join(

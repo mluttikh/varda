@@ -73,6 +73,17 @@ for model in retail logistics snowflake; do
     mart:metadata --out "$CONV/$model-again" >/dev/null
 done
 
+step "varda import reads the database varda generates"
+for model in retail logistics snowflake; do
+  "$PY/varda" generate "examples/$model" --out "$CONV/$model-duck" \
+    --dialect duckdb >/dev/null
+  "$PY/python" -c 'import duckdb, pathlib, sys
+duckdb.connect(sys.argv[2]).execute(pathlib.Path(sys.argv[1]).read_text())' \
+    "$CONV/$model-duck/sql/mart.sql" "$CONV/$model.duckdb"
+  "$PY/varda" import duckdb "$CONV/$model.duckdb" \
+    --out "$CONV/$model-from-duck" >/dev/null
+done
+
 step "generation is deterministic"
 OUT2=$(mktemp -d)
 trap 'rm -rf "$OUT" "$DIA" "$CONV" "$OUT2"' EXIT

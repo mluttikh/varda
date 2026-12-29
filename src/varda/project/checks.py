@@ -360,6 +360,13 @@ _SHAPES = {
 }
 
 
+def _shape(column: Column) -> tuple[str, str]:
+    """Give what a value of a column looks like, and what is said if not."""
+    return next(
+        (_SHAPES[t] for t in column.type_chain if t in _SHAPES), ("", "")
+    )
+
+
 def _misfit(column: Column, value: object) -> str:
     """Say why a column could not hold a value, or nothing."""
     if column.role == ColumnRole.FOREIGN_KEY:
@@ -367,7 +374,7 @@ def _misfit(column: Column, value: object) -> str:
     if column.enum is not None and str(value) not in column.enum.codes:
         codes = column.enum.codes
         return f"is not a code of {column.enum.name}: {', '.join(codes)}"
-    pattern, said = _SHAPES.get(column.range, ("", ""))
+    pattern, said = _shape(column)
     if pattern and not re.fullmatch(pattern, str(value)):
         return said
     if column.max_length is not None and len(str(value)) > column.max_length:

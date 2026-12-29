@@ -430,6 +430,7 @@ class Column:
     range: str
     #: The range, then what it is stored as where that differs: `uuid` gives
     #: ``("uuid", "string")``, and so does a code list, whose codes are text.
+    #: Or what it is a kind of: ``("bigint", "integer")``.
     type_chain: tuple[str, ...]
     #: The enum :attr:`range` names, or ``None`` when it names a type. Its
     #: values' texts are the only values the column may hold.
