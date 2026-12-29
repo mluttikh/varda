@@ -613,12 +613,16 @@ vocabulary does, while the tables don't. On PostgreSQL, DuckDB and Snowflake it
 is `COMMENT ON`. On SQL Server it sets the `MS_Description` extended property,
 replacing any already set, and cuts a description at 3,750 characters.
 
+[`python/mart.py`](sqlalchemy-info.md#the-comment) has the same comments. If you
+create or migrate the tables with SQLAlchemy or Alembic, they are set already,
+and you don't need this file.
+
 Definitions are in the vocabulary's main language. `language: nl` under
 `vocabulary:` takes another.
 
 Because the text comes from the pinned digest, pulling a release that rewords a
-definition changes `comments.sql`, and `varda verify` fails until you generate
-it again.
+definition changes `comments.sql` and `python/mart.py`, and `varda verify` fails
+until you generate them again.
 
 ## Read the mart as RDF
 

@@ -24,7 +24,9 @@ contract, written down in `docs/sqlalchemy-info.md` and held to
 ``comment`` becomes a real ``COMMENT ON TABLE`` / ``COMMENT ON COLUMN`` when
 the metadata is created, which is where `information_schema` and every BI
 tool look. The DDL writes descriptions as `--` comments and the parser
-discards them.
+discards them. The text is that of ``comments.sql``, from
+:func:`varda.gen_comments.comments`: two texts for one comment would have a
+migration undo what the other file set.
 
 And each code list is a Python enum a loader writes with, `TransportMode.SEA`
 for `"SEA"`, whether the database stores it as text or as a type.
@@ -44,7 +46,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import analysis
+from . import analysis, gen_comments
 from .gen_sql import (
     DEFAULT_ENUMS,
     DEFAULT_KEYS,
@@ -307,7 +309,7 @@ def _quote(value: str) -> str:
 
 
 def _text(value: str, indent: int) -> str:
-    """Render a description as ``comment=``, split where it will not fit.
+    """Render a comment as ``comment=``, split where it will not fit.
 
     Kept as written, every character: the comment is what `create_all`
     sets on the table or column, the text `information_schema` and every
@@ -533,6 +535,8 @@ class _Run:
     typed: Mapping[str, str]
     #: Which tables the module holds, and where the others are.
     place: analysis.Placement
+    #: Each comment, by physical table and column, ``None`` for the table.
+    comments: Mapping[tuple[str, str | None], str]
 
 
 def _column(column: Column, run: _Run) -> str:
@@ -583,8 +587,9 @@ def _column(column: Column, run: _Run) -> str:
         lines.append(f"        nullable={not (surrogate or column.required)},")
     if sequence is not None:
         lines.append(f"        server_default={sequence}.next_value(),")
-    if column.description:
-        lines.append(f"        comment={_text(column.description, 8)},")
+    comment = run.comments.get((column.table.physical, column.physical))
+    if comment:
+        lines.append(f"        comment={_text(comment, 8)},")
     info = _mapping(_column_info(column, run), 8)
     if info:
         lines.append(info)
@@ -695,8 +700,9 @@ def _table(table: Table, variable: str, run: _Run) -> str:
                 f"    ){tail},"
             )
         lines += [_bound_check(column) for column in bounded(table)]
-    if table.description:
-        lines.append(f"    comment={_text(table.description, 4)},")
+    comment = run.comments.get((table.physical, None))
+    if comment:
+        lines.append(f"    comment={_text(comment, 4)},")
     # Every claim at every level, so a consumer reads one key whatever the
     # constraints were: under `enforced` they are also `UniqueConstraint`s,
     # and under `none` this is the only place left that says them. A code
@@ -795,6 +801,13 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
         classes={e.name: c for e, c in zip(lists, classes, strict=True)},
         typed=dict(zip(native, typed, strict=True)),
         place=place,
+        # In no engine's limit, as the module names no engine.
+        comments={
+            (table, column): text
+            for table, column, text in gen_comments.comments(
+                model, schema=schema, imported=imported
+            )
+        },
     )
     blocks = [_without_native_enums()] if helper else []
     blocks += [_enum_class(e, c) for e, c in zip(lists, classes, strict=True)]
