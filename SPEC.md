@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**32,995 lines of source**: 23,069 of code, 4,853 of docstrings, 1,394 of
-comment, 3,679 blank. The prose share is deliberate and is house style —
+**33,035 lines of source**: 23,099 of code, 4,858 of docstrings, 1,398 of
+comment, 3,680 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,644 tests in
-23,108 lines.
+checks and the reference page are all made from it. And 1,649 tests in
+23,170 lines.
 
 ### The five seams
 
@@ -281,6 +281,13 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — a file called `mart.duckdb`.** DuckDB names a database after its file,
+and refuses a name that is the schema's too, so the generated SQL stopped at its
+first table. `varda import duckdb` and `varda compare` know the file and say so.
+`varda generate` doesn't, so `sql/mart.sql` has a note for DuckDB. Writing
+`mart.mart` instead would tie the output to one file name.
+*`tests/test_database_name.py`*
 
 **0.10 — is the database still the model?** `varda compare FILE` says where a
 DuckDB database differs. Its other side is not a list of what DuckDB calls each
@@ -1505,15 +1512,13 @@ change that repairs a feature for this user is not a new feature.
 
 #### First: dependable on DuckDB
 
-Importing one works, and so does comparing one with the model. The first two
-below were reproduced on 29 December 2026, with DuckDB 2.0.1. The third is V22
-in the findings of `dutch-rail-mart`.
+Importing one works, and so does comparing one with the model. The first below
+was reproduced on 29 December 2026, with DuckDB 2.0.1. The second is V22 in the
+findings of `dutch-rail-mart`.
 
-1. **The file `mart.duckdb`.** With the default schema `mart`, the generated DDL
-   stops at its first table: the name is ambiguous. Say so, or avoid it.
-2. **Lists, structs and JSON.** The import leaves these columns without a type.
+1. **Lists, structs and JSON.** The import leaves these columns without a type.
    Decide whether a table file can name them, or say that it can't.
-3. **Comments on views.** `binding_assertions.sql` reads tables only, so a fact
+2. **Comments on views.** `binding_assertions.sql` reads tables only, so a fact
    that is a view over Parquet files is not checked.
 
 #### Also during the pause

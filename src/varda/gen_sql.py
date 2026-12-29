@@ -1030,6 +1030,16 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
             if types and not natives
             else []
         ),
+        # DuckDB names a database after its file, and stops at a name that is
+        # both. The file isn't known here, and the error leads to this one.
+        *(
+            [
+                f"-- Not for a database that is called {schema} too, as the",
+                "-- file's name makes it: DuckDB can't tell them apart.",
+            ]
+            if sql.name == "duckdb" and schema
+            else []
+        ),
         "",
         # Without a schema there is nothing to create, and the file says so:
         # a DDL file whose tables land wherever the connection points reads

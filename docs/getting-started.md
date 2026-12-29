@@ -216,6 +216,16 @@ keys and the code lists, from the table definitions.
 `duckdb`, `snowflake` or `sqlserver`. SQL Server, for one, has no `BOOLEAN`,
 and reads `TIMESTAMP` as a counter without a date in it.
 
+With DuckDB, don't call the file `mart.duckdb`. DuckDB names a database after its
+file, and can't tell the database `mart` from the schema `mart`. Call it
+`warehouse.duckdb`, for example, or choose another `--schema`. If the file has
+to keep its name, attach it as another one:
+
+```sql
+ATTACH 'mart.duckdb' AS warehouse;
+USE warehouse;
+```
+
 ### Set the options once
 
 The options decide what is written, so `varda verify` needs the same ones as

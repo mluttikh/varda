@@ -720,7 +720,9 @@ def _compare_options(sub: argparse._SubParsersAction[Any]) -> None:
         ),
     )
     p_compare.add_argument(
-        "database", metavar="FILE", help="the database, such as mart.duckdb"
+        "database",
+        metavar="FILE",
+        help="the database, such as warehouse.duckdb",
     )
     p_compare.add_argument("model", nargs="?", help=commands.FOLDER)
     _run_options(p_compare, dialect=False)

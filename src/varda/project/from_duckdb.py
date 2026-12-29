@@ -182,7 +182,8 @@ def _read(database: duckdb.DuckDBPyConnection) -> Found:
     for table in tables.values():
         table.unique.sort(key=lambda one: (one[1], one[0]))
     views = _views(rows(_VIEWS), named)
-    return Found(list(tables.values()), {"dialect": "duckdb"}, views)
+    [(called,)] = rows("SELECT current_database()")
+    return Found(list(tables.values()), {"dialect": "duckdb"}, views, called)
 
 
 def _views(rows: list[tuple[Any, ...]], named: Named) -> list[Table]:

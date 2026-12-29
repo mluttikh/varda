@@ -41,6 +41,8 @@ class Imported:
     changed: list[str] = field(default_factory=list)
     #: What is not there.
     left: list[str] = field(default_factory=list)
+    #: What stops the generated SQL, whatever the files say.
+    clash: str = ""
 
 
 #: What a table's name says about its kind, before or after its own name.
@@ -87,6 +89,7 @@ def project(found: Found, name: str, schema: str | None = None) -> Imported:
         raise ImportFailedError(msg)
     made = _Importer(mine, name, found.options).run()
     views = [v.name for v in found.views if v.schema == mine[0].schema]
+    made.clash = found.clash(mine[0].schema)
     if views:
         made.left.append(f"views: {', '.join(views)}")
     return made
