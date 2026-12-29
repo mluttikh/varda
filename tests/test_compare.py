@@ -204,7 +204,7 @@ def test_what_a_table_file_cannot_say_is_no_difference(
 ) -> None:
     """Nobody could take it away, so it would hide what is new."""
     odd = (
-        SAME.replace("notes VARCHAR", "notes JSON")
+        SAME.replace("notes VARCHAR", "notes VARCHAR[]")
         .replace("size INTEGER", "size USMALLINT")
         .replace("amount DECIMAL(18, 2) NOT NULL", "amount DECIMAL(18, 2) "
                  "NOT NULL, CHECK (amount > receipt)")
@@ -212,7 +212,10 @@ def test_what_a_table_file_cannot_say_is_no_difference(
     found = differences(root, odd)
     assert found.differs == {}
     said = "\n".join(found.remarks)
-    assert "notes is JSON, which a table file can't say; the model has" in said
+    assert (
+        "notes is VARCHAR[], which a table file can't say; the model has"
+        in said
+    )
     assert "size is USMALLINT" in said
     assert "fct_sale has a CHECK that a table file can't say" in said
 

@@ -3712,6 +3712,10 @@ TYPE_ALIASES = {
     "TIMESTAMPTZ": "TIMESTAMP WITH TIME ZONE",
 }
 
+#: Where Varda means another type than sqlglot. SQL Server has `JSON` from
+#: 2025 on only, and the text holds it in every version.
+NOT_SQLGLOTS = {("sqlserver", "json"): "NVARCHAR(MAX)"}
+
 
 def _sqlglot_type(base: str, write: str) -> str:
     """Ask sqlglot what PostgreSQL's `base` is called in `write`."""
@@ -3741,7 +3745,9 @@ def test_the_dialect_table_agrees_with_sqlglot(name: str) -> None:
     for rng, base in gen_sql.TYPES.items():
         ours = dialect.type_of(rng)
         assert ours is not None
-        theirs = _sqlglot_type(base, SQLGLOT_NAMES[name])
+        theirs = NOT_SQLGLOTS.get(
+            (name, rng), _sqlglot_type(base, SQLGLOT_NAMES[name])
+        )
         assert TYPE_ALIASES.get(ours, ours) == TYPE_ALIASES.get(
             theirs, theirs
         ), f"{name}: {rng} is {ours} here and {theirs} in sqlglot"
@@ -6099,6 +6105,8 @@ KNOWN_TYPE_DIVERGENCE = {
     ("sqlserver", "uri"): "VARCHAR(max)",
     ("sqlserver", "uriorcurie"): "VARCHAR(max)",
     ("sqlserver", "ncname"): "VARCHAR(max)",
+    # One type, in another case.
+    ("sqlserver", "json"): "NVARCHAR(max)",
 }
 
 
@@ -9278,7 +9286,7 @@ def test_an_empty_schema_names_none() -> None:
     drift = gen_binding_assertions.generate(
         model, schema="", dialect_name="duckdb"
     )
-    assert "WHERE schema_name = current_schema()" in drift
+    assert "AND schema_name = current_schema()" in drift
     assert [
         r for q in _statements(drift) for r in conn.execute(q).fetchall()
     ] == []
@@ -10802,6 +10810,27 @@ def test_comments_the_database_holds_differently_are_found(
         ("dim_party",),
         ("fct_shipment", "mode"),
     ]
+
+
+def test_the_comments_of_a_view_are_held_too(tmp_path: pathlib.Path) -> None:
+    """A fact can be a view over Parquet files, and DuckDB comments on one.
+
+    Every such fact was reported as without its comment, for good. Another
+    database with the same tables, which has no comments, is not this one.
+    """
+    model = _documented(tmp_path)
+    ddl = generate_sql(model, dialect_name="duckdb", level="none")
+    conn = duckdb.connect()
+    conn.execute(f"ATTACH ':memory:' AS other; USE other; {ddl}")
+    conn.execute(f"USE memory; {ddl}")
+    conn.execute(
+        "ALTER TABLE mart.fct_shipment RENAME TO stored; "
+        "CREATE VIEW mart.fct_shipment AS SELECT * FROM mart.stored"
+    )
+    conn.execute(gen_comments.generate(model))
+    assert _held_back(conn, model) == []
+    conn.execute("COMMENT ON VIEW mart.fct_shipment IS 'Old words.'")
+    assert _held_back(conn, model) == [("fct_shipment",)]
 
 
 @pytest.mark.parametrize("example", [RETAIL, SNOWFLAKE])

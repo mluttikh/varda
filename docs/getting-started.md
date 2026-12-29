@@ -40,7 +40,7 @@ instead, and fill in what they don't say.
 ```console
 $ varda check
 
-0 tables checked against 59 rules (varda 0.9.0): 0 errors, 0 warnings
+0 tables checked against 60 rules (varda 0.9.0): 0 errors, 0 warnings
 $ varda serve
 ```
 
@@ -142,7 +142,7 @@ a type or a field of your own.
 
 ```console
 $ varda check
-2 tables checked against 59 rules (varda 0.9.0): 0 errors, 0 warnings
+2 tables checked against 60 rules (varda 0.9.0): 0 errors, 0 warnings
 ```
 
 Make a mistake, such as `addditive` for the additivity of `quantity` and
@@ -156,7 +156,7 @@ ERROR P001  tables/order_line.yaml:5 grain_columns
 ERROR P001  tables/order_line.yaml:15 quantity.additivity
         addditive is not a choice here; did you mean additive?
 
-2 tables checked against 59 rules (varda 0.9.0): 2 errors, 0 warnings
+2 tables checked against 60 rules (varda 0.9.0): 2 errors, 0 warnings
 ```
 
 `--strict` also fails on warnings. `varda explain V204` says what one rule is
@@ -415,8 +415,8 @@ The command ends with a report:
 A table made with `CREATE TABLE … AS` declares no keys, as is usual in DuckDB. A
 dimension's key is then found by its name, such as `customer_key`, and so are the
 references to it. `varda check` asks for the natural keys and the grain. DuckDB
-also has types that varda doesn't: lists, structs and `JSON`. Such a column has no
-type in the table file until you choose one.
+also has lists and structs, for which varda has [no type](concepts.md#types). Such
+a column has none in the table file until you choose one, or take it out.
 
 In a Git repository, `varda upgrade my-mart --add` then adds the workflow that
 checks each pull request.
@@ -473,7 +473,7 @@ the database to hold them. If your pipeline makes its tables with
 each load. `NOT NULL` is compared in any case.
 
 What can't agree is named and is no difference: a column of a type that a table
-file doesn't have, such as `JSON` or `HUGEINT`, and a table that only the database
+file doesn't have, such as a list or `HUGEINT`, and a table that only the database
 has. Of a view, only the columns are compared.
 
 **For another database**, [Alembic](https://alembic.sqlalchemy.org) says where a

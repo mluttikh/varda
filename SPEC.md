@@ -46,7 +46,7 @@ table files*, has the reasoning.
 | `vocabulary.py` | ~63 | The metadata around a table and a column: what each extension and a project's `fields/` declare. |
 | `registry.py` | ~810 | `Registry`: discovery, validation, and everything derived from one extension set. Where colliding extensions, malformed generator settings and an `output:` that cannot work are refused. |
 | `api.py` | ~480 | Varda as a library: `load`, `check`, `generate`, `write`, `compare`. The rule engine and fail-closed generation live here. |
-| `rules.py` | ~1900 | The 53 `V` rules. The six `P` rules are in `project/checks.py`, which makes the 59 rules there are. |
+| `rules.py` | ~1900 | The 54 `V` rules. The six `P` rules are in `project/checks.py`, which makes the 60 rules there are. |
 | `gen_sql.py` | ~1060 | SQL DDL, the dialects it is spelled in, how much of it the database is asked to police, who assigns a surrogate key, and how a code list is stored. |
 | `gen_docs.py` | ~340 | Markdown reference. |
 | `gen_sqlalchemy.py` | ~960 | SQLAlchemy Core tables, database-neutral, carrying what the model says to runtime under the `info` contract in `docs/sqlalchemy-info.md`. |
@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**33,035 lines of source**: 23,099 of code, 4,858 of docstrings, 1,398 of
-comment, 3,680 blank. The prose share is deliberate and is house style —
+**33,095 lines of source**: 23,141 of code, 4,867 of docstrings, 1,405 of
+comment, 3,682 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,649 tests in
-23,170 lines.
+checks and the reference page are all made from it. And 1,663 tests in
+23,333 lines.
 
 ### The five seams
 
@@ -281,6 +281,19 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — a view's comments are looked at.** `binding_assertions.sql` read
+DuckDB's tables only, so a fact that is a view over Parquet files was without its
+comment for good. It reads the views too, and no other database that is attached.
+*`test_the_comments_of_a_view_are_held_too`*
+
+**0.10 — JSON is a type, and lists and structs are not.** `json` is in every
+dialect, under another name in Snowflake (`VARIANT`) and SQL Server
+(`NVARCHAR(MAX)`). `V808` keeps it out of keys, levels and measures: DuckDB takes
+`{"a": 1}` and `{"a":1}` as two keys. A list or a struct has no such type in SQL
+Server, and a dimensional model has a place for it: a list is a bridge, and a
+struct is columns. The import and `docs/concepts.md` say so.
+*`tests/test_json.py`*
 
 **0.10 — a file called `mart.duckdb`.** DuckDB names a database after its file,
 and refuses a name that is the schema's too, so the generated SQL stopped at its
@@ -1512,14 +1525,15 @@ change that repairs a feature for this user is not a new feature.
 
 #### First: dependable on DuckDB
 
-Importing one works, and so does comparing one with the model. The first below
-was reproduced on 29 December 2026, with DuckDB 2.0.1. The second is V22 in the
-findings of `dutch-rail-mart`.
+What was found without that user is done: importing a database, comparing one
+with the model, and what each of those ran into. What comes next should come from
+their own mart: what `varda import duckdb` says of it, and what `varda compare`
+says a week later.
 
-1. **Lists, structs and JSON.** The import leaves these columns without a type.
-   Decide whether a table file can name them, or say that it can't.
-2. **Comments on views.** `binding_assertions.sql` reads tables only, so a fact
-   that is a view over Parquet files is not checked.
+One thing is open until then. `varda compare` counts a missing `NOT NULL` as a
+difference at every level of `constraints:`, and a table made with `CREATE TABLE …
+AS` has none. If their pipeline makes its tables that way, it should be a remark
+under `none`.
 
 #### Also during the pause
 

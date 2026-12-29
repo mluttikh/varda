@@ -95,8 +95,9 @@ if TYPE_CHECKING:
 #: to `DOUBLE PRECISION`. That is not a dialect opinion — it is which generic
 #: type renders the decision `TYPES` already made.
 #:
-#: `timestamptz` has its argument here, being what makes it that type. No
-#: type with one takes a size as well.
+#: `timestamptz` has its argument here, being what makes it that type, and so
+#: has `json`: without it a `None` is stored as the JSON text `null`, which a
+#: `NOT NULL` column takes. No type with an argument takes a size as well.
 TYPES = {
     "string": "sa.String",
     "integer": "sa.Integer",
@@ -110,6 +111,7 @@ TYPES = {
     "timestamptz": "sa.DateTime(timezone=True)",
     "time": "sa.Time",
     "uuid": "sa.Uuid",
+    "json": "sa.JSON(none_as_null=True)",
     "uri": "sa.String",
     "uriorcurie": "sa.String",
     "ncname": "sa.String",

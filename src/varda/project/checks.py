@@ -406,6 +406,7 @@ ABOUT = {
     "V706": "measures",
     "V707": "type",
     "V806": "minimum",
+    "V808": "type",
 }
 
 

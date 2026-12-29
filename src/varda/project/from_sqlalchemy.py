@@ -163,6 +163,7 @@ def _kind(kind: Any) -> str:
         return "timestamptz"
     for names, word in (
         (("Uuid",), "uuid"),
+        (("JSON",), "json"),
         (("Boolean",), "boolean"),
         (("DateTime",), "timestamp"),
         (("Date",), "date"),
@@ -182,16 +183,20 @@ def _kind(kind: Any) -> str:
 
 def _lost(kind: Any, word: str) -> str:
     """Say what of a type a table file has no word for."""
-    if _is(kind, "SmallInteger"):
-        return "SMALLINT, now integer"
     if word == "time" and kind.timezone:
         return "times with a time zone, now without"
-    if word == "text" and _is(kind, "CHAR", "NCHAR"):
-        return "text of a fixed length, now of at most that length"
-    if word == "text" and _is(kind, "Text"):
-        return "TEXT, now VARCHAR without a limit"
-    if _is(kind, "REAL"):
-        return "numbers of single precision, now double"
+    for names, said in (
+        (("SmallInteger",), "SMALLINT, now integer"),
+        (
+            ("CHAR", "NCHAR"),
+            "text of a fixed length, now of at most that length",
+        ),
+        (("Text",), "TEXT, now VARCHAR without a limit"),
+        (("JSONB",), "JSONB, now JSON"),
+        (("REAL",), "numbers of single precision, now double"),
+    ):
+        if word and _is(kind, *names):
+            return said
     return ""
 
 
