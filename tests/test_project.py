@@ -1263,6 +1263,14 @@ def test_the_manifest_can_be_read_as_rdf(project: pathlib.Path) -> None:
         for column in table["columns"]
         if "is" in column
     }
+    sdo = rdflib.Namespace("https://schema.org/")
+    units = {
+        (str(graph.value(column, sdo.unitText)), str(code), str(code.datatype))
+        for column, code in graph.subject_objects(sdo.unitCode)
+    }
+    ucum = "http://qudt.org/schema/qudt/UCUMcs"
+    assert ("kg", "kg", ucum) in units
+    assert ("pieces", "{each}", ucum) in units
     skos = rdflib.Namespace("http://www.w3.org/2004/02/skos/core#")
     codes = {
         (str(graph.value(code, skos.notation)), str(term))

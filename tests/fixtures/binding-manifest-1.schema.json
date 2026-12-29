@@ -383,6 +383,18 @@
           "type": "string",
           "description": "The unit its numbers are in."
         },
+        "unit_code": {
+          "type": "string",
+          "description": "The unit's code in UCUM, case-sensitive, for a program that converts or compares numbers. Since varda 0.10."
+        },
+        "unit_is": {
+          "type": "string",
+          "description": "The same unit in a vocabulary of units such as QUDT, as an IRI. Since varda 0.10."
+        },
+        "quantity_kind": {
+          "type": "string",
+          "description": "What the unit measures, such as mass, as an IRI. Since varda 0.10."
+        },
         "unit_from": {
           "type": "string",
           "description": "The column that holds each row's unit, when it differs per row: the currency of an amount. Add up or compare only rows with the same one; counting them is fine. It is in not_summed_over too, and aggregate doesn't apply to it. Since varda 0.9."
