@@ -121,8 +121,9 @@ def _codes(data: Mapping[str, Any]) -> list[str]:
 class Editor:
     """Answers for one project, read from its folder every time.
 
-    Reading it takes a few hundredths of a second, and means a change made
-    in another editor is never missed.
+    That means a change made in another editor is never missed. It is quick
+    because :func:`.source.parse` keeps what each text says: a quarter of a
+    second for 380 tables, and a few hundredths for ten.
     """
 
     def __init__(

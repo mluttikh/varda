@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**33,405 lines of source**: 23,347 of code, 4,911 of docstrings, 1,421 of
-comment, 3,726 blank. The prose share is deliberate and is house style —
+**33,436 lines of source**: 23,361 of code, 4,920 of docstrings, 1,423 of
+comment, 3,732 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,675 tests in
-23,623 lines.
+checks and the reference page are all made from it. And 1,678 tests in
+23,717 lines.
 
 ### The five seams
 
@@ -281,6 +281,13 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — the editor is quick with hundreds of tables.** It reads the project
+again for each question of its page, so that a change made elsewhere is never
+missed. With 380 tables, opening one took 4 seconds, nearly all of it reading
+YAML that hadn't changed. What a text says is now kept, by the text itself. Opening
+takes 0.4 seconds, and the preview after a change 0.3 instead of 1.5.
+*`tests/test_editor_speed.py`*
 
 **0.10 — facts are found without foreign keys.** In a public database of 362
 tables without any (PUDL, about power in the US), `varda import duckdb` called each
