@@ -560,6 +560,166 @@ A table that stays another team's is not one to move. See
 [When they are already in the
 database](table-files.md#when-they-are-already-in-the-database).
 
+## Change a table that has data
+
+When you change a table file, `sql/mart.sql` changes, and the tables in your database
+don't. `varda compare` [says what is different](#compare-them-with-the-database). What
+to do about it depends on who watches the keys. This section is about DuckDB.
+
+**If the database holds the keys**, which is the default, DuckDB refuses many changes to
+a table that another table refers to:
+
+| Change | `ALTER TABLE` |
+| --- | --- |
+| A new column that may be empty | works |
+| Another type for a measure | works; fewer decimals round your numbers without a warning |
+| A longer `text(…)` | isn't needed: DuckDB doesn't hold a text to its length |
+| A new column that is required | refused in a dimension that a fact links to |
+| Another type or name for an attribute, or one less | the same |
+| Type 1 becomes type 2 | the same |
+| A new code in a code list, or another bound | not possible: a `CHECK` can't be changed |
+| A new dimension in a fact | the column works, its foreign key can't be added |
+
+For the rest, [make the database again](#make-it-again-with-its-rows).
+
+**If your tables change often**, set `constraints: asserted` in `varda.yaml`. The
+database then keeps its primary keys, and has no foreign keys, unique keys or checks.
+Each of these changes is an `ALTER TABLE`, or nothing at all for a code. Run `sql/assertions.sql` after each load, because nothing else finds a
+wrong key. A database that has its keys already loses them by making it again once.
+
+Put the statements of one change between `BEGIN` and `COMMIT`. If one fails, `ROLLBACK`
+undoes the others.
+
+### Make it again with its rows
+
+This makes a new file with the new tables, and copies the rows by the names of their
+columns. It only reads the old file. For 800,000 rows it takes a few seconds. Stop your
+pipeline first, or the rows that it adds in the meantime are missing.
+
+```python title="rebuild.py"
+import pathlib
+import sys
+
+import duckdb
+
+BEFORE, AFTER = pathlib.Path("before.duckdb"), pathlib.Path("after.duckdb")
+TABLES = pathlib.Path("out/sql/mart.sql")
+# Where a column gets its values, if the old table has none of that name.
+FROM = {
+    "dim_customer.segment": "customer_group",  # this was its name
+    "dim_customer.channel": "'unknown'",  # it is new, and required
+}
+# The columns that go away on purpose.
+GONE = {"dim_customer.fax"}
+
+
+def one(query):
+    """Run a query that answers with one number."""
+    return con.execute(query).fetchone()[0]
+
+
+def tables(database):
+    """Give the columns of each table, in the order they were made."""
+    found = con.execute(
+        "SELECT table_name, list(column_name ORDER BY column_index)"
+        " FROM duckdb_columns() JOIN duckdb_tables()"
+        " USING (database_name, schema_name, table_oid, table_name)"
+        " WHERE database_name = ? AND schema_name = 'mart'"
+        " GROUP BY table_oid, table_name ORDER BY table_oid",
+        [database],
+    )
+    return dict(found.fetchall())
+
+
+def copy(table, columns):
+    """Copy the rows; in a tree, those whose parent is there already."""
+    values = [FROM.get(f"{table}.{c}", f'"{c}"') for c in columns]
+    names = ", ".join(f'"{c}"' for c in columns)
+    rows = f"SELECT {', '.join(values)} FROM before.mart.{table}"
+    parents = con.execute(
+        "SELECT constraint_column_names[1], referenced_column_names[1]"
+        " FROM duckdb_constraints() WHERE database_name = ?"
+        " AND table_name = ? AND referenced_table = table_name",
+        [AFTER.stem, table],
+    ).fetchall()
+    if parents:
+        key = parents[0][1]
+        rows = f"SELECT * FROM ({rows}) AS r({names}) WHERE {key} NOT IN"
+        rows += f" (SELECT {key} FROM mart.{table})"
+        for parent, _ in parents:
+            rows += f" AND ({parent} IS NULL OR {parent} = {key} OR {parent}"
+            rows += f" IN (SELECT {key} FROM mart.{table}))"
+    while one(f"INSERT INTO mart.{table} ({names}) {rows}") and parents:
+        pass
+
+
+if AFTER.exists():
+    sys.exit(f"{AFTER} is there already")
+con = duckdb.connect(str(AFTER))
+con.execute(TABLES.read_text(encoding="utf-8"))
+con.execute(f"ATTACH '{BEFORE}' AS before (READ_ONLY)")
+old, new = tables("before"), tables(AFTER.stem)
+
+lost = {f"{t}.{c}" for t in new for c in old.get(t, ()) if c not in new[t]}
+lost -= GONE | {f"{t.split('.')[0]}.{name}" for t, name in FROM.items()}
+if lost:
+    con.close()
+    AFTER.unlink()
+    sys.exit(f"say in FROM or GONE what happens to: {', '.join(sorted(lost))}")
+
+for table, columns in new.items():
+    if table not in old:
+        continue
+    said = [c for c in columns if f"{table}.{c}" in FROM]
+    same = [c for c in columns if c in old[table] and c not in said]
+    copy(table, same + said)
+    names = ", ".join(f'"{c}"' for c in same)
+    other = one(
+        f"SELECT count(*) FROM (SELECT {names} FROM before.mart.{table}"
+        f" EXCEPT ALL SELECT {names} FROM mart.{table})"
+    )
+    print(f"{table}: {other} rows are missing or have another value")
+
+# With `surrogate-keys: sequence`, go on after the highest key.
+for table, column, default in con.execute(
+    "SELECT table_name, column_name, column_default FROM duckdb_columns()"
+    " WHERE database_name = ? AND column_default LIKE 'nextval(%'",
+    [AFTER.stem],
+).fetchall():
+    highest = one(f"SELECT max({column}) FROM mart.{table}") or 0
+    one(f"SELECT max({default}) FROM range({highest})")
+
+print("not copied:", ", ".join(sorted(old.keys() - new.keys())) or "nothing")
+con.close()
+```
+
+1. Say in `FROM` and `GONE` what varda can't know. A column that has another name is a
+   column less and a new one, for `varda compare` too. If `FROM` doesn't say where it
+   comes from, the script stops. Without that, the new one would be empty, and nothing
+   would tell you.
+2. Run it, and look at the rows with another value. After fewer decimals or a shorter
+   code there are some, and otherwise there should be none.
+3. Run `varda compare after.duckdb`, and the queries in `sql/assertions.sql` and
+   `sql/expectations.sql`.
+4. Give the new file the name of the old one, and keep the old one until you are sure.
+
+Two things to know:
+
+- **Views, and tables that aren't in your model, are not copied.** The script names those
+  tables, and not the views.
+- **The file can't be called `mart.duckdb`** if the schema is `mart`: DuckDB can't tell
+  them apart.
+
+When type 1 becomes type 2, the rows you have are the first versions. Say since when they
+hold, and that they are the current ones:
+
+```python
+FROM = {
+    "dim_customer.valid_from": "TIMESTAMP '1900-01-01'",
+    "dim_customer.is_current": "true",
+}
+```
+
 ## In CI
 
 ```yaml

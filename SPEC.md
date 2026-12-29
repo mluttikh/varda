@@ -76,8 +76,8 @@ constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,720 tests in
-24,298 lines.
+checks and the reference page are all made from it. And 1,733 tests in
+24,500 lines.
 
 ### The five seams
 
@@ -281,6 +281,13 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — the tutorial says how to change a table that has data.** DuckDB refuses
+to rename, remove or tighten a column of a table that a foreign key leads to, and
+can't change a `CHECK`. Of 11 common changes on a filled mart, `ALTER TABLE` did
+four. The page has a script that makes the database again and copies the rows. It
+stops at a column that would go unnoticed, as a new name is a column less and an
+empty one more. *`tests/test_changing_recipe.py`*
 
 **0.10 — a link says which date decides the version.** In the mart of power
 plants, rows of January 2022 led to another version of the same generator, and no
