@@ -167,10 +167,22 @@ def test_a_wrong_call_says_how_to_do_it_right(
 # ---------------------------------------------------------------------------
 
 
+def test_it_names_the_database_the_project_is_for(
+    copy: pathlib.Path,
+) -> None:
+    """And no other: a flag of one run isn't in the project."""
+    with (copy / "varda.yaml").open("a", encoding="utf-8") as file:
+        file.write("options: {dialect: duckdb}\n")
+    server = mcp.Server(copy)
+    assert tool(server, "list_tables")["engine"] == "duckdb"
+    table = tool(server, "get_table", table="Shipment")
+    assert table["engine"] == "duckdb"
+
+
 def test_it_lists_every_table(logistics: mcp.Server) -> None:
     said = tool(logistics, "list_tables")
 
-    assert said["engine"] == "postgres"
+    assert said["engine"] == mcp.UNSAID
     assert len(said["tables"]) == 11
     shipment = next(
         t for t in said["tables"] if t["table"] == "mart.fct_shipment"

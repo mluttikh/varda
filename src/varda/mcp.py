@@ -151,6 +151,10 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
+#: The engine of a project that doesn't name one.
+UNSAID = "not said in varda.yaml; ask which database this is"
+
+
 class ToolError(Exception):
     """A question that has no answer: said to the assistant, to try again."""
 
@@ -190,6 +194,19 @@ class Answers:
         version = self.manifest["source"].get("version")
         return f"{self.source} {version}" if version else self.source
 
+    @property
+    def engine(self) -> str:
+        """The database the SQL is for, or that nobody has said.
+
+        The dialect may be given on the command line only, and then the usual
+        one here would be a guess that reads as a fact.
+        """
+        project = self.model.project
+        said = project.settings.data.get("options") if project else None
+        if project and not (isinstance(said, dict) and said.get("dialect")):
+            return UNSAID
+        return str(self.manifest["source"].get("engine"))
+
     def tables(self) -> Iterator[tuple[dict[str, Any], Table]]:
         """Walk the tables: as the manifest has each, and as the model does."""
         for said in self.manifest.get("tables", []):
@@ -207,9 +224,8 @@ class Answers:
         ]
         if query.strip():
             found = self._search(query)
-        engine = self.manifest["source"].get("engine")
         out: dict[str, Any] = {
-            "engine": engine,
+            "engine": self.engine,
             "tables": [self._line(*one) for one in found],
         }
         if not found:
@@ -292,7 +308,7 @@ class Answers:
         out = {
             "source": self.source,
             "version": self.label,
-            "engine": self.manifest["source"].get("engine"),
+            "engine": self.engine,
             **{
                 key: said.get(key)
                 for key in ("name", "title", "role", "description", "owner")

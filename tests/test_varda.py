@@ -5071,6 +5071,8 @@ def test_varda_reads_its_examples_as_claiming_these() -> None:
         ("Reflexive", "Reporting"),
         ("Distance", "Reporting"),
         ("Determines", "City.geography"),
+        # Its grain has the product, which has versions.
+        ("OnePerMember", "Sale"),
     ]
 
 
@@ -7803,7 +7805,11 @@ def test_every_generator_leaves_an_imported_table_to_whoever_creates_it(
     model = _conformed(tmp_path)
     where = "core.main"
     assert "dim_shared" in generate_expectations(model)
-    assert "dim_shared" not in generate_expectations(model, "mart", where)
+    ours = generate_expectations(model, "mart", where)
+    assert "-- dim_shared" not in ours
+    # The fact's own claim reads it, where it is.
+    assert ours.count("dim_shared") == 1
+    assert 'JOIN "core"."main"."dim_shared"' in ours
 
     said = gen_comments.comments(model, imported=where)
     assert {t for t, _, _ in said} == {"fct_sale"}

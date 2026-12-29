@@ -384,6 +384,12 @@ stops consecutive versions from overlapping at their boundary.
 `sql/expectations.sql` checks that they don't, and that only the latest version
 is current.
 
+A fact links to one version. With a grain of one row per customer per month, the
+`UNIQUE` constraint sees two versions of a customer as two customers, so a load
+can add the same customer and month twice. `sql/expectations.sql` looks them up
+by their durable key, or else their natural key, and returns the ones with more
+than one row.
+
 !!! note "Version time is usually not business time"
     In practice `valid_from` records when the warehouse *noticed* a change, not
     when the change was true. dbt's `dbt_valid_from` and Data Vault's

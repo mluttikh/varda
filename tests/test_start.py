@@ -108,6 +108,20 @@ def test_a_title_stays_the_title(tmp_path: Path, title: str) -> None:
     assert project.load(tmp_path / "p").settings.data["title"] == title
 
 
+def test_init_writes_down_which_database_it_is_for(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Given to one command only, the next one is for PostgreSQL again."""
+    said = ["init", str(tmp_path / "a"), "--title", "T"]
+    assert main([*said, "--dialect", "duckdb"]) == 0
+    assert "PostgreSQL" not in capsys.readouterr().out
+    assert api.load(tmp_path / "a").registry.options.dialect == "duckdb"
+
+    said[1] = str(tmp_path / "b")
+    assert main(said) == 0
+    assert "options: {dialect: duckdb}" in capsys.readouterr().out
+
+
 def test_init_leaves_what_is_there(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

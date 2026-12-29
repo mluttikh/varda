@@ -10,7 +10,7 @@ import pathlib
 import sys
 from typing import TYPE_CHECKING
 
-from varda import api, gen_bindings, linkml, mcp, pin, suggest
+from varda import api, gen_bindings, gen_sql, linkml, mcp, pin, suggest
 from varda.bind import BindError
 
 from . import (
@@ -83,6 +83,12 @@ def _add_project(
     )
     p_init.add_argument(
         "--repo", default="", help="its GitHub repository, as owner/name"
+    )
+    p_init.add_argument(
+        "--dialect",
+        default="",
+        choices=sorted(gen_sql.DIALECTS),
+        help="the database the tables are for",
     )
     p_init.add_argument(
         "--tool-spec",
@@ -287,6 +293,7 @@ def cmd_init(args: argparse.Namespace) -> int:
             iri=args.iri,
             repo=args.repo,
             spec=args.tool_spec,
+            dialect=args.dialect,
         )
     except making.MakingError as exc:
         print(str(exc), file=sys.stderr)
@@ -296,6 +303,11 @@ def cmd_init(args: argparse.Namespace) -> int:
     into = "" if root.resolve() == pathlib.Path.cwd() else f"cd {root}, then "
     print(f"\nNext: {into}varda check, and varda serve to see the website.")
     print("Then: varda edit, to write the first table in the browser.")
+    if not args.dialect:
+        print(
+            "The SQL is for PostgreSQL. For another database, add this to "
+            "varda.yaml:\n  options: {dialect: duckdb}"
+        )
     print(
         "On GitHub: push the folder, and choose GitHub Actions under "
         "Settings, Pages."
