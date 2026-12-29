@@ -160,6 +160,7 @@ class Editor:
                     "title": words.title(t),
                     "kind": str(t.role or "").lower(),
                     "description": " ".join(t.description.split()),
+                    "short": words.first_sentence(t.description),
                     "open": counts.get(project.files[t.name], 0),
                     "draft": project.files[t.name] in project.drafts,
                     "folder": project.folder(t).path,
@@ -177,6 +178,7 @@ class Editor:
                 for t in model.tables
                 if not t.is_imported
             ],
+            "many": site.MANY,
             "shared": self._shared(project),
             "codes": [
                 {
@@ -184,6 +186,9 @@ class Editor:
                     "name": str(doc.data.get("codes") or rel),
                     "title": words.spoken(str(doc.data.get("codes") or rel)),
                     "description": str(doc.data.get("description") or ""),
+                    "short": words.first_sentence(
+                        str(doc.data.get("description") or "")
+                    ),
                     "open": counts.get(rel, 0),
                     "folder": reader.folder_of(rel),
                 }
@@ -273,6 +278,9 @@ class Editor:
                     "kind": lent.kind,
                     "description": " ".join(
                         str(data.get("description") or "").split()
+                    ),
+                    "short": words.first_sentence(
+                        str(data.get("description") or "")
                     ),
                     "by": lent.project.title,
                     "from": lent.origin,

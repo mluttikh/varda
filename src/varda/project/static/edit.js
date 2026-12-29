@@ -79,6 +79,7 @@
   let S = null; // the file being edited
   const stored = new WeakSet(); // entries the file already had
   const opened = new WeakSet(); // entries shown open
+  const unfolded = new Set(); // groups of the overview shown open
   const widened = new WeakSet(); // what has its More open, a file or an entry
   let tab = "page";
   let here = location.hash; // where we are, to go back to
@@ -164,19 +165,26 @@
     const card = (t) =>
       h("li", { class: "card" },
         tableLink(t),
-        h("p", {}, t.description),
+        h("p", {}, t.short),
         h("ul", { class: "badges" },
           t.kind && way !== "kind" ? h("li", {}, h("span", { class: `badge ${t.kind}` }, KIND_NAMES[t.kind])) : null,
           P.shown.filter((f) => t.shown?.[f.key] && f.key !== way).map((f) =>
             h("li", {}, h("span", { class: "chip" }, h("span", {}, f.title), ` ${t.shown[f.key].join(", ")}`))),
           t.draft ? h("li", {}, h("span", { class: "badge wanted" }, "Draft")) : null,
           t.open ? h("li", {}, h("span", { class: `badge ${t.draft ? "" : "wanted"}` }, `${t.open} to do`)) : null));
-    const section = ({ title, folder, about, tables }) =>
-      tables.length || folder ? h("section", {},
-        h("div", { class: "head" }, h("h2", {}, title),
-          folder && h("a", { href: `#/tables/${folder.path}/${FOLDER}`, "aria-label": `Edit the folder ${title}` }, "Edit folder")),
-        folder?.description || about ? h("p", { class: "muted" }, folder?.description || about) : null,
-        tables.length ? h("ul", { class: "cards" }, tables.map(card)) : h("p", { class: "muted" }, "No tables yet.")) : null;
+    // With many tables each group is closed at first, as on the site.
+    const folded = P.tables.length > P.many;
+    const section = ({ title, folder, about, tables }) => {
+      if (!tables.length && !folder) return null;
+      const edit = folder && h("a", { href: `#/tables/${folder.path}/${FOLDER}`, "aria-label": `Edit the folder ${title}` }, "Edit folder");
+      const said = folder?.description || about ? h("p", { class: "muted" }, folder?.description || about) : null;
+      const list = tables.length ? h("ul", { class: "cards" }, tables.map(card)) : h("p", { class: "muted" }, "No tables yet.");
+      if (!folded) return h("section", {}, h("div", { class: "head" }, h("h2", {}, title), edit), said, list);
+      const key = `${way} ${title}`;
+      return h("details", { class: "group", open: unfolded.has(key), ontoggle: (e) => unfolded[e.target.open ? "add" : "delete"](key) },
+        h("summary", {}, h("h2", {}, title), h("span", { class: "count" }, String(tables.length))),
+        said, edit && h("p", {}, edit), list);
+    };
     const matrix = facts.length && dims.length
       ? h("section", {},
           h("h2", {}, "Bus matrix"),
@@ -213,6 +221,8 @@
         [...new Set(lent.map((t) => t.by))].map((by) => section({ title: `Shared by ${by}`, tables: lent.filter((t) => t.by === by),
           about: "These are changed in their own project, and the same for everybody who uses them." })),
         section({ title: "Code lists", tables: P.codes.filter((c) => way !== "folder" || !c.folder) })));
+    const drawn = view.querySelector("table.matrix");
+    if (drawn) window.matrix(drawn);
   };
 
   // --- opening, previewing, saving -----------------------------------------
@@ -1469,6 +1479,15 @@
       h("dl", { class: "levels" }, Object.entries(P.levels).map(([l, said]) => [h("dt", {}, l), h("dd", {}, said)]))),
     asks(S.data, P.asked.declared, "Default")];
 
+  // Somebody may be typing when the form is drawn again. What the file gets
+  // has no space at the end, but they are only between two words.
+  const retype = (from, to) => {
+    const bare = (text) => text.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
+    if (!from.matches("input, textarea") || from.type !== to.type || bare(from.value) !== bare(to.value)) return;
+    if (to.value !== from.value) to.value = from.value;
+    if (from.selectionStart !== null) to.setSelectionRange(from.selectionStart, from.selectionEnd);
+  };
+
   const draw = () => {
     const scroll = window.scrollY;
     // The same place in the same field, as other fields may come and go. An
@@ -1493,7 +1512,9 @@
     else view.replaceChildren(h("div", { class: "split" }, form, pane()));
     if (focus >= 0) {
       const again = form.querySelector(`[data-path="${CSS.escape(at.dataset.path)}"]`);
-      (row ? again?.querySelectorAll(".entry")[nth] : again)?.querySelectorAll(CONTROLS)[focus]?.focus({ preventScroll: true });
+      const next = (row ? again?.querySelectorAll(".entry")[nth] : again)?.querySelectorAll(CONTROLS)[focus];
+      next?.focus({ preventScroll: true });
+      if (next) retype(active, next);
     }
     window.scrollTo(0, scroll);
     paint();

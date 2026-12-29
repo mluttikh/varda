@@ -69,15 +69,15 @@ table files*, has the reasoning.
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**33,436 lines of source**: 23,361 of code, 4,920 of docstrings, 1,423 of
-comment, 3,732 blank. The prose share is deliberate and is house style —
+**33,484 lines of source**: 23,396 of code, 4,929 of docstrings, 1,425 of
+comment, 3,734 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
 
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
-checks and the reference page are all made from it. And 1,678 tests in
-23,717 lines.
+checks and the reference page are all made from it. And 1,688 tests in
+23,829 lines.
 
 ### The five seams
 
@@ -281,6 +281,17 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.10 — a space typed is kept.** When the form was drawn again while somebody
+typed a name, the space at its end was lost: "Country of" became "Countryof".
+The field now keeps what is typed, and the place in it. *`scripts/web_check.py`*
+
+**0.10 — an overview of hundreds of tables.** With 380 tables the first page of
+the site was 129 screens high, and that of the editor much the same. With more
+than 40 tables each group is now closed at first, and a list shows only the
+first sentence of a description. A large bus matrix scrolls in its own frame,
+where the names stay in view, and has a filter for facts and one for
+dimensions. A small project looks as it did. *`tests/test_large_overview.py`*
 
 **0.10 — the editor is quick with hundreds of tables.** It reads the project
 again for each question of its page, so that a change made elsewhere is never

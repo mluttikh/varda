@@ -86,6 +86,25 @@ section > h2 a { color: inherit; }
 .matrix td, .matrix thead th { min-width: 44px; text-align: center; }
 .matrix tbody tr { border-top: 1px solid var(--line); }
 .matrix tbody tr:hover, .matrix tbody tr:hover th { background: var(--soft); }
+.filter { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 12px; font-size: var(--text-base); }
+.filter .input { width: 220px; }
+/* A large one scrolls in its own frame, where its names stay in view. A line
+   that is shared by two cells doesn't move with them, so each has its own. */
+.scroll.large { max-height: 75vh; overflow: auto; border-block: 1px solid var(--line); }
+.large .matrix { border-collapse: separate; border-spacing: 0; }
+.large .matrix :is(thead td, thead th) { position: sticky; top: 0; z-index: 2; padding-top: 8px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.large .matrix thead td { left: 0; z-index: 3; }
+.large .matrix tbody th { z-index: 1; min-width: min(200px, 36vw); max-width: min(320px, 40vw); white-space: normal; }
+.large .matrix thead span { max-height: 240px; overflow: hidden; text-overflow: ellipsis; }
+.large .matrix tbody tr + tr > * { border-top: 1px solid var(--line); }
+.group > summary { display: flex; gap: 8px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.group > summary::before { content: "›"; width: 12px; color: var(--muted); font-size: var(--text-lg); text-align: center; }
+.group[open] > summary::before { transform: rotate(90deg); }
+.group > summary::-webkit-details-marker { display: none; }
+.group > summary:hover h2 { color: var(--accent); }
+.group > summary ~ * { margin-top: 12px; }
+main > .group + .group, .home > .group + .group { margin-top: 0; }
+.count { padding: 0 7px; border-radius: var(--radius-pill); font-size: var(--text-xs); background: var(--accent-soft); color: var(--accent); }
 .dot { display: inline-grid; vertical-align: middle; place-items: center; width: 20px; height: 20px; border-radius: var(--radius-pill); background: var(--accent); color: var(--on-accent); font-size: var(--text-xs); font-weight: 600; }
 
 /* The drawing */

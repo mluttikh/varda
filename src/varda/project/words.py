@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 
 _SPLIT = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
+_END = re.compile(r"(?<=[.!?])(?<!\.[A-Za-z]\.) (?![a-z])")
+
 KIND = {"DIMENSION": "Dimension", "FACT": "Fact", "BRIDGE": "Bridge"}
 GRADE = {
     "is": "",
@@ -93,6 +95,15 @@ def sentence(text: str) -> str:
         return ""
     text = text[:1].upper() + text[1:]
     return text if text[-1] in ".!?" else f"{text}."
+
+
+def first_sentence(text: str) -> str:
+    """Read a text's first sentence, for a list.
+
+    An abbreviation such as "U.S." doesn't end it, and neither does a full
+    stop that goes on without a capital.
+    """
+    return _END.split(" ".join(text.split()), maxsplit=1)[0]
 
 
 def listed(names: list[str], word: str = "and") -> str:
