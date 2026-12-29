@@ -219,6 +219,9 @@
 
   const start = (more) => ({ file: null, hash: null, dirty: false, isNew: false, findings: [], suggestions: {}, asked: {}, gaps: [], folder: "", ...more });
 
+  // The page beside the form, once it is there.
+  let previewed = Promise.resolve();
+
   const open = async (file) => {
     const now = here;
     const found = await ask(`/api/table?file=${encodeURIComponent(file)}`);
@@ -232,7 +235,7 @@
     S = start({ kind, file, data: found.data, hash: found.hash, folder: folderOf(file) });
     keep();
     draw();
-    preview();
+    previewed = preview();
   };
 
   // Its own part of the form, opened up and in view.
@@ -262,7 +265,7 @@
     }
     S = start({ kind, data, isNew: true });
     draw();
-    preview();
+    previewed = preview();
     view.querySelector(".form input")?.focus();
   };
 
@@ -272,13 +275,13 @@
     if (!found) throw new Error(`there is no folder ${folderOf(file)}`);
     S = start({ kind: "folder", data: { title: found.title }, folder: found.path });
     draw();
-    preview();
+    previewed = preview();
   };
 
   const requirements = () => {
     S = start({ kind: "requirements", file: "varda.yaml", data: structuredClone(P.asked.said), hash: P.asked.hash });
     draw();
-    preview();
+    previewed = preview();
   };
 
   const keep = () => {
@@ -1875,7 +1878,6 @@
     here = location.hash;
     const now = here;
     S = null;
-    look();
     notice("");
     window.scrollTo(0, 0);
     const at = here.replace(/^#\/?/, "");
@@ -1901,6 +1903,7 @@
     } catch (error) {
       notice(error.message);
     }
+    previewed.then(look); // last, as it reads the project too
   };
 
   $("save").addEventListener("click", save);

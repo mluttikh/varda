@@ -10,6 +10,7 @@ is gone.
 
 from __future__ import annotations
 
+import functools
 import pathlib
 import re
 import textwrap
@@ -98,14 +99,43 @@ class Source:
         return self.lines.get(path, 1)
 
 
+#: How many texts to keep. More than a project has files: with fewer, reading
+#: them in turn would find none of them.
+KEPT = 8192
+
+
 def read(path: pathlib.Path) -> Source:
     """Read one file."""
     return parse(path, path.read_text(encoding="utf-8"))
 
 
 def parse(path: pathlib.Path, text: str) -> Source:
-    """Read a file's text, keeping whatever is wrong with it as problems."""
-    out = Source(path, text)
+    """Read a file's text, keeping whatever is wrong with it as problems.
+
+    The editor reads every file for each question of its page, and nearly all
+    are as they were. So what a text says is kept, by the text itself: then a
+    change made elsewhere is never missed. Each caller gets values of its own,
+    as some are filled in further.
+    """
+    kept = _parsed(text)
+    return Source(
+        path, text, _copy(kept.data), dict(kept.lines), list(kept.problems)
+    )
+
+
+def _copy(value: Any) -> Any:
+    """Copy names and lists; what they hold in the end never changes."""
+    if isinstance(value, dict):
+        return {k: _copy(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_copy(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=KEPT)
+def _parsed(text: str) -> Source:
+    """Read a text, once. Nobody may change what this gives."""
+    out = Source(pathlib.Path(), text)
     try:
         node = yaml.compose(text, Loader=yaml.SafeLoader)
     except yaml.MarkedYAMLError as exc:
