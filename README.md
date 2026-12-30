@@ -11,7 +11,7 @@ vocabulary, and turned into SQL.**
 
 > **Experimental.** Varda is published so it can be tried, not because the
 > design has settled. The format may still change in ways that break a model
-> written against an earlier version. Pin `varda~=0.10.0`.
+> written against an earlier version. Pin `varda~=0.11.0`.
 
 > **Coming from 0.4?** A model is a folder of table files now, no longer a
 > LinkML schema. One command converts it:
@@ -47,7 +47,7 @@ generates from it:
 
 ```console
 $ varda check examples/retail
-8 tables checked against 61 rules (varda 0.10.0): 0 errors, 0 warnings
+8 tables checked against 61 rules (varda 0.11.0): 0 errors, 0 warnings
 
 $ varda generate examples/retail --out out/
 wrote out/bindings.json
@@ -212,13 +212,13 @@ failed, `2` the invocation was wrong.
 
 ## Status
 
-**0.10.0 — experimental.** Published so it can be tried, not because the design
-has settled. It has been tried on a mart with 800,000 rows of public data, and
-not yet in production that we know of. No third party has written an extension.
+**0.11.0 — experimental.** Published so it can be tried, not because the design
+has settled. It has been tried on marts of public data, up to 800,000 rows,
+and not yet in production that we know of. No third party has written an extension.
 Pin it:
 
 ```
-varda~=0.10.0
+varda~=0.11.0
 ```
 
 0.5 is the largest break so far. Until 0.4 a model was a LinkML schema with
