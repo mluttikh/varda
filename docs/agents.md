@@ -70,6 +70,40 @@ Everything that isn't filled in is left out. So the answers are as good as the
 files: an assistant can't know that a measure is a daily position if its
 `additivity` says it is additive.
 
+## Write a rule at the number it is about
+
+Some numbers need a rule: *leave out shipments that were cancelled*, or *count
+only customers with a contract*. Write it in the `description` of the measure,
+even when the column that it needs is in another table:
+
+```yaml
+measures:
+  days_late:
+    description: >-
+      Days after the promised day. In a question about how punctual carriers are,
+      count only shipments of a Customer where has_delivery_agreement is true. But
+      if the question itself names a customer, count all of that customer's shipments.
+```
+
+An assistant reads the tables that it seems to need. For *how late are our
+carriers?* that isn't *Customer*, so it never sees a rule that is written there.
+In that place, a line that points to the measure is enough.
+
+Say also when the rule doesn't hold. Otherwise an assistant uses it for a
+question that asks for exactly what the rule leaves out.
+
+We measured this in a mart of real public tenders, on 31 December 2026, with
+Claude Haiku 5.5 and `varda mcp`. The rule was which tenders to count in a
+question about competition. Each question was asked three times:
+
+| Right answers | Rule in another table | Rule at the measure, with its exception |
+| --- | --- | --- |
+| 6 questions that need the rule | 6 of 18 | 18 of 18 |
+| 4 questions that don't | 6 of 12 | 12 of 12 |
+
+Six new questions, written before the second run, went right as well, all 18
+times. It is one model and one mart, and who wrote the rule wrote the questions.
+
 ## With a vocabulary in termloom
 
 `termloom mcp` has the same two tools for tables, with the same names and the same words
