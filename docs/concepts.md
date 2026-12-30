@@ -341,6 +341,38 @@ A row here is a question and not a mistake: two lines can have the same price. S
 the file is separate from `sql/expectations.sql`, and a load shouldn't stop on it.
 Counts and zeros are left out, as those are often equal by chance.
 
+### What is empty, and since when
+
+A column that may be empty can be empty in one row in a hundred, or in half of
+them. Both are right as far as the model goes, so no check says anything. Then a
+question about the time between two steps is answered from half of the rows, and
+nobody notices.
+
+`sql/hints.sql` has a query for each fact that shows it, in percent for each year.
+The year is that of the first date that the fact always has:
+
+| in_year | row_count | delivered_on_key | signed_by |
+| --- | --- | --- | --- |
+| 2024 | 41210 | 2.1 | 0.4 |
+| 2025 | 43954 | 1.9 | 38.0 |
+| 2026 | 45871 | 2.3 | 37.2 |
+
+One shipment in fifty has no delivery date, which may be fine. Since 2025 more than
+a third have nobody who signed. Perhaps a new carrier doesn't pass that on. If you
+find the reason, write it in the `description` of the column: a table with an empty
+cell says that something is missing, and never why.
+
+For a code list it shows which codes came or went, with the first and the last day
+they were used:
+
+| code | row_count | first_day | last_day |
+| --- | --- | --- | --- |
+| FAX | 812 | 2023-01-02 | 2024-06-28 |
+
+Codes that were used in the first year and in the last one are left out. The codes of
+a dimension get their dates from a fact that links to it. In the database of a tool
+that you use for the first time, these two queries are a good place to start.
+
 ## History: what happens when a value changes
 
 `scd_type` says what a dimension does when a source attribute changes: `0`

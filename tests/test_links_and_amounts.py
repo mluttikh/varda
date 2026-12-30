@@ -333,14 +333,19 @@ def test_a_currency_that_is_always_there_needs_no_query(
     assert "says what it is in" not in made(harbor)["sql/expectations.sql"]
 
 
+def repeats(con: duckdb.DuckDBPyConnection, sql: str) -> dict[str, object]:
+    """Give the answers about repeated amounts, and not the other hints."""
+    return {k: v for k, v in answers(con, sql).items() if "repeated" in k}
+
+
 def test_an_amount_of_the_whole_on_each_part_is_a_hint(
     harbor: pathlib.Path, filled: duckdb.DuckDBPyConnection
 ) -> None:
     files = made(harbor)
     # Zeros for two payers say nothing.
-    assert not answers(filled, files["sql/hints.sql"])
+    assert not repeats(filled, files["sql/hints.sql"])
     filled.execute("UPDATE mart.fct_harbor_dues SET dues = 80 WHERE dues = 0")
-    [(label, rows)] = answers(filled, files["sql/hints.sql"]).items()
+    [(label, rows)] = repeats(filled, files["sql/hints.sql"]).items()
     assert label == 'fct_harbor_dues.dues: is it repeated for each "payer"?'
     assert rows == [(1, 1, 80)]
     # It is no mistake as far as the model goes.
@@ -348,7 +353,7 @@ def test_an_amount_of_the_whole_on_each_part_is_a_hint(
     filled.execute(
         "UPDATE mart.fct_harbor_dues SET dues = 81 WHERE payer = 'Rhine'"
     )
-    assert not answers(filled, files["sql/hints.sql"])
+    assert not repeats(filled, files["sql/hints.sql"])
 
 
 def test_an_amount_of_a_port_on_each_of_its_berths_is_a_hint(
@@ -376,7 +381,7 @@ def test_an_amount_of_a_port_on_each_of_its_berths_is_a_hint(
           CROSS JOIN (SELECT 1 paid_on_key, 1 call_number, 'Acme' payer,
                       'EUR' currency)"""
     )
-    [(label, rows)] = answers(con, files["sql/hints.sql"]).items()
+    [(label, rows)] = repeats(con, files["sql/hints.sql"]).items()
     assert label.endswith('repeated for each "berth_key" of one "port_key"?')
     assert rows == [(1, 1, 60)]
 
@@ -385,10 +390,10 @@ def test_a_count_and_what_isnt_added_up_give_no_hint(
     harbor: pathlib.Path,
 ) -> None:
     change(harbor, DUES, "additivity: additive", "additivity: non_additive")
-    assert "SELECT" not in made(harbor)["sql/hints.sql"]
+    assert "is it repeated" not in made(harbor)["sql/hints.sql"]
     change(harbor, DUES, "additivity: non_additive", "additivity: additive")
     change(harbor, DUES, "decimal(9,2)", "integer")
-    assert "SELECT" not in made(harbor)["sql/hints.sql"]
+    assert "is it repeated" not in made(harbor)["sql/hints.sql"]
 
 
 # --- what a snapshot of steps lacks -----------------------------------------

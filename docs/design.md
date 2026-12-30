@@ -1014,6 +1014,15 @@ which is what makes it safe to stop a load on them. One query that may be wrong
 would end that, so `hints.sql` stands apart. It is generated from `additivity`
 alone, takes no threshold, and gives counts for a person to judge.
 
+The percentage that is empty in each column, per year, has no threshold either. In
+the tenders of eleven years, half of the awards had no contract notice, and every
+check was content. A limit, such as *at most 5% empty*, asks for a number that nobody
+knew. Reporting only what differs from the years before would have missed it, as it
+was so in every year. So the query shows all years, and leaves the judging to whoever
+knows the data. In the same way it shows the first and last day of a code, and no
+check compares a code with a period: an award of 2018 rightly names a procedure that
+the law had dropped in 2016.
+
 ## Why the grain sentence is not checked against the columns
 
 A fact declares its grain twice — as columns and as a sentence — and nothing
