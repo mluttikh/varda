@@ -74,7 +74,8 @@ load, and a lakehouse can't do it at all. The weaker levels stop the checking
 without losing the claim, which moves into `sql/assertions.sql`. What no
 constraint can state, such as a type-2 history without overlaps, is in
 `sql/expectations.sql`, as queries of the same kind. What only looks wrong, such
-as an amount that is repeated on each part of a whole, is in `sql/hints.sql`.
+as an amount that is repeated on each part of a whole, is in `sql/hints.sql`. That
+file also shows how much of each column is empty, per year.
 
 **Four dialects** for the DDL — `postgres` (the default), `duckdb`,
 `snowflake`, `sqlserver`. Named rather than assumed, because there is no
