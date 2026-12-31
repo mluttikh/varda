@@ -721,6 +721,7 @@
           { placeholder: "kg, EUR, count" });
       // The likely one is filled in: a dimension named after what it holds.
       const likely = others.find(([n]) => /currency|unit/.test(n))?.[0] || "";
+      if (path[0] === "values") return one; // a code has one unit
       return h("div", { class: "pair" }, one,
         h("label", { class: "per-row" },
           h("input", { type: "checkbox", checked: perRow, onchange: (e) => { at.set(e.target.checked ? { from: likely } : ""); draw(); } }),
@@ -861,6 +862,12 @@
       return h("div", { class: "chosen" }, h("div", { class: "pair" },
         select({ get: () => now.nothing, set: (v) => { now.nothing = v; touch(); } }, Object.entries(P.reasons)), clear));
     }
+    if (typeof now === "object" && "from" in now) {
+      return h("div", { class: "chosen" },
+        h("div", { class: "pair" }, h("strong", {}, "It differs per row"), clear),
+        h("p", { class: "help" }, "Which columns say what it is? Such as the name of a parameter."),
+        chips({ get: () => now.from, set: (v) => at.set({ from: v.length ? v : "" }) }, ["dimensions", ownSection()], true, path[1]));
+    }
     const pairs = typeof now === "string" ? [["is", now]] : Object.entries(now);
     if (pairs.length > 1 || Array.isArray(pairs[0][1])) {
       return h("div", { class: "chosen" }, `Several terms: ${pairs.map(([, t]) => t).join(", ")}. Change them in the file.`);
@@ -931,7 +938,8 @@
           option([h("strong", {}, t.name), " ", h("span", { class: "muted" }, t.newer ? `${t.says}, newer than ${t.newer.release || "your release"}` : t.says), t.definition && h("p", {}, t.definition)],
             () => choose(t.curie))),
         option(typed ? `Not there: ask for a term for “${typed}”` : "Not there: ask for a new term", () => choose({ wanted: typed || " " }), "other"),
-        option("It needs no term", () => choose({ nothing: Object.keys(P.reasons)[0] }), "other"));
+        option("It needs no term", () => choose({ nothing: Object.keys(P.reasons)[0] }), "other"),
+        ...([ownSection(), "measures"].includes(path[0]) ? [option("It differs per row", () => choose({ from: "" }), "other")] : []));
       list.hidden = false;
       at = 0;
       mark(0);
@@ -982,6 +990,11 @@
       else delete m.not_additive_over;
     }
     for (const [, d] of [...(S.data[ownSection()] || []), ...(S.data.measures || [])]) {
+      if (d.means?.from) {
+        const told = [d.means.from].flat().map(swapped).filter(Boolean);
+        if (told.length) d.means = { from: told.length > 1 ? told : told[0] };
+        else delete d.means;
+      }
       if (d.unit?.from !== from) continue;
       if (to) d.unit = { from: to };
       else delete d.unit;

@@ -38,6 +38,9 @@ column holds. The site lists the requests, and so does
 [the manifest](#publish-what-the-model-means). The answer
 [comes back to this place](#get-an-answer-to-a-request).
 
+A column that holds something else in each row, such as the value of a parameter,
+says which column to look at: [`means: {from: parameter}`](concepts.md#when-the-meaning-differs-per-row).
+
 `nothing` takes one of three reasons:
 
 | | |

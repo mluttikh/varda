@@ -341,6 +341,17 @@ class Project:
                 if isinstance(s.data.get("codes"), str) and _bound(s.data)
             ]
             + [n for n, c in self.shared.codes.items() if _bound(c.doc.data)],
+            measured=[
+                str(s.data["codes"])
+                for s in self.codes.values()
+                if isinstance(s.data.get("codes"), str)
+                and fields.has_units(s.data)
+            ]
+            + [
+                n
+                for n, c in self.shared.codes.items()
+                if fields.has_units(c.doc.data)
+            ],
             given=self.types,
             groups=self.groups,
         )
@@ -770,6 +781,15 @@ def _check_settings(data: Mapping[str, Any]) -> list[Problem]:
                     "unit: {from: …} at the measure",
                 )
             )
+        means = raw.get("means") if isinstance(raw, Mapping) else None
+        if isinstance(means, Mapping) and "from" in means:
+            out.append(
+                Problem(
+                    ("types", str(name), "means"),
+                    "a type doesn't know the columns of a table; write "
+                    "means: {from: …} at the column",
+                )
+            )
     for name, iri in (data.get("prefixes") or {}).items():
         if not isinstance(iri, str):
             out.append(
@@ -1015,7 +1035,8 @@ def _others(
     """Name the other columns of the table that one refers to.
 
     Those that are the same in every row with a number, the one that holds
-    the unit of each row, and the one whose date decides the version.
+    the unit of each row, those that say what it is, and the one whose date
+    decides the version.
     """
     links = data.get("dimensions") or {}
 
@@ -1029,6 +1050,9 @@ def _others(
     per_row = fields.unit_from(details.get("unit"))
     if per_row:
         out["varda:unit_from"] = called(per_row)
+    said = [called(name) for name in fields.means_from(details.get("means"))]
+    if said:
+        out["varda:means_from"] = said
     if details.get("as_of"):
         head, dot, tail = str(details["as_of"]).partition(".")
         out["varda:as_of"] = f"{called(head)}{dot}{tail}"
@@ -1183,6 +1207,7 @@ def _enum(doc: Source, origin: str | None = None) -> Enumeration:
                 source_values=tuple(
                     map(str, reads.values(details.get("source_value")))
                 ),
+                unit_of_measure=_unit(details.get("unit")),
             )
         )
     means = data.get("means")
@@ -1367,6 +1392,10 @@ class _Reader:
             unit = column.annotations.text("varda:unit_from")
             if unit is not None:
                 _set(column, unit_from=Ref(unit, table.column(unit)))
+            said = column.annotations.get("varda:means_from") or ()
+            _set(
+                column, means_from=tuple(Ref(n, table.column(n)) for n in said)
+            )
             when = column.annotations.text("varda:as_of")
             if when is not None:
                 head, _, tail = when.partition(".")

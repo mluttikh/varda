@@ -36,6 +36,7 @@ from .gen_sql import (
     qualified,
     quoted,
 )
+from .project import words
 from .snapshot import Additivity, UnboundReason
 
 if TYPE_CHECKING:
@@ -209,6 +210,7 @@ class _Words:
         if column.unit:
             parts.append(f"Unit: {column.unit}.")
         parts.append(_summing(column))
+        parts.append(_per_row(column))
         if column.unit_from is not None:
             held = _physical(column, column.unit_from.name)
             parts.append(
@@ -278,13 +280,28 @@ class _Words:
             if value.meaning:
                 name = self._entity(self._iri(value.meaning))[1]
             name = name or value.title or ""
-            shown.append(f"{value.text} = {name}" if name else value.text)
+            said = f"{value.text} = {name}" if name else value.text
+            shown.append(f"{said} ({value.unit})" if value.unit else said)
         more = len(values) - MAX_CODES
         tail = f"; and {more} more" if more > 0 else ""
         lead = "Codes"
         if enum.uri:
             lead += f", each a kind of {self._named(enum.uri)}"
         return f"{lead}: {'; '.join(shown)}{tail}."
+
+
+def _per_row(column: Column) -> str:
+    """Say which columns tell what this one holds, if it differs per row."""
+    if not column.means_from:
+        return ""
+    said = [_physical(column, ref.name) for ref in column.means_from]
+    named = words.listed(said)
+    if not column.is_measure:
+        return f"What it is differs per row: see {named}."
+    return (
+        f"What this number is differs per row: see {named}. Add up or compare "
+        f"only rows with the same {named}."
+    )
 
 
 def _summing(column: Column) -> str:

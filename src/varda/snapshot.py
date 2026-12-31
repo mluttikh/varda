@@ -352,7 +352,16 @@ class PermissibleValue:
     #: What the source has where this code is meant, ``""`` included; empty
     #: when nothing says so.
     source_values: tuple[str, ...] = ()
+    #: What a number is in where this code says what it is: see
+    #: :attr:`Column.means_from`.
+    unit_of_measure: Unit | None = None
     enum: Enumeration = field(init=False, repr=False)
+
+    @property
+    def unit(self) -> str | None:
+        """The unit, as the label a reader would recognize."""
+        found = self.unit_of_measure
+        return None if found is None else found.label
 
     def __str__(self) -> str:
         """Render as ``Enum.code``, which is how findings name a value."""
@@ -482,6 +491,10 @@ class Column:
     #: The column of this table that holds each row's unit, such as the
     #: currency of an amount, or ``None``. Then :attr:`unit` is ``None``.
     unit_from: Ref[Column] | None = None
+    #: The columns of this table that say, together, what this one holds in
+    #: each row: the name of a parameter beside its value. Empty for a column
+    #: that holds the same thing in every row.
+    means_from: tuple[Ref[Column], ...] = ()
     #: The column of this table whose date decides which version of a type-2
     #: member this foreign key leads to, or ``None``.
     as_of: Ref[Column] | None = None
