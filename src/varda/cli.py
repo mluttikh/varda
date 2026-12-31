@@ -18,7 +18,7 @@ import sys
 import textwrap
 from typing import TYPE_CHECKING, Any
 
-from . import __version__, api, bind, gen_sql, linkml, project
+from . import __version__, api, bind, gen_comments, gen_sql, linkml, project
 from .ext import ExtensionError, Options, RuleError
 from .project import commands, compared, explain
 from .project.found import ImportFailedError
@@ -60,6 +60,11 @@ def _key_modes() -> str:
 def _enum_modes() -> str:
     """Name the enum storage modes, for the flag's help text."""
     return ", ".join(gen_sql.ENUM_MODES)
+
+
+def _comment_modes() -> str:
+    """Name what a comment can say, for the flag's help text."""
+    return ", ".join(gen_comments.COMMENT_MODES)
 
 
 def _above(start: pathlib.Path) -> pathlib.Path | None:
@@ -261,6 +266,7 @@ def _options(args: argparse.Namespace, configured: Options) -> Options:
         "surrogate_keys": args.surrogate_keys,
         "enums": args.enums,
         "imported": args.imported_in,
+        "comments": args.comments,
     }
     return dataclasses.replace(
         configured, **{k: v for k, v in given.items() if v is not None}
@@ -633,6 +639,15 @@ def _run_options(
         help=(
             f"how an enum column's code list is stored ({_enum_modes()}); "
             f"native makes each one a type where the engine has one"
+        ),
+    )
+    # Not `choices`, for the same reason.
+    run.add_argument(
+        "--comments",
+        metavar="MODE",
+        help=(
+            f"what a comment in the database says ({_comment_modes()}); "
+            f"description is only that text, as it is written"
         ),
     )
     run.add_argument(

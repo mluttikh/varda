@@ -66,10 +66,10 @@ table files*, has the reasoning.
 | `suggest.py` | ~920 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
 | `mcp.py` | ~810 | `varda mcp`: the tables for AI assistants, over the Model Context Protocol. The three tools (`Answers`), the files read again when they change (`Server`), and the protocol. |
 | `cli.py` | ~880 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
-| `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
+| `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`, and varda's own comments through `commented`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**34,675 lines of source**: 23,850 of code, 5,036 of docstrings, 1,436 of
+**34,943 lines of source**: 23,850 of code, 5,036 of docstrings, 1,436 of
 comment, 3,791 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -77,7 +77,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 1,736 tests in
-25,345 lines.
+25,551 lines.
 
 ### The five seams
 
@@ -281,6 +281,21 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.12 — a comment can be the description only.** In a mart whose databases had
+comments already, 1,465 columns and 132 tables of a new database differed in the
+comment only. `comments: description` under `options:`, or `--comments`, gives each
+description to the letter, in `comments.sql`, `python/mart.py` and
+`binding_assertions.sql` together. `full` is the default.
+*`tests/test_comments.py`*
+
+**0.12 — the import knows varda's comments, and an index.** Its own sentences came back
+as descriptions, and the next comment said them twice. `project/commented.py` takes them
+off and writes the unit, the additivity, the grain, the version and the names of the
+codes where a table file has them. A whole number called an index, a rank or a month was
+a measure, so that somebody had to say it is non-additive; it is now a degenerate
+dimension, and the report says so.
+*`tests/test_import_comments.py`*
 
 **0.12 — the module needn't be in Git.** In a mart of 60 folders, new tables of
 different teams kept conflicting in the one generated module, which an ETL and an API

@@ -854,13 +854,15 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
     *,
     imported: str | None = None,
     checks: str | None = None,
+    comments: str = gen_comments.DEFAULT_COMMENTS,
 ) -> str:
     """Render the whole model as one SQLAlchemy Core module.
 
     Of the tables the run creates: one ``imported`` names as elsewhere is
     not in ``metadata``, so ``create_all`` does not create it either.
     ``checks`` declares or leaves out each `CheckConstraint` apart from
-    ``level``, as the DDL does.
+    ``level``, as the DDL does. ``comments`` is what each comment says, as in
+    ``comments.sql``.
     """
     place = analysis.Placement(schema, imported)
     # A dialect with no way to mark a constraint unenforced, which is the
@@ -932,7 +934,7 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
         comments={
             (table, column): text
             for table, column, text in gen_comments.comments(
-                model, schema=schema, imported=imported
+                model, schema=schema, imported=imported, mode=comments
             )
         },
     )
@@ -1181,5 +1183,6 @@ def run(ctx: Context) -> dict[str, str]:
             opts.enums,
             imported=opts.imported,
             checks=opts.checks,
+            comments=opts.comments,
         )
     }

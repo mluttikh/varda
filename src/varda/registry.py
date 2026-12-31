@@ -81,6 +81,7 @@ OPTION_KEYS = {
     "surrogate-keys": "surrogate_keys",
     "enums": "enums",
     "imported-in": "imported",
+    "comments": "comments",
 }
 
 

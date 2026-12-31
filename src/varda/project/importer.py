@@ -18,7 +18,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from . import limits, source
+from . import commented, limits, source
 from .fields import COLUMNS, NAME, WORD
 from .found import ImportFailedError
 from .kinds import (
@@ -28,6 +28,7 @@ from .kinds import (
     called,
     identifies,
     named_kind,
+    ordinal,
     plain,
     versions,
     whole,
@@ -55,6 +56,9 @@ class Imported:
     #: What stops the generated SQL, whatever the files say.
     clash: str = ""
 
+
+#: What the report says of the comments varda wrote itself.
+TAKEN = "changed: comments that varda wrote, now fields of the table files"
 
 #: How the column of a reference starts and ends, around the role.
 _REFERENCE = re.compile(r"(dim_|fk_)?(.+?)(_key|_id|_sk|_fk)?", re.IGNORECASE)
@@ -107,11 +111,22 @@ class _Reading:
     bounds: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: What tells the rows of a fact apart beside its grain.
     telling: frozenset[str] = frozenset()
+    #: Its grain, or its natural key, as its columns are called here.
+    unique: frozenset[str] = frozenset()
 
     @property
     def housekeeping(self) -> frozenset[str]:
         """Name the version columns, as the database does."""
         return frozenset(c.name for c in self.versions.values())
+
+    @property
+    def ordered(self) -> frozenset[str]:
+        """Name the columns that are a place or a period, as a file does."""
+        return frozenset(
+            self.names[c.name]
+            for c in self.table.columns.values()
+            if c.name not in self.codes and ordinal(c)
+        )
 
     @property
     def base(self) -> str:
@@ -354,8 +369,14 @@ class _Importer:
         self._name(reading)
         self._constraints(reading)
         out: dict[str, Any] = {kind: reading.name}
-        if table.description:
-            out["description"] = table.description
+        said, grain = table.description, ""
+        if kind != "dimension":
+            said, grain = commented.table(said)
+        if said:
+            out["description"] = said
+        if grain:
+            out["grain"] = grain
+            self._note(TAKEN, table.name)
         start = self.naming.get(kind, NAMING[kind])
         if table.name != f"{start}{reading.base}":
             out["physical_name"] = table.name
@@ -363,6 +384,7 @@ class _Importer:
             unique = self._dimension(reading, out)
         else:
             unique = self._grain(reading, out)
+        reading.unique = unique
         links, columns, measures = self._columns(reading, unique)
         parts = {"dimensions": links, COLUMNS[kind]: columns}
         if kind == "dimension":
@@ -389,7 +411,7 @@ class _Importer:
                 if made:
                     columns[name] = made
             elif column.name in reading.housekeeping:
-                made = self._version(name, column)
+                made = self._version(reading, name, column)
                 if made:
                     columns[name] = made
             elif reading.kind != "dimension" and _measured(
@@ -400,6 +422,13 @@ class _Importer:
                 columns[name] = self._column(
                     reading, column, required=name in unique
                 )
+        ordered = [n for n in columns if n in reading.ordered]
+        if ordered and reading.kind != "dimension":
+            self.out.inferred.append(
+                f"{', '.join(ordered)} of {table.name} "
+                f"{'is no measure' if len(ordered) == 1 else 'are no measures'}"
+                ", by name: a position or a period, and no amount"
+            )
         if measures:
             self.out.inferred.append(
                 f"the measures of {table.name} are {', '.join(measures)}, "
@@ -503,9 +532,29 @@ class _Importer:
 
     # --- a column ---------------------------------------------------------
 
-    def _said(self, column: Column) -> dict[str, Any]:
-        said = column.description
-        return {"description": said} if said else {}
+    def _said(self, reading: _Reading, column: Column) -> dict[str, Any]:
+        """Write a description, and what varda's own comment says beside it."""
+        said, more = column.description, dict[str, Any]()
+        listed = reading.codes.get(column.name)
+        if column.name in reading.links:
+            said, more = commented.reference(said, reading.names)
+        elif listed is not None:
+            values = self.lists[listed]["values"]
+            said, titles, term = commented.codes(said, values)
+            if term:
+                self._note(
+                    "left: the term that the codes of a list are kinds of",
+                    f"{listed} ({term})",
+                )
+            for code, title in titles.items():
+                values[code] = {"title": title, **(values[code] or {})}
+        elif reading.kind != "dimension" and _measured(
+            column, reading, reading.unique
+        ):
+            said, more = commented.measure(said, reading.names)
+        if said != column.description:
+            self._note(TAKEN, column)
+        return more | ({"description": said} if said else {})
 
     def _link(self, reading: _Reading, column: Column) -> Any:
         """Write a reference to a dimension."""
@@ -519,7 +568,7 @@ class _Importer:
                 "to, now of its type",
                 column,
             )
-        details = {"to": target, **self._said(column)}
+        details = {"to": target, **self._said(reading, column)}
         if column.nullable:
             details["required"] = False
         usual = self.naming.get("reference") or link_column("{role}")
@@ -529,7 +578,8 @@ class _Importer:
 
     def _key(self, reading: _Reading, column: Column) -> dict[str, Any] | None:
         """Write what a surrogate key says beyond being one."""
-        details = {**self._typed(reading, column), **self._said(column)}
+        details = self._typed(reading, column)
+        details |= self._said(reading, column)
         if details.get("type") == "integer":
             del details["type"]
         name = reading.names[column.name]
@@ -544,14 +594,16 @@ class _Importer:
             )
         return details or None
 
-    def _version(self, name: str, column: Column) -> dict[str, Any] | None:
+    def _version(
+        self, reading: _Reading, name: str, column: Column
+    ) -> dict[str, Any] | None:
         """Write what a version column says beyond what varda does."""
         _, typed, required, _ = VERSIONS[name]
         details: dict[str, Any] = {}
         found = self._type(column)
         if found != typed:
             details["type"] = found
-        details |= self._said(column)
+        details |= self._said(reading, column)
         if column.nullable is required:
             details["required"] = not column.nullable
         if column.name != name:
@@ -562,7 +614,8 @@ class _Importer:
         self, reading: _Reading, column: Column, *, required: bool
     ) -> Any:
         """Write a column, or a measure without what it can be summed over."""
-        details = {**self._typed(reading, column), **self._said(column)}
+        details = self._typed(reading, column)
+        details |= self._said(reading, column)
         if column.nullable is required:
             details["required"] = not column.nullable
         details |= reading.bounds.get(column.name, {})
@@ -705,6 +758,7 @@ def _measured(
         and reading.names[column.name] not in unique | reading.telling
         and column not in reading.table.key
         and not identifies(column)
+        and not ordinal(column)
     )
 
 

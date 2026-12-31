@@ -897,7 +897,18 @@ them.
 It is the same text as in `comments.sql`. When the module had only the
 description, a database had two sources for one comment: Alembic took back what
 `comments.sql` had set, and `binding_assertions.sql` reported what `create_all`
-had. There is no option for it, because one of its two values would be that.
+had. So there was no option for it: one that is off for one of the two would be
+that again.
+
+`comments: description` is an option of the run, and all three read it. It came
+with a mart whose databases had comments already, written by hand. There, 1,465
+columns and 132 tables of a new database differed from an old one in the comment
+only. It gives the description to the letter, because a full stop added is a
+difference too. `full` stays the default: what an agent reads in the catalog
+before it writes a query is what these comments are for. There is nothing in
+between, such as full without the sentence about sums. A sentence that is wrong
+is an answer in the table file that is wrong, and the website, `bindings.json`
+and `varda mcp` repeat it.
 
 ## Why the SQLAlchemy module names no database
 

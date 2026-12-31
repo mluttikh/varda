@@ -187,7 +187,7 @@ def as_of_words(column: Column) -> str:
 #: What a semi-additive measure takes in place of the sum. In which order
 #: matters: the last value of each product counts one that was sold out in
 #: June in the stock of December.
-_INSTEAD = {
+INSTEAD = {
     SemiAdditiveAggregate.LAST: "for a period, take only the rows of its last "
     "{over}, and sum those over the other dimensions",
     SemiAdditiveAggregate.FIRST: "for a period, take only the rows of its "
@@ -219,7 +219,7 @@ def instead_of_sum(column: Column, over: str = "") -> str:
             for one, key in zip(found, keys, strict=True)
         ]
         over = ", ".join(named) or "member"
-    return _INSTEAD[chosen].format(over=over)
+    return INSTEAD[chosen].format(over=over)
 
 
 def type_params(column: Column) -> tuple[int, ...]:

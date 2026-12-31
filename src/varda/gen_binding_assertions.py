@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 
 from . import analysis
 from .bind import RETIRED
-from .gen_comments import comments, language_of
+from .gen_comments import DEFAULT_COMMENTS, comments, language_of
 from .gen_sql import (
     DEFAULT_DIALECT,
     DEFAULT_ENUMS,
@@ -70,24 +70,27 @@ def run(ctx: Context) -> dict[str, str]:
             dialect_name=ctx.options.dialect,
             enums=ctx.options.enums,
             imported=ctx.options.imported,
+            comment_mode=ctx.options.comments,
         )
     }
 
 
-def generate(
+def generate(  # noqa: PLR0913 — one keyword per option, all optional
     model: Model,
     *,
     schema: str = "mart",
     dialect_name: str = DEFAULT_DIALECT,
     enums: str = DEFAULT_ENUMS,
     imported: str | None = None,
+    comment_mode: str = DEFAULT_COMMENTS,
 ) -> str:
     """Render the binding assertions as one runnable script.
 
     ``enums`` is read for one thing: a code list stored as an enum type is
     compared as text, because PostgreSQL refuses to compare an enum with a
     code its type does not hold — and a retired code is exactly that.
-    Of the tables the run creates only, as the comments script is.
+    Of the tables the run creates only, as the comments script is, and with
+    the comments ``comment_mode`` gives that script.
     """
     sql = dialect(dialect_name)
     place = analysis.Placement(schema, imported)
@@ -123,6 +126,7 @@ def generate(
         dialect_name=dialect_name,
         language=language_of(model),
         imported=imported,
+        mode=comment_mode,
     )
     tables: list[tuple[tuple[str, ...], str]] = [
         ((t,), text) for t, c, text in said if c is None
