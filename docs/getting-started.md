@@ -47,7 +47,7 @@ instead, and fill in what they don't say.
 ```console
 $ varda check
 
-0 tables checked against 61 rules (varda 0.11.0): 0 errors, 0 warnings
+0 tables checked against 61 rules (varda 0.12.0): 0 errors, 0 warnings
 $ varda serve
 ```
 
@@ -149,7 +149,7 @@ a type or a field of your own.
 
 ```console
 $ varda check
-2 tables checked against 61 rules (varda 0.11.0): 0 errors, 0 warnings
+2 tables checked against 61 rules (varda 0.12.0): 0 errors, 0 warnings
 ```
 
 Make a mistake, such as `addditive` for the additivity of `quantity` and
@@ -163,7 +163,7 @@ ERROR P001  tables/order_line.yaml:5 grain_columns
 ERROR P001  tables/order_line.yaml:15 quantity.additivity
         addditive is not a choice here; did you mean additive?
 
-2 tables checked against 61 rules (varda 0.11.0): 2 errors, 0 warnings
+2 tables checked against 61 rules (varda 0.12.0): 2 errors, 0 warnings
 ```
 
 `--strict` also fails on warnings. `varda explain V204` says what one rule is
@@ -838,7 +838,7 @@ Then add the package, here with [Hatch](https://hatch.pypa.io/):
 ```toml title="pyproject.toml"
 [build-system]
 # One minor release for everybody, so that everybody gets the same module.
-requires = ["hatchling", "varda~=0.11.0"]
+requires = ["hatchling", "varda~=0.12.0"]
 build-backend = "hatchling.build"
 
 [project]
