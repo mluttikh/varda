@@ -1,6 +1,6 @@
 [build-system]
 # One minor release for everybody, so that everybody gets the same module.
-requires = ["hatchling", "varda~=0.11.0"]
+requires = ["hatchling", "varda~=0.12.0"]
 build-backend = "hatchling.build"
 
 [project]
