@@ -54,6 +54,8 @@ dev = [
     "pyyaml>=6",
     "types-PyYAML>=6",
     "build>=1",
+    # Builds examples/package, a mart that is a Python package.
+    "hatchling>=1.24",
     "twine>=5",
     # Vendors the actionlint binary. The workflows are code that only
     # ever runs on a push, so a mistake in them is otherwise found by
@@ -208,6 +210,8 @@ convention = "pep257"
 
 [tool.ruff.lint.per-file-ignores]
 "bench/**" = ["INP001"]  # a script, and no package
+# What a reader copies: without our comments for a linter, or types.
+"examples/**" = ["ARG002", "F403", "INP001", "S603"]
 "__init__.py" = ["F401"]
 "tests/**" = [
     "D103",    # undocumented-public-function

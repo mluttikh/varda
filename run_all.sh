@@ -49,7 +49,8 @@ DIA=$(mktemp -d)
 trap 'rm -rf "$OUT" "$DIA"' EXIT
 for dialect in postgres duckdb snowflake sqlserver; do
   for level in enforced asserted none; do
-    for model in examples/*/; do
+    # Not examples/package: its varda.yaml has a place for the module.
+    for model in examples/{retail,logistics,snowflake}/; do
       "$PY/varda" generate "$model" --out "$DIA/$dialect-$level" \
         --dialect "$dialect" --constraints "$level" >/dev/null
     done

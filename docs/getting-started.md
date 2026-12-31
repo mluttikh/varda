@@ -760,9 +760,13 @@ file no generator writes, such as a README beside the output, is left alone.
 
 ### Generated files in Git
 
-Commit the generated files if your code imports them from the repository, or if
-you want to see in a pull request what a change does to the SQL. Otherwise leave
-them out, and run `varda generate` where you build.
+Leave them out of Git if you can, and run `varda generate` where you build. That is
+what we advise when several teams change one mart, because a file that no branch has
+can't conflict. Code that imports the SQLAlchemy module doesn't need it in Git
+either: [make the mart a package](#make-the-mart-a-python-package).
+
+Commit them if the place where you build can't install varda, or if you want to see
+in a pull request what a change does to the SQL.
 
 Two branches that each add a table usually merge by themselves. They conflict
 when the new tables come right after each other in a generated file. Don't solve
@@ -776,6 +780,10 @@ $ git merge --continue
 
 `varda verify` in your CI fails when somebody forgets it.
 
+Don't set `merge=union` for these files in `.gitattributes`. Git then reports a merge
+without conflicts, but mixes the lines of the two tables, and the Python module no
+longer works.
+
 On GitHub, a line in `.gitattributes` for each generated file folds it up in a
 review:
 
@@ -783,6 +791,127 @@ review:
 out/** linguist-generated=true
 src/warehouse/tables.py linguist-generated=true
 ```
+
+### Make the mart a Python package
+
+An ETL and an API that import the SQLAlchemy module can install it, as they install
+SQLAlchemy itself. The package runs `varda generate` when it is installed, so Git has
+only the table files:
+
+```text
+mart/
+  varda.yaml
+  tables/
+  codes/
+  pyproject.toml
+  hatch_build.py
+  .gitignore                # has /src/acme_mart/tables.py
+  src/acme_mart/
+    __init__.py             # from .tables import *
+    py.typed                # empty: type checkers then read the module
+    tables.py               # written by varda, not in Git
+```
+
+Say in `varda.yaml` where the module goes:
+
+```yaml
+output:
+  sqlalchemy: src/acme_mart/tables.py
+```
+
+Then add the package, here with [Hatch](https://hatch.pypa.io/):
+
+```toml title="pyproject.toml"
+[build-system]
+# One minor release for everybody, so that everybody gets the same module.
+requires = ["hatchling", "varda~=0.11.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "acme-mart"
+version = "1.0"
+description = "The tables of Acme's sales mart"
+requires-python = ">=3.11"
+dependencies = ["sqlalchemy>=2"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/acme_mart"]
+# Git ignores the module, and Hatch leaves out what Git ignores.
+artifacts = ["src/acme_mart/tables.py"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+
+# uv builds the package again when one of these changes.
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "varda.yaml" },
+    { file = "tables/**/*.yaml" },
+    { file = "codes/**/*.yaml" },
+    { file = "fields/**/*.yaml" },
+    { file = "meaning/**/*.json" },
+]
+```
+
+```python title="hatch_build.py"
+"""Write the SQLAlchemy module when the package is built or installed."""
+
+import subprocess
+import sys
+
+from hatchling.builders.hooks.plugin.interface import BuildHookInterface
+
+
+class Generate(BuildHookInterface):
+    """Run ``varda generate``, which knows from varda.yaml where it goes."""
+
+    def initialize(self, version, build_data):
+        """Generate before Hatch collects the files."""
+        varda = [sys.executable, "-m", "varda", "generate", self.root]
+        subprocess.run([*varda, "--only", "sqlalchemy"], check=True)
+```
+
+[`examples/package`](https://github.com/mluttikh/varda/tree/main/examples/package) has
+all of these files. Installing needs Python 3.11 or newer.
+
+**When the ETL and the API are in the same repository**, let them use the package from
+its folder. With uv, each says so in its own `pyproject.toml`:
+
+```toml title="etl/pyproject.toml"
+[project]
+name = "etl"
+version = "1.0"
+requires-python = ">=3.11"
+dependencies = ["acme-mart"]
+
+[tool.uv.sources]
+acme-mart = { path = "../mart", editable = true }
+```
+
+With pip, that is `pip install -e mart -e etl`. The code imports the tables by name:
+
+```python
+from acme_mart import fct_sale
+```
+
+After you change a table, or get somebody else's change, `uv sync` or `varda generate`
+writes the module again. With pip, use `varda generate`.
+
+**When they are in another repository**, build the package in CI and put it in your
+company's package index. Everybody then chooses when to take a new version.
+
+**In CI**, run `varda check --strict`, install the package and test the ETL and the API.
+Leave `varda verify` out for a module that isn't in Git: there is nothing to compare.
+
+**To move a module that is in Git now**, do it when few branches are open:
+
+```console
+$ git rm --cached mart/src/acme_mart/tables.py
+$ echo "/src/acme_mart/tables.py" >> mart/.gitignore
+```
+
+A branch that also changed the module has one last conflict. Solve it with `git rm` on
+the module. If your code keeps its old import path, let `output:` point there.
 
 ## Look after it
 
@@ -818,8 +947,9 @@ failed, `2` the invocation was wrong.
 - [Give AI assistants the tables](agents.md) — so they write SQL that is right
 - [Extending](extending.md) — fields, rules and generators for several projects
 
-Three examples ship with the source. `examples/retail` is a flat star that
+Four examples ship with the source. `examples/retail` is a flat star that
 touches every part of the core. `examples/snowflake` has what a flat star has
 no use for: dimensions that reference dimensions, and a dimension that two
 sources identify differently. `examples/logistics` has folders, metadata of its
-own and a vocabulary.
+own and a vocabulary. `examples/package` is a small mart that other Python code
+installs.

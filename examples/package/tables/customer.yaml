@@ -1,0 +1,7 @@
+dimension: Customer
+description: Somebody who buys from Acme.
+scd_type: 1
+natural_key: number
+attributes:
+  number: {type: text(20), description: The number on the customer's card.}
+  name: {type: text(120), description: The name of the customer.}

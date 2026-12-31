@@ -1,0 +1,29 @@
+[build-system]
+# One minor release for everybody, so that everybody gets the same module.
+requires = ["hatchling", "varda~=0.11.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "acme-mart"
+version = "1.0"
+description = "The tables of Acme's sales mart"
+requires-python = ">=3.11"
+dependencies = ["sqlalchemy>=2"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/acme_mart"]
+# Git ignores the module, and Hatch leaves out what Git ignores.
+artifacts = ["src/acme_mart/tables.py"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+
+# uv builds the package again when one of these changes.
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "varda.yaml" },
+    { file = "tables/**/*.yaml" },
+    { file = "codes/**/*.yaml" },
+    { file = "fields/**/*.yaml" },
+    { file = "meaning/**/*.json" },
+]
