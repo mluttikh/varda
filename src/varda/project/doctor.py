@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from varda import __version__, api, pin
+from varda import __version__, api, github, pin
 from varda.bind import BindError
 
 from . import codeowners, making
@@ -46,7 +46,7 @@ def read(address: str) -> tuple[int, str]:
         address, headers={"User-Agent": "varda-doctor"}
     )
     try:
-        with urllib.request.urlopen(request, timeout=pin.TIMEOUT) as answer:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=github.TIMEOUT) as answer:  # noqa: S310
             return answer.status, answer.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         return exc.code, ""

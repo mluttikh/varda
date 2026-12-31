@@ -3,6 +3,9 @@ name: Newer vocabulary
 # Once a week this says whether a vocabulary that the tables are linked to has
 # a newer release, by failing. To take it: varda bind pull, and look at what it
 # says changed.
+#
+# Does the vocabulary's repository ask for a login? Then make a secret called
+# VOCABULARY_TOKEN, with a token that may read it. Nothing here has to change.
 
 on:
   schedule:
@@ -26,3 +29,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install "$VARDA"
       - run: varda -C "$MODEL" bind pull --check
+        env:
+          # The first for github.com, the other for a server of your own.
+          GH_TOKEN: ${{ secrets.VOCABULARY_TOKEN }}
+          GH_ENTERPRISE_TOKEN: ${{ secrets.VOCABULARY_TOKEN }}

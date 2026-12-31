@@ -341,8 +341,9 @@ class _Builder:
                         "releases": {
                             "type": "object",
                             "description": "Where the releases of each are, "
-                            "for varda bind pull: github:OWNER/REPO, or an "
-                            "address with {version} in it.",
+                            "for varda bind pull: github:OWNER/REPO, "
+                            "github:HOST/OWNER/REPO for a server of your own, "
+                            "or an address with {version} in it.",
                         },
                         "standard": {
                             "type": "array",
