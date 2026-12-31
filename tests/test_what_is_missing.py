@@ -199,6 +199,25 @@ def test_it_says_which_codes_came_or_went(shop: pathlib.Path) -> None:
     ]
 
 
+def test_a_code_that_began_long_ago_is_no_news(shop: pathlib.Path) -> None:
+    con = filled(shop)
+    con.execute("""
+        INSERT INTO mart.dim_date BY NAME
+          FROM (VALUES (4, DATE '1970-01-01'), (5, DATE '2021-12-31'),
+                       (6, DATE '2022-01-01')) t(date_key, "day");
+        INSERT INTO mart.fct_order_progress BY NAME
+          FROM (VALUES (8, 4, 1, 'WEB'), (9, 5, 1, 'SHOP'),
+                       (10, 3, 1, 'SHOP'), (11, 6, 1, 'APP'))
+          t(order_number, ordered_on_key, customer_key, channel);
+    """)
+    rows = ask(con, hints(shop), "fct_order_progress.channel: which codes")[1]
+    # Shop began one day too early to be news, and is still used.
+    assert text(rows) == [
+        "FAX 1 2024-02-01 2024-02-01",
+        "APP 3 2022-01-01 2026-04-01",
+    ]
+
+
 def test_a_code_of_a_dimension_has_the_dates_of_its_fact(
     shop: pathlib.Path,
 ) -> None:

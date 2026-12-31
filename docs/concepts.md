@@ -369,7 +369,8 @@ they were used:
 | --- | --- | --- | --- |
 | FAX | 812 | 2023-01-02 | 2024-06-28 |
 
-Codes that were used in the first year and in the last one are left out. The codes of
+It shows a code that stopped before the last year, or that began in the last five
+years. The codes of
 a dimension get their dates from a fact that links to it. In the database of a tool
 that you use for the first time, these two queries are a good place to start.
 

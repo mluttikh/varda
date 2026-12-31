@@ -30,10 +30,12 @@ misses what is empty in all of them.
 
 **A code that came or went.** A code list says which codes there are, and not
 that one of them was replaced years ago. The query gives the first and the last
-day of each code that isn't used in the first or in the last year. The days are
-those of a fact: its own codes, and those of the dimensions it links to. A
-dimension that several facts link to is asked about once, by the fact with one
-row for each member if there is one.
+day of each code that stopped before the last year, or that began in the last
+five. In a catalogue of seventy years nearly every code came later than the
+first one, so an older beginning says little. The days are those of a fact: its
+own codes, and those of the dimensions it links to. A dimension that several
+facts link to is asked about once, by the fact with one row for each member if
+there is one.
 
 The year of a fact is that of the first date it always has. It is read from the
 text of the day, since the engines have no name for it in common.
@@ -154,6 +156,10 @@ def empty(table: Table, place: analysis.Placement) -> str | None:
     )
 
 
+#: How many years back a new code is still news.
+RECENT = 5
+
+
 def came_or_went(
     table: Table, code: Column, via: Column | None, place: analysis.Placement
 ) -> str | None:
@@ -193,8 +199,10 @@ def came_or_went(
             "FROM used",
             'WHERE "code" IS NOT NULL AND "day" IS NOT NULL',
             'GROUP BY "code"',
-            f"HAVING {first} > (SELECT {first} FROM used)",  # noqa: S608
-            f"  OR {last} < (SELECT {last} FROM used)",  # noqa: S608
+            f"HAVING {last} < (SELECT {last} FROM used)",  # noqa: S608
+            f"  OR ({first} > (SELECT {first} FROM used)",  # noqa: S608
+            f"    AND CAST({first} AS INTEGER)",
+            f"      > (SELECT CAST({last} AS INTEGER) - {RECENT} FROM used))",  # noqa: S608
             'ORDER BY "last_day", "first_day", "code";',
         ]
     )
@@ -315,8 +323,8 @@ def generate(
         "-- How much of each column is empty, for each year? The model says",
         "-- that a column may be empty, and not how often it is.",
         "--",
-        "-- Which codes came or went? Those that are not used in the first",
-        "-- year or not in the last one.",
+        "-- Which codes came or went? Those that stopped before the last",
+        f"-- year, and those that began in the last {RECENT}.",
         "",
         "",
     ]

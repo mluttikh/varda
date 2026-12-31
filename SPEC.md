@@ -69,7 +69,7 @@ table files*, has the reasoning.
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**34,313 lines of source**: 23,850 of code, 5,036 of docstrings, 1,436 of
+**34,321 lines of source**: 23,850 of code, 5,036 of docstrings, 1,436 of
 comment, 3,791 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -77,7 +77,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 1,736 tests in
-24,861 lines.
+24,880 lines.
 
 ### The five seams
 
@@ -281,6 +281,13 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.12 — a code that began long ago is no news.** In a catalogue of space objects
+since 1942, the question which codes came or went named 48 codes, as nearly all
+began after the first year. `gen_hints.came_or_went` now takes a code that stopped
+before the last year, or that began in the last five: 20 there, and in the mart of
+tenders all that mattered stayed.
+*`test_a_code_that_began_long_ago_is_no_news`*
 
 **0.11 — the hints show what is empty, and since when.** A mart of 225,994 Dutch
 tender notices passed every check while half of its awards had no contract notice.
