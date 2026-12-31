@@ -148,7 +148,35 @@ the class name in lower case.
   it. `varda generate` says so.
 - **A [shared](#sharing-conformed-dimensions) code list** has the name its own
   project gives it.
-- **Without `enums: native`** a code is stored as text, and this name isn't used.
+- **Without `enums: native`** a code is stored as text, and this name isn't used,
+  unless the list has `storage: enum`.
+
+## Store one code list in another way
+
+`enums:` under `options:` is for the whole project. A database that is there
+already can have both: most codes in a type of their own, and a few as text. Say
+so in the code lists that differ:
+
+```yaml
+codes: SalesChannel
+storage: text
+values: {WEB: Website, SHOP: Shop}
+```
+
+| `storage:` | A column with these codes is |
+|---|---|
+| `text` | Text, with a `CHECK` that lists the codes, as with `enums: check` |
+| `enum` | A type of its own, as with `enums: native` |
+| not there | What `enums:` says |
+
+It counts for all files that varda generates, and for `varda compare`, which names
+the setting where it would solve a difference. `varda import` writes it for you.
+
+- **It is for the whole list.** If a list is text in one table and a type in
+  another, make two lists.
+- **Snowflake and SQL Server have no such type**, so there a code is always text.
+- **Only for a database that is there already.** In a new one, choose one way for
+  all.
 
 ## Codes that a source writes differently
 

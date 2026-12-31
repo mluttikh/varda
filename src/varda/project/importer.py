@@ -145,11 +145,8 @@ class _Importer:
         self.schema = found[0].schema
         #: What is said once for all the columns it holds for.
         self.together: dict[str, list[str]] = {}
-        self.native = any(
-            c.codes is not None and c.codes.native
-            for t in found
-            for c in t.columns.values()
-        )
+        #: The code lists that are types in the database, and not text.
+        self.typed: set[str] = set()
         self.kinds = Kinds(found)
         self.readings = self._readings(found)
         self.naming: dict[str, str] = {}
@@ -168,7 +165,7 @@ class _Importer:
         if self.naming:
             settings["naming"] = self.naming
         settings["options"] = {**self.options, "schema": self.schema}
-        if self.native:
+        if self._storage():
             settings["options"]["enums"] = "native"
         self._write("varda.yaml", settings)
         for path, data in written.items():
@@ -676,11 +673,10 @@ class _Importer:
         data: dict[str, Any] = {"codes": name}
         if codes.description:
             data["description"] = codes.description
-        if self.native and codes.native:
+        if codes.native:
+            self.typed.add(name)
             if codes.stored and codes.stored != snake(name):
                 data["physical_name"] = codes.stored
-        elif self.native:
-            self._note("changed: codes stored as text, now as a type", column)
         meant = codes.meant
         if meant:
             self.out.inferred.append(
@@ -710,9 +706,20 @@ class _Importer:
                 "values": dict.fromkeys(codes),
             }
         reading.codes[column.name] = self.known[same]
-        if self.native:
-            self._note("changed: codes stored as text, now as a type", column)
         return True
+
+    def _storage(self) -> bool:
+        """Say whether a code list is a type, unless it says otherwise.
+
+        As most of them are, so that the fewest have to say it.
+        """
+        native = bool(self.typed) and 2 * len(self.typed) >= len(self.lists)
+        for name, data in self.lists.items():
+            if (name in self.typed) != native:
+                values = data.pop("values")
+                data["storage"] = "text" if native else "enum"
+                data["values"] = values
+        return native
 
     def _list_name(self, reading: _Reading, column: Column, named: str) -> str:
         name = _camel(named or column.name)

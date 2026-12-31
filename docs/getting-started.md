@@ -488,6 +488,10 @@ Do this before `create_all()`: that makes every type it doesn't find, also when
 all the tables are there. A type with 0 columns may be left from such a run.
 `DROP TYPE` removes it, and refuses while something still uses it.
 
+If some codes are a type and others are text, write
+[`storage:`](table-files.md#store-one-code-list-in-another-way) in the code lists
+that differ from the rest.
+
 ### Compare them with the database
 
 **A DuckDB database** has a command of its own:

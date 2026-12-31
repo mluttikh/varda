@@ -368,6 +368,11 @@ class PermissibleValue:
         return f"{self.enum.name}.{self.text}"
 
 
+#: How a code list is stored in each mode of the ``enums`` option, in the
+#: words of a list's own ``storage:``.
+STORED = {"check": "text", "native": "enum"}
+
+
 @dataclass(frozen=True, eq=False)
 class Enumeration:
     """A code list of the project, or one it is given.
@@ -389,6 +394,9 @@ class Enumeration:
     physical: str
     #: The project that shares it, or ``None`` when it is this one's own.
     origin: str | None = None
+    #: ``text`` or ``enum`` where it says how it is stored, or ``None`` for
+    #: as the run's ``enums`` option says. :meth:`is_type` reads both.
+    storage: str | None = None
     #: Only a LinkML model has these; converting it says so.
     annotations: Annotations = field(default_factory=lambda: Annotations({}))
 
@@ -404,6 +412,10 @@ class Enumeration:
     def __str__(self) -> str:
         """Render as the enum's name, which is how findings name an enum."""
         return self.name
+
+    def is_type(self, enums: str) -> bool:
+        """Say whether it is a type of its own, in a run with ``enums``."""
+        return (self.storage or STORED[enums]) == "enum"
 
     def value(self, text: str) -> PermissibleValue | None:
         """Look up one permissible value by its text."""

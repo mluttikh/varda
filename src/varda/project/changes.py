@@ -203,8 +203,9 @@ def type_names(
     """Compare what a code list's type is called, if it is a type at all."""
     model = project.model
     was, now = model.enum(old), after.model.enum(new)
-    native = model.registry.options.enums == "native"
-    if not native or was is None or now is None:
+    if was is None or now is None:
+        return []
+    if not was.is_type(model.registry.options.enums):
         return []
     return (
         [(was.physical, now.physical)] if was.physical != now.physical else []

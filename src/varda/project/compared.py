@@ -68,6 +68,12 @@ def compare(model: Model, options: Options, path: str) -> Comparison:
     there = _within(from_duckdb.read(path), options.schema or _DEFAULT)
     tables = {t.name.casefold(): t for t in there.tables}
     views = {t.name.casefold(): t for t in there.views}
+    lists = {
+        (t.physical, c.physical): c.enum.name
+        for t in model.tables
+        for c in t.columns
+        if c.enum is not None
+    }
     out = Comparison()
     if clash := there.clash(options.schema):
         out.remarks.append(clash)
@@ -78,7 +84,7 @@ def compare(model: Model, options: Options, path: str) -> Comparison:
             out.differs[mine.name] = ["is not in the database"]
             continue
         out.both += 1
-        found = _columns(mine, table, out)
+        found = _columns(mine, table, out, lists)
         if name in tables:
             found += _constraints(mine, table, rule, out)
         else:
@@ -119,8 +125,16 @@ def _by_name(table: Table) -> dict[str, Column]:
     return {c.name.casefold(): c for c in table.columns.values()}
 
 
-def _columns(mine: Table, table: Table, out: Comparison) -> list[str]:
-    """Compare which columns there are, and what each one holds."""
+def _columns(
+    mine: Table,
+    table: Table,
+    out: Comparison,
+    lists: Mapping[tuple[str, str], str],
+) -> list[str]:
+    """Compare which columns there are, and what each one holds.
+
+    ``lists`` has the code list of each column of the model that has one.
+    """
     ours, theirs = _by_name(mine), _by_name(table)
     said = _sides(
         "has no column",
@@ -142,7 +156,7 @@ def _columns(mine: Table, table: Table, out: Comparison) -> list[str]:
             else:
                 said.append(
                     f"{one.name} is {_called(other)}, and {_called(one)} in "
-                    "the model"
+                    f"the model{_stored(one, other, lists)}"
                 )
     return sorted(said)
 
@@ -152,6 +166,19 @@ def _both(
 ) -> list[tuple[Column, Column]]:
     """Pair the columns that both sides have, in the model's order."""
     return [(c, theirs[n]) for n, c in ours.items() if n in theirs]
+
+
+def _stored(
+    mine: Column, other: Column, lists: Mapping[tuple[str, str], str]
+) -> str:
+    """Say how the code list could be stored as the database has it."""
+    named = lists.get((mine.table.name, mine.name))
+    if named is None or "text" not in {mine.kind, other.kind}:
+        return ""
+    if (mine.codes is None) == (other.codes is None):
+        return ""
+    word = "text" if other.codes is None else "enum"
+    return f"; or set storage: {word} in the code list {named}"
 
 
 def _called(column: Column) -> str:
