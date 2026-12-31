@@ -173,7 +173,8 @@ class Settings:
     #: namespace IRI. Resolved by :meth:`Pinned.load`.
     standard: tuple[str, ...] = ()
     #: Where each ontology's releases are, by name: a URL with
-    #: ``{version}`` in it, or ``github:OWNER/REPO``. ``varda bind pull``
+    #: ``{version}`` in it, or ``github:OWNER/REPO``, with a
+    #: company's own host before it if need be. ``varda bind pull``
     #: reads it to fetch a version.
     releases: Mapping[str, str] = field(
         default_factory=lambda: MappingProxyType({})

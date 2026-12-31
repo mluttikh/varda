@@ -61,6 +61,7 @@ table files*, has the reasoning.
 | `bind.py` | ~960 | The pinned vocabulary: `vocabulary:` in `varda.yaml`, the `ontology-digest/1` files read as one (`Pinned`), what a term is, and the codes below it. |
 | `standard.py` | ~75 | The terms of the common standard vocabularies, from `standard.json`, which `scripts/standard_names.py` writes. |
 | `relation.py` | ~270 | A table whose rows are links: which columns of the grain are the two ends of its relation. And a number that stands for a thing: which kind, and which columns are about it. |
+| `github.py` | ~250 | The releases of a repository that asks for a login, on github.com or a company's own server: which token, and to whom it goes. |
 | `pin.py` | ~390 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it, and saying what changed between two. |
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
 | `suggest.py` | ~920 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
@@ -69,7 +70,7 @@ table files*, has the reasoning.
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`, and varda's own comments through `commented`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**34,943 lines of source**: 23,850 of code, 5,036 of docstrings, 1,436 of
+**35,223 lines of source**: 23,850 of code, 5,036 of docstrings, 1,436 of
 comment, 3,791 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -77,7 +78,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 1,736 tests in
-25,551 lines.
+25,820 lines.
 
 ### The five seams
 
@@ -281,6 +282,15 @@ of `docs/building-blocks.md`, *Not clear?* opens an issue with that word in its
 title. Nothing is counted or tracked.
 *`test_the_site_explains_its_words`,
 `test_a_word_is_found_by_any_of_its_names`*
+
+**0.12 — a vocabulary on a company's own GitHub.** `bind pull` and `--check` could read
+only what is public on github.com. `github:HOST/OWNER/REPO` names another server, and
+what asks for a login is read through GitHub's API, with the token that `gh` has or
+the variables it reads. `varda.yaml` alone doesn't decide where a token goes: for a
+company's server the environment names the host too, in `GH_HOST` or, in Actions,
+`GITHUB_SERVER_URL`. A download that is sent on to another server gets no token. The
+workflow that looks for a newer release takes one from the secret `VOCABULARY_TOKEN`.
+*`tests/test_github.py`*
 
 **0.12 — a comment can be the description only.** In a mart whose databases had
 comments already, 1,465 columns and 132 tables of a new database differed in the

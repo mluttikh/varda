@@ -184,6 +184,41 @@ The file is pinned rather than fetched, so a check gives the same answer
 offline and on every machine. A new release then arrives as a change that
 somebody reviews, not as a build that went red overnight.
 
+### When the releases ask for a login
+
+For a GitHub server of your company's own, put its host before the repository:
+
+```yaml
+vocabulary:
+  releases: {acme: github:ghe.acme.com/data/vocabulary}
+```
+
+If the server or the repository isn't public, Varda needs a login. If you use
+GitHub's own tool, `gh`, log in there once, and that is all:
+
+```console
+$ gh auth login --hostname ghe.acme.com
+```
+
+In CI, or without `gh`, give a token that may read the repository, in the
+variables that `gh` has for it too:
+
+| The repository is on | Set |
+|---|---|
+| github.com, or a host that ends in `.ghe.com` | `GH_TOKEN` or `GITHUB_TOKEN` |
+| A server of your own | `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`, and `GH_HOST` with the host |
+
+A token never goes in `varda.yaml`, because that file is in Git. `GH_HOST` is
+there for safety: anybody who opens a pull request can write another host in
+`varda.yaml`, and it would get your token. In GitHub Actions on that same server
+you don't need it, because Actions says which server it is.
+
+If Python doesn't trust the certificate of your server, set `SSL_CERT_FILE` to
+the file with your company's certificates.
+
+A login is only for `github:`. An address with `{version}` in it has to be open
+to whoever runs Varda.
+
 ### When there is a newer release
 
 ```console
@@ -195,7 +230,12 @@ acme 1.5.0 is out; you have 1.4.0
 Without a version, `varda bind pull acme` takes the newest. `varda doctor` tells
 you too, and `varda upgrade --add` adds a workflow that looks once a week and
 fails when there is one. `varda check` never asks: its answer depends on your
-files alone. This works for releases on GitHub (`github:OWNER/REPO`).
+files alone. This works for releases on GitHub, with `github:` in `releases:`.
+
+If the vocabulary's repository [asks for a login](#when-the-releases-ask-for-a-login),
+that workflow needs a token too: the one Actions makes itself can read only the
+repository it runs in. Add a secret called `VOCABULARY_TOKEN` to the repository
+of your tables. If you have the workflow already, `varda upgrade` renews it.
 
 ### Terms from other vocabularies
 

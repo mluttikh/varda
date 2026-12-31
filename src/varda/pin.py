@@ -10,7 +10,8 @@ A digest is found on disk, at a URL, or by version, through the ``releases:``
 address of the vocabulary. termloom attaches
 ``<prefix>-<version>-digest.json`` to each release under the tag
 ``v<version>``, so ``github:OWNER/REPO`` is shorthand for that release's
-download address.
+download address, and ``github:HOST/OWNER/REPO`` for one on a company's own
+server. What asks for a login is read by :mod:`varda.github`.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import bind
 from .bind import BindError, Digest
+from .github import TIMEOUT, ClosedError, Repository, why
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -35,18 +37,12 @@ if TYPE_CHECKING:
 #: A name a digest may be pinned under: also part of its file name.
 PIN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 
-#: ``github:OWNER/REPO``: a termloom project's releases on GitHub.
-GITHUB = re.compile(r"github:([\w.-]+)/([\w.-]+)")
-GITHUB_RELEASE = (
-    "https://github.com/{owner}/{repo}/releases/download/"
-    "v{{version}}/{{name}}-{{version}}-digest.json"
-)
+#: What termloom calls the digest of a release, and the release's tag.
+RELEASED = "{name}-{version}-digest.json"
+TAG = "v{version}"
 
 #: Where a first pull puts its digest, relative to ``varda.yaml``.
 DEFAULT_DIR = "meaning"
-
-#: How long to wait for a release server before giving up, in seconds.
-TIMEOUT = 30
 
 #: The fields of an entity whose change a binding may care about, and how
 #: the report says each changed.
@@ -84,9 +80,9 @@ def where_from(settings: bind.Settings | None, name: str, source: str) -> str:
             f"releases: {{{name}: 'github:OWNER/REPO'}}"
         )
         raise BindError(msg)
-    found = GITHUB.fullmatch(template)
+    found = Repository.read(template)
     if found:
-        template = GITHUB_RELEASE.format(owner=found[1], repo=found[2])
+        template = f"{found.releases}/download/{TAG}/{RELEASED}"
     if "{version}" not in template:
         msg = (
             f"releases: gives {name} the address {template!r}, which "
@@ -96,11 +92,40 @@ def where_from(settings: bind.Settings | None, name: str, source: str) -> str:
     return template.format(version=source, name=name)
 
 
+def read(settings: bind.Settings | None, name: str, source: str) -> str:
+    """Read the digest that ``pull`` was given, with a login if it takes one.
+
+    Without one first: a token that has expired must not stand in the way of
+    a release that anybody can read.
+    """
+    where = where_from(settings, name, source)
+    try:
+        return fetch(where)
+    except ClosedError as exc:
+        repository = _repository(settings, name)
+        if where == source or repository is None:
+            raise
+        try:
+            return repository.file(
+                TAG.format(version=source),
+                RELEASED.format(name=name, version=source),
+            )
+        except ClosedError as closed:
+            msg = f"{exc}; {closed}"
+            raise BindError(msg) from None
+
+
+def _repository(settings: bind.Settings | None, name: str) -> Repository | None:
+    written = settings.releases.get(name) if settings else None
+    return Repository.read(written or "")
+
+
 def fetch(where: str) -> str:
     """Read a digest's text from a path or a URL.
 
     Only ``http``, ``https`` and ``file`` URLs: a digest is a public file,
-    and nothing else is a place one is published.
+    and nothing else is a place one is published. A web page in its place is
+    where somebody logs in, so that is a :class:`ClosedError` too.
     """
     if "://" not in where:
         return pathlib.Path(where).read_text(encoding="utf-8")
@@ -111,11 +136,17 @@ def fetch(where: str) -> str:
     try:
         # S310: the scheme is checked against the three above.
         with urllib.request.urlopen(where, timeout=TIMEOUT) as response:  # noqa: S310
+            page = response.headers.get_content_type() == "text/html"
             body: bytes = response.read()
-    except (urllib.error.URLError, OSError) as exc:
-        reason = getattr(exc, "reason", exc)
-        msg = f"could not fetch {where}: {reason}"
+    except urllib.error.HTTPError as exc:
+        msg = f"could not fetch {where}: {exc.code} {exc.reason}"
+        raise ClosedError(msg) from None
+    except OSError as exc:
+        msg = f"could not fetch {where}: {why(exc)}"
         raise BindError(msg) from None
+    if page:
+        msg = f"could not fetch {where}: it is a web page, maybe to log in"
+        raise ClosedError(msg)
     return body.decode("utf-8")
 
 
@@ -153,37 +184,54 @@ def _order(version: str) -> tuple[int, ...]:
 
 def _lands(address: str) -> str:
     """Say where an address leads to."""
-    request = urllib.request.Request(  # noqa: S310 - always https://github.com
+    request = urllib.request.Request(  # noqa: S310 - always https
         address, method="HEAD"
     )
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:  # noqa: S310
             return str(answer.geturl())
-    except (urllib.error.URLError, OSError) as exc:
-        msg = f"could not read {address}: {getattr(exc, 'reason', exc)}"
+    except urllib.error.HTTPError as exc:
+        msg = f"could not read {address}: {exc.code} {exc.reason}"
+        raise ClosedError(msg) from None
+    except OSError as exc:
+        msg = f"could not read {address}: {why(exc)}"
         raise BindError(msg) from None
 
 
 def newest(settings: bind.Settings | None, name: str) -> str:
     """Ask GitHub for the newest release of a vocabulary.
 
-    By the address that leads to it, which needs no login and has no limit.
-    An address with ``{version}`` in it can't be asked.
+    By the address that leads to it, which has no limit and needs no login
+    for a public release; else with a token. An address with ``{version}`` in
+    it can't be asked.
     """
-    template = settings.releases.get(name) if settings else None
-    found = GITHUB.fullmatch(template or "")
+    found = _repository(settings, name)
     if found is None:
         msg = (
             f"there is no way to ask for the newest release of {name}; that "
-            f"takes releases: {{{name}: 'github:OWNER/REPO'}} in varda.yaml"
+            f"takes releases: {{{name}: 'github:OWNER/REPO'}} in varda.yaml, "
+            "or 'github:HOST/OWNER/REPO' for a server of your own"
         )
         raise BindError(msg)
-    home = f"https://github.com/{found[1]}/{found[2]}/releases"
-    _, tag, version = _lands(f"{home}/latest").partition("/releases/tag/v")
-    if not tag:
+    home = found.releases
+    try:
+        address = _lands(f"{home}/latest")
+    except ClosedError:
+        address = ""
+    _, there, tag = address.partition("/releases/tag/")
+    if address.rstrip("/").endswith("/releases"):
         msg = f"{home} has no release yet"
         raise BindError(msg)
-    return version
+    if not there:
+        try:
+            tag = found.newest()
+        except ClosedError as closed:
+            msg = f"could not read {home}; {closed}"
+            raise BindError(msg) from None
+    if not re.match(r"v\d", tag):
+        msg = f"the newest release of {found} is {tag}, which is no v1.2.3"
+        raise BindError(msg)
+    return tag.removeprefix("v")
 
 
 def state(config: Config, name: str) -> State:
@@ -250,7 +298,7 @@ def pull(
         raise BindError(msg)
     settings = bind.Settings.read(config)
     where = where_from(settings, name, source)
-    text = fetch(where)
+    text = read(settings, name, source)
     pinned = settings.ontologies.get(name) if settings else None
     folder = pinned.parent if pinned else config.path.parent / DEFAULT_DIR
     new = Digest.parse(name, pathlib.Path(where), text)
