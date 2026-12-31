@@ -351,6 +351,11 @@ value:
   title: {title: Name, type: text, essential: true}
   description: {title: Description, type: long text}
   means: {title: Meaning, type: meaning, essential: true}
+  unit:
+    title: Unit
+    type: unit
+    help: "What a number is in, where this code says what it is: a parameter's name beside its value."
+    read: concepts.md#when-the-meaning-differs-per-row
   source_value:
     title: Source value
     many: true

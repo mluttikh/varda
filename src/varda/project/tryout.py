@@ -134,14 +134,22 @@ def _sums(data: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
         unit = _unit(details.get("unit"))
         # Two rows in different currencies never have a right total, so the
         # question is about two in the same one.
-        per_row = fields.unit_from(details.get("unit"))
-        over = {role: t for role, t in every.items() if role != per_row}
+        # And neither do two rows that hold different things.
+        same = [
+            *fields.means_from(details.get("means")),
+            fields.unit_from(details.get("unit")),
+        ]
+        same = [name for name in dict.fromkeys(same) if name]
+        over = {role: t for role, t in every.items() if role not in same}
         if not over:
             continue
         alike = ""
-        if per_row:
-            entry = links.get(per_row) or own.get(per_row) or {}
-            alike = f" with the same {_inside(_called(per_row, entry))}"
+        if same:
+            called = [
+                _inside(_called(n, links.get(n) or own.get(n) or {}))
+                for n in same
+            ]
+            alike = f" with the same {words.listed(called)}"
         said = str(
             details.get("additivity") or data.get("default_additivity") or ""
         )

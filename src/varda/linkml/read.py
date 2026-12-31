@@ -270,6 +270,7 @@ def _enumeration(name: str, enum: Any, read: _Read) -> Enumeration:
                 meaning=_optional(value.meaning),
                 mappings=_mappings(value),
                 annotations=Annotations(annotations_of(value)),
+                unit_of_measure=_unit(value),
             )
             for text, value in (enum.permissible_values or {}).items()
         ),
@@ -500,6 +501,8 @@ def _resolve_references(model: Model, table: Table, column: Column) -> None:
     if unit is not None:
         name = unit.strip()
         _set(column, unit_from=Ref(name, table.column(name)))
+    said = _strings(column.annotations.get("varda:means_from"))
+    _set(column, means_from=tuple(Ref(n, table.column(n)) for n in said))
     when = column.annotations.text("varda:as_of")
     if when is not None:
         name, _, held = when.strip().partition(".")

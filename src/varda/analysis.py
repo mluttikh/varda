@@ -71,6 +71,25 @@ def physical(ref: Ref[Column] | Ref[Table] | None) -> str | None:
     return ref.target.physical if ref.target is not None else ref.name
 
 
+def alike(column: Column) -> tuple[Ref[Column], ...]:
+    """List what two rows need the same of before this column compares.
+
+    What says what the number is, and what holds its unit: the name of a
+    parameter, the currency of an amount.
+    """
+    refs = (*column.means_from, column.unit_from)
+    return tuple({r.name: r for r in refs if r is not None}.values())
+
+
+def unit_codes(column: Column) -> Column | None:
+    """Find the column whose codes say what unit this one is in, if any."""
+    for ref in column.means_from:
+        enum = ref.target.enum if ref.target else None
+        if enum is not None and any(v.unit_of_measure for v in enum.values):
+            return ref.target
+    return None
+
+
 @dataclass(frozen=True)
 class Reference:
     """Where one foreign key lands: a table, and the key it joins to."""

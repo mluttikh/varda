@@ -644,6 +644,20 @@ def _units(table: Table) -> list[Claim]:
                 (held,),
             )
         )
+    for column in table.columns:
+        for ref in column.means_from:
+            told = ref.target
+            if told is None or told.required or told is column:
+                continue
+            out.append(
+                Requires(
+                    column,
+                    f"every {quoted(column.physical)} has a "
+                    f"{quoted(told.physical)}, which says what it is",
+                    (column,),
+                    (told,),
+                )
+            )
     return out
 
 

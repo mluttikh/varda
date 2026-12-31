@@ -81,7 +81,7 @@ _CARRIED = frozenset(
         *("role", "grain", "grain_statement", "hierarchies", "fact_type"),
         *("scd", "default_additivity", "physical_name", "unbound"),
         *("references", "lands_on", "previous_of", "additivity"),
-        *("determines", "unit_from", "as_of"),
+        *("determines", "unit_from", "means_from", "as_of"),
         *("semi_additive_over", "semi_additive_aggregate"),
         *("max_length", "precision", "scale"),
     )
@@ -480,6 +480,12 @@ class _Converter:
         bound = _means(column.uri, column.mappings, column)
         if isinstance(bound, dict) and bound.get("wanted"):
             bound = {"wanted": column.description or column.name}
+        told = [
+            self._short(r.target) if r.target else r.name
+            for r in column.means_from
+        ]
+        if told:
+            bound = {"from": told[0] if len(told) == 1 else told}
         out["means"] = bound
         out["also_called"] = list(column.aliases) or None
         self._own(column.annotations, str(column), out)
@@ -785,6 +791,7 @@ def _codes(enum: Enumeration, name: str) -> dict[str, Any]:
                 "title": value.title,
                 "description": value.description,
                 "means": value.meaning,
+                "unit": value.unit_of_measure and _unit(value.unit_of_measure),
             },
             "title",
         )

@@ -401,6 +401,8 @@ class Names:
     types: Sequence[str] = ()
     #: The code lists bound to the vocabulary, which say what a column means.
     bound: Sequence[str] = ()
+    #: The code lists with a unit at one or more of their codes.
+    measured: Sequence[str] = ()
     #: What each named type gives a column besides its type, such as a unit.
     given: Mapping[str, Iterable[str]] = field(default_factory=dict)
     groups: Sequence[Group] = ()
@@ -898,8 +900,11 @@ def _is_meaning(
     if not isinstance(value, Mapping):
         yield Problem(path, "write a term, such as acme:shipment")
         return
+    if "from" in value:
+        yield from _is_from(value, path, table)
+        return
     yield from _unknown(
-        value, ("is", *GRADES, "wanted", "nothing"), path, "in means"
+        value, ("is", *GRADES, "wanted", "nothing", "from"), path, "in means"
     )
     reason = value.get("nothing")
     if reason is not None and reason not in REASONS:
@@ -911,6 +916,51 @@ def _is_meaning(
         )
 
 
+def _is_from(
+    value: Mapping[str, Any], path: Path, table: Any
+) -> Iterator[Problem]:
+    """Check the columns that say what a column holds in each row."""
+    own = columns_in(table) if table else ""
+    if path[0] not in {own, "measures"}:
+        yield Problem(
+            (*path, "from"),
+            "only a column or a measure can mean something else in each row",
+        )
+        return
+    if len(value) > 1:
+        yield Problem(
+            path,
+            "a column means the same in every row, or it has from; not both",
+        )
+    named = means_from(value)
+    if not named:
+        yield Problem(
+            path, "say which columns tell what it is, as in {from: name}"
+        )
+    allowed = [str(k) for s in ("dimensions", own) for k in table.get(s) or {}]
+    at = (*path, "from")
+    for name in named:
+        if name == path[-2]:
+            yield Problem(at, f"{name} is this column itself")
+        elif name in (table.get("measures") or {}):
+            yield Problem(
+                at, f"{name} is a measure, and can't say what another one is"
+            )
+        elif name not in allowed:
+            what = own[:-1].replace("_", " ")
+            yield Problem(
+                at,
+                f"{name} is not a dimension or {what} of this table"
+                f"{closest(name, allowed) or '; add it first'}",
+            )
+
+
+def means_from(means: Any) -> list[str]:
+    """Name the columns that say what a column holds in each row."""
+    found = means.get("from") if isinstance(means, Mapping) else None
+    return list(dict.fromkeys(str(one) for one in _as_list(found) if one))
+
+
 def _is_unit(
     value: Any, declared: Field, path: Path, names: Names, table: Any
 ) -> Iterator[Problem]:
@@ -918,6 +968,11 @@ def _is_unit(
         return
     if "from" not in value:
         yield from _unknown(value, (*UNIT_KEYS, "from"), path, "in a unit")
+        return
+    if path[0] == "values":
+        yield Problem(
+            (*path, "from"), "a code has one unit; write it, such as kg"
+        )
         return
     if len(value) > 1:
         yield Problem(
@@ -998,8 +1053,51 @@ def _check_entries(
                 said = {*fields}
             place = _Place(at, section, names, needs, table, said)
             yield from _check(details, fields, place, f"on a {one}")
+            yield from _one_unit(details, at, names, table)
             if part == "measure":
                 yield from _additivity(details, at)
+
+
+def _measured(
+    details: Mapping[str, Any], names: Names, table: Mapping[str, Any]
+) -> list[str]:
+    """Name the columns whose codes say what unit a column is in."""
+    own = table.get(columns_in(table))
+    out = []
+    for name in means_from(details.get("means")):
+        held = own.get(name) if isinstance(own, Mapping) else None
+        typed = held.get("type") if isinstance(held, Mapping) else held
+        if str(typed).partition("(")[0] in names.measured:
+            out.append(name)
+    return out
+
+
+def _one_unit(
+    details: Mapping[str, Any],
+    at: Path,
+    names: Names,
+    table: Mapping[str, Any],
+) -> Iterator[Problem]:
+    """Check that one thing says what a number is in, and not two."""
+    held = _measured(details, names, table)
+    if len(held) > 1:
+        yield Problem(
+            (*at, "means"),
+            f"the codes of {' and of '.join(held)} have a unit; leave it to "
+            "one of them",
+        )
+    typed = str(details.get("type"))
+    if held and details.get("unit"):
+        yield Problem(
+            (*at, "unit"),
+            f"leave the unit out: the codes of {held[0]} have one",
+        )
+    elif held and "unit" in names.given.get(typed, ()):
+        yield Problem(
+            (*at, "type"),
+            f"{typed} has a unit, and so do the codes of {held[0]}; take a "
+            "type without one",
+        )
 
 
 def _said_elsewhere(
@@ -1017,6 +1115,8 @@ def _said_elsewhere(
         out.add("means")  # its codes have a meaning
     out |= set(names.given.get(typed, ()))
     base = typed.partition("(")[0]
+    if _measured(details, names, table):
+        out.add("unit")
     if "type" in details and base not in {*DATATYPES, *names.types}:
         out.add("unit")  # perhaps the type that was meant has one
     return out
@@ -1032,6 +1132,13 @@ def _additivity(details: Mapping[str, Any], at: Path) -> Iterator[Problem]:
             f"leave {unit} out: the unit is from there, which already says "
             "that only rows with the same one add up",
         )
+    for name in means_from(details.get("means")):
+        if name in _as_list(details.get("not_additive_over")):
+            yield Problem(
+                (*at, "not_additive_over"),
+                f"leave {name} out: it says what the number is, so only rows "
+                "with the same one add up",
+            )
     if semi and not details.get("not_additive_over"):
         yield Problem(
             at,
@@ -1227,6 +1334,30 @@ def check_codes(
             place = _Place(path, "values", Names(), needs, {})
             yield from _check(details, core()["value"], place, "on a code")
         yield from _source_values(values)
+        yield from _units(values)
+
+
+def has_units(data: Mapping[str, Any]) -> bool:
+    """Say whether a code of this list has a unit."""
+    values = data.get("values")
+    return isinstance(values, Mapping) and any(
+        isinstance(one, Mapping) and one.get("unit") for one in values.values()
+    )
+
+
+def _units(values: Mapping[str, Any]) -> Iterator[Problem]:
+    """Ask for the unit of each code, where one of them has a unit."""
+    if not has_units({"values": values}):
+        return
+    for code, path, details in _entries(values, ("values",), "title"):
+        if not details.get("unit"):
+            yield Problem(
+                path,
+                f"unit is missing: other codes have one, and nobody knows "
+                f"what a number of {code} is in. Write 1 if it has none",
+                severity="warning",
+                missing="unit",
+            )
 
 
 def _source_values(values: Mapping[str, Any]) -> Iterator[Problem]:

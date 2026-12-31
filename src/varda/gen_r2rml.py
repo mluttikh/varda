@@ -538,6 +538,12 @@ class _Mapping:
                 "one; dcterms:type could"
             )
             raise _LeftOut(msg)
+        if iri is None and column.means_from:
+            told = " and ".join(
+                analysis.physical(r) or r.name for r in column.means_from
+            )
+            msg = f"what it is differs per row, and {told} says it"
+            raise _LeftOut(msg)
         if iri is None:
             raise _LeftOut(
                 _unsaid(column.mappings, column.wanted, "a property")
