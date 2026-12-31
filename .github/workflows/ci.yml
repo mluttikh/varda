@@ -110,7 +110,26 @@ jobs:
 
       # There varda runs on Pyodide, in whatever browser somebody has. Only a
       # browser can say whether that works, so this has one of each kind.
+      #
+      # They need some 190 Ubuntu packages, 140 MB, and the server with those
+      # is very slow at times: one run took 20 minutes for them. So they are
+      # kept, by the release of Playwright and of Ubuntu. apt still asks for
+      # the list, and downloads what is newer.
+      - name: where apt keeps its packages
+        id: apt
+        run: |
+          mkdir -p ~/apt/partial
+          echo "Dir::Cache::archives \"$HOME/apt\";" |
+            sudo tee /etc/apt/apt.conf.d/99-kept
+          release=$(playwright --version | tr -c '[:alnum:].\n' '-')
+          echo "key=apt-$ImageOS-$release" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ~/apt/*.deb
+          key: ${{ steps.apt.outputs.key }}
+      # Usually about a minute. Another run may get a server that is faster.
       - run: playwright install --with-deps chromium webkit firefox
+        timeout-minutes: 6
       - run: python scripts/web_check.py
         timeout-minutes: 5
 
