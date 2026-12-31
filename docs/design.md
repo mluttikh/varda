@@ -272,11 +272,18 @@ beside a moved module is left alone, which a directory claim could not
 allow. A directory claim moves whole and stays whole.
 
 The SQLAlchemy module stays one file, also when it is long. One for each folder
-would keep two teams from a conflict in it, but then a table that moves to
-another folder has another import path, and a folder is for people only. An enum
-that two folders use would need a module of its own. And `mart.sql`,
-`assertions.sql` and `bindings.json` would conflict as before. Generating again
-solves all of them at once.
+looks like the way to keep teams from a conflict in it. But a conflict needs two new
+tables in the same place, and a small file has few places. We estimated it for 60
+folders and 360 tables, with 10 open branches of one to three new tables each. The
+chance of a conflict was 69% with one module. With one for each folder it was 37% if
+the work is spread evenly, and 77% if a few teams do most of it. The conflicts are then
+inside a team, and don't go away. `mart.sql` and `bindings.json` would have them as
+before, and a file for each table needs a list of the files, which conflicts too.
+
+A file that no branch has can't conflict. So the advice for many teams is a mart that is
+a package, which generates its module when it is installed (`examples/package`). And a
+new table moves nothing of others: the code lists are sorted by name, and not by the
+table that uses them first.
 
 A generated file that named another by path would be wrong after a move,
 so none does. The DDL says *the assertions* check a code list, and the

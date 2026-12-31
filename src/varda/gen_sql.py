@@ -441,12 +441,11 @@ def enum_types(
     """Name the type each code list is stored as, by enum name, or none.
 
     Empty under `check`. Under `native`, every enum a column of a table the
-    run creates holds codes of, in the order the tables are created, by its
-    physical name: `TransportMode` is `transport_mode`, unless it says its
-    own. Raises listing the modes for one Varda does not know, and naming both
-    when a type would take a table's name or another type's: PostgreSQL
-    gives every table a type of its own name, so the DDL would stop at the
-    second.
+    run creates holds codes of, sorted by name, with its physical name:
+    `TransportMode` is `transport_mode`, unless it says its own. Raises
+    listing the modes for one Varda does not know, and naming both when a
+    type would take a table's name or another type's: PostgreSQL gives every
+    table a type of its own name, so the DDL would stop at the second.
     """
     if enums not in ENUM_MODES:
         known = ", ".join(ENUM_MODES)
@@ -483,7 +482,7 @@ def enum_types(
                 raise GenerationError(msg)
             out[enum.name] = name
             owners[key] = enum.name
-    return out
+    return dict(sorted(out.items()))
 
 
 def dialect(name: str) -> Dialect:

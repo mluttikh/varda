@@ -1,0 +1,9 @@
+name: acme-mart
+title: Acme sales
+description: A small mart that is a Python package.
+iri: https://example.org/acme-mart
+
+# The module goes into the package, both when the package is installed and when
+# somebody runs `varda generate`. It is in .gitignore, so no branch has it.
+output:
+  sqlalchemy: src/acme_mart/tables.py

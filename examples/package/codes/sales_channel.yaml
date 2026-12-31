@@ -1,0 +1,5 @@
+codes: SalesChannel
+description: Where something is sold.
+values:
+  SHOP: In the shop
+  WEB: Online

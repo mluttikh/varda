@@ -1,0 +1,16 @@
+fact: Sale
+description: What was sold in the shop and online.
+fact_type: transaction
+grain: One row per receipt.
+grain_columns: [receipt]
+dimensions:
+  customer: Customer
+degenerate_dimensions:
+  receipt: {type: text(20), description: The number on the receipt.}
+  channel: {type: SalesChannel, description: Where it was sold.}
+measures:
+  amount:
+    type: decimal(12,2)
+    unit: EUR
+    additivity: additive
+    description: What the customer paid, with tax.

@@ -1003,14 +1003,18 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
 
 
 def _code_lists(tables: list[Table]) -> list[Enumeration]:
-    """Every enum a column holds codes of, once, in the order tables come."""
+    """Every enum a column holds codes of, once, by name.
+
+    Not in the order the tables use them: then a new table that sorts early
+    would move a code list of others, and conflict with their branches.
+    """
     seen: dict[str, Enumeration] = {}
     for table in tables:
         for column in table.columns:
             enum = column.enum
             if enum is not None and enum.codes and enum.name not in seen:
                 seen[enum.name] = enum
-    return list(seen.values())
+    return [seen[name] for name in sorted(seen)]
 
 
 def _members(codes: tuple[str, ...]) -> list[tuple[str, str]]:
