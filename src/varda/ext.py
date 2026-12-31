@@ -416,6 +416,9 @@ class Options:
     #: model's own, in ``schema``. Named, the run creates only the model's
     #: own tables and refers to an imported one where it is.
     imported: str | None = None
+    #: What a comment in the database says: `full`, the description and what
+    #: else the model knows, or `description`, only that and as written.
+    comments: str = "full"
 
     @property
     def placement(self) -> analysis.Placement:

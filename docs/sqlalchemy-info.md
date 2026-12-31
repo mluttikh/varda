@@ -47,6 +47,9 @@ the table or column means, its codes, its unit, what it must not be summed
 across, and what it joins. It is for people and agents to read. A program reads
 `info`.
 
+- **It can be the description only**, with
+  [`comments: description`](binding.md#keep-the-comments-you-have). Then it is that
+  text to the letter, and `info` still has the rest.
 - **It changes with the vocabulary.** When a release rewords a definition,
   Alembic finds another comment. Such a migration changes no data.
 - **It isn't cut to a length.** `comments.sql` cuts a text for SQL Server at 3,750

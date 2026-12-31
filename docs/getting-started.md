@@ -247,10 +247,11 @@ options:
   constraints: asserted
   surrogate-keys: sequence
   enums: native
+  comments: description
 ```
 
 The keys are `schema`, `dialect`, `constraints`, `checks`, `surrogate-keys`,
-`enums` and `imported-in`, spelled as the flags are. A flag on the command line
+`enums`, `imported-in` and `comments`, spelled as the flags are. A flag on the command line
 goes before the file, for that run. The [command line](reference/cli.md) page
 says what each one does.
 
@@ -406,6 +407,11 @@ descriptions too. The module is imported, so whatever it does on import happens.
 code lists, bounds and comments. Names of another convention become
 [`naming:`](table-files.md#name-the-keys) or a `physical_name:`.
 
+If varda wrote the comments, their sentences go back into the fields they came
+from: the unit, the additivity, the grain, the names of the codes. What a term of
+a vocabulary means stays in the description. Take it out when you link the term,
+or the comment says it twice.
+
 **What they don't say stays empty**, and `varda check` asks for it: the fact
 type, the grain in words, the SCD type, and over what each measure may be summed.
 Varda doesn't guess these. A stock level that is said to be additive passes every
@@ -431,6 +437,10 @@ keys, or else by the names of their columns:
   `customers`.
 - It is a fact if it has the key of another table and nobody has its own. It is
   one too if it has a date in its primary key and amounts in its rows.
+
+In a fact, a whole number whose name ends in a word such as `index`, `sequence`,
+`rank`, `position` or `month` becomes a degenerate dimension, and not a measure:
+nobody adds those up. If one of them is an amount, move it to `measures:`.
 
 Names are compared as words. `ProductKey` is read as `product_key`, and letters
 that a table puts before its columns are left out: `ss_item_sk` in `store_sales`

@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 from . import analysis, relation
 from .gen_sql import (
     DEFAULT_DIALECT,
+    GenerationError,
     dialect,
     literal,
     qualified,
@@ -47,6 +48,14 @@ if TYPE_CHECKING:
     from .snapshot import Column, Enumeration, Mappings, Model, Table
 
 ARTIFACT = "sql/comments.sql"
+
+#: What a comment says. `full` is the description and all else the model
+#: knows of the column. `description` is that text only, to the letter, for
+#: a database whose comments are written by hand and have to stay the same.
+COMMENT_MODES = ("full", "description")
+
+#: The mode assumed when none is named.
+DEFAULT_COMMENTS = "full"
 
 #: The most codes a comment lists before it says how many more there are.
 #: A comment is read in a column list; the full list is in the manifest.
@@ -77,6 +86,7 @@ def run(ctx: Context) -> dict[str, str]:
             schema=ctx.options.schema,
             dialect_name=ctx.options.dialect,
             imported=ctx.options.imported,
+            mode=ctx.options.comments,
         )
     }
 
@@ -87,13 +97,14 @@ def language_of(model: Model) -> str | None:
     return settings.language if settings is not None else None
 
 
-def comments(
+def comments(  # noqa: PLR0913 — one keyword per option, all optional
     model: Model,
     *,
     schema: str = "mart",
     dialect_name: str = DEFAULT_DIALECT,
     language: str | None = None,
     imported: str | None = None,
+    mode: str = DEFAULT_COMMENTS,
 ) -> list[tuple[str, str | None, str]]:
     """List every comment the model gives: table, column (or ``None``), text.
 
@@ -101,18 +112,24 @@ def comments(
     limit. ``binding_assertions.sql`` reads the same list, to say which
     comments the database holds differently. Of the tables the run creates
     only: one ``imported`` names as elsewhere is the creating run's to
-    comment on.
+    comment on. Raises :class:`~varda.gen_sql.GenerationError` for a
+    ``mode`` that is none of :data:`COMMENT_MODES`.
     """
+    if mode not in COMMENT_MODES:
+        known = ", ".join(COMMENT_MODES)
+        msg = f"unknown comments mode {mode!r}. Known modes: {known}"
+        raise GenerationError(msg)
+    full = mode == "full"
     sql = dialect(dialect_name)
     place = analysis.Placement(schema, imported)
     words = _Words(model, language or language_of(model))
     out: list[tuple[str, str | None, str]] = []
     for table in place.tables(analysis.creation_order(model)):
-        text = words.table(table)
+        text = words.table(table) if full else table.description
         if text:
             out.append((table.physical, None, _held(sql.name, text)))
         for column in table.columns:
-            text = words.column(column, place)
+            text = words.column(column, place) if full else column.description
             if text:
                 out.append(
                     (table.physical, column.physical, _held(sql.name, text))
@@ -120,13 +137,14 @@ def comments(
     return out
 
 
-def generate(
+def generate(  # noqa: PLR0913 — one keyword per option, all optional
     model: Model,
     *,
     schema: str = "mart",
     dialect_name: str = DEFAULT_DIALECT,
     language: str | None = None,
     imported: str | None = None,
+    mode: str = DEFAULT_COMMENTS,
 ) -> str:
     """Render every comment the model gives as one runnable script."""
     sql = dialect(dialect_name)
@@ -145,6 +163,7 @@ def generate(
         dialect_name=dialect_name,
         language=language,
         imported=imported,
+        mode=mode,
     )
     if not schema and sql.name == "sqlserver" and said:
         lines += ["", "DECLARE @schema sysname = SCHEMA_NAME();"]

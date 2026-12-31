@@ -623,6 +623,35 @@ replacing any already set, and cuts a description at 3,750 characters.
 create or migrate the tables with SQLAlchemy or Alembic, they are set already,
 and you don't need this file.
 
+### Keep the comments you have
+
+You may have a database with comments of your own, and want a new one to be the
+same. Then set this in `varda.yaml`:
+
+```yaml
+options:
+  comments: description
+```
+
+Each comment is then the `description:` only, exactly as written, without even a
+full stop added. A table or column without one gets no comment. It counts for
+`comments.sql`, for `python/mart.py` and for the queries that compare a database
+with them, so the three always agree.
+
+Who reads only the database's catalog, such as an agent, then no longer sees the
+unit, the codes and what must not be summed. They are still in `bindings.json`,
+in `info` of the SQLAlchemy module and in `varda mcp`. So leave it at `full`, the
+default, unless the comments have to stay the same.
+
+`comments.sql` never clears a comment. If a database already has the full ones,
+a column without a description keeps its comment until you clear it. Alembic does
+clear it.
+
+A sentence that is wrong, such as *Do not sum* at an index, comes from the table
+file, where the column is a measure with `additivity: non_additive`. Correct it
+there, because the website and `varda mcp` say it too: an index belongs under
+`degenerate_dimensions:`.
+
 Definitions are in the vocabulary's main language. `language: nl` under
 `vocabulary:` takes another.
 

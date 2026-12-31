@@ -33,6 +33,12 @@ _KIND = {
 }
 #: A number with such a name stands for something, and is not a measure.
 _IDENTIFIES = re.compile(r"(?:.*_)?(?:key|id|sk|fk|code|number|no|nr|year)")
+#: What a whole number is called that only puts rows in an order, or says
+#: when: in the singular, as `days` are an amount.
+_ORDINAL = re.compile(
+    r"(?:.*_)?(?:index|idx|seq|sequence|ordinal|rank|position|pos|order|"
+    r"version|quarter|month|week|day|hour)"
+)
 #: What a version column may be called, and the types it then has.
 _VERSION_NAMES = {
     "valid_from": r"(?:row_|rec_)?(?:valid|effective|start)_(?:from|date|at)",
@@ -281,6 +287,17 @@ def versions(table: Table) -> dict[str, Column]:
 def identifies(column: Column) -> bool:
     """Say whether its name is that of something that is no amount."""
     return _IDENTIFIES.fullmatch(plain(column.name)) is not None
+
+
+def ordinal(column: Column) -> bool:
+    """Say whether its name is that of a place in an order, or of a period.
+
+    A whole number only: a `position` in euros is an amount. Not `level`,
+    since the level of a stock is one too.
+    """
+    return whole(column) and (
+        _ORDINAL.fullmatch(plain(column.name)) is not None
+    )
 
 
 def whole(column: Column) -> bool:
