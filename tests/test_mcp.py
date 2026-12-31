@@ -11,11 +11,13 @@ import subprocess
 import sys
 from typing import Any
 
+import jsonschema  # type: ignore[import-untyped]
 import pytest
 
-from varda import mcp
+from varda import api, gen_bindings, mcp
 
 HERE = pathlib.Path(__file__).parent
+SCHEMA = HERE / "fixtures" / "binding-manifest-1.schema.json"
 EXAMPLES = HERE.parent / "examples"
 ACME = "https://example.org/acme/def/"
 
@@ -329,6 +331,33 @@ def test_a_code_says_what_it_means_and_is_a_kind_of(
     assert euro["kind_of"] == ["PAL"]
     assert "Europallet" in euro["also_called"]
     assert not any("kind_of" in v for v in codes["values"] if v != euro)
+
+
+def test_a_code_says_what_it_is(copy: pathlib.Path) -> None:
+    """In the manifest too, and only for a code that has a description."""
+    file = copy / "codes" / "transport_mode_code.yaml"
+    text = file.read_text(encoding="utf-8")
+    old = "SEA: {title: Sea,"
+    assert old in text
+    said = "By ship, also over inland water."
+    new = f"SEA: {{title: Sea, description: '{said}',"
+    file.write_text(text.replace(old, new), encoding="utf-8")
+    server = mcp.Server(copy)
+    table = tool(server, "get_table", table="dim_transport_mode")
+    codes = column(table, "transport_mode_code")["codes"]["values"]
+    assert {c["code"]: c.get("description") for c in codes} == {
+        "ROAD": None,
+        "RAIL": None,
+        "SEA": said,
+        "AIR": None,
+    }
+    assert all("description" not in c for c in codes if c["code"] != "SEA")
+    manifest = json.loads(gen_bindings.generate(api.load(copy)))
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(schema).validate(manifest)
+    lists = {c["name"]: c["codes"] for c in manifest["code_lists"]}
+    described = [c for c in lists["TransportModeCode"] if "description" in c]
+    assert [(c["code"], c["description"]) for c in described] == [("SEA", said)]
 
 
 def test_the_usage_rules_of_the_terms_come_along(

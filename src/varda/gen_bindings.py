@@ -366,6 +366,7 @@ def _code_list(model: Model, enum: Enumeration) -> dict[str, Any]:
                 "code": v.text,
                 "means": _iri(model, v.meaning),
                 "title": v.title,
+                "description": v.description or None,
             }
             for v in enum.values
         ],
