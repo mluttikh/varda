@@ -89,6 +89,9 @@ An assistant reads the tables that it seems to need. For *how late are our
 carriers?* that isn't *Customer*, so it never sees a rule that is written there.
 In that place, a line that points to the measure is enough.
 
+A question such as *how many shipments were there?* counts rows, and has no
+measure to read. A rule for that belongs in the `description` of the fact.
+
 Say also when the rule doesn't hold. Otherwise an assistant uses it for a
 question that asks for exactly what the rule leaves out.
 
@@ -102,7 +105,21 @@ question about competition. Each question was asked three times:
 | 4 questions that don't | 6 of 12 | 12 of 12 |
 
 Six new questions, written before the second run, went right as well, all 18
-times. It is one model and one mart, and who wrote the rule wrote the questions.
+times.
+
+The same day we did it with two other marts, of trains and of objects in space.
+There the rule is about which rows to count, such as *leave out the buses that
+replace a train*. It moved to the description of the fact:
+
+| Right answers | Rule in another table, or only in the README | Rule at the fact, with its exception |
+| --- | --- | --- |
+| 9 questions that need the rule | 8 of 27 | 25 of 27 |
+| 3 questions that don't | 9 of 9 | 8 of 9 |
+
+The three wrong answers on the right did follow the rule, and missed something
+else in the question. Eight new questions went right all 24 times.
+
+It is one model and three marts, and who wrote the rules wrote the questions.
 
 ## With a vocabulary in termloom
 
