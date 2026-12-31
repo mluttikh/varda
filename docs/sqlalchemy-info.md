@@ -88,6 +88,7 @@ across, and what it joins. It is for people and agents to read. A program reads
 | `semi_additive_aggregate` | What to take instead of the sum, `"LAST"`, `"FIRST"`, `"MIN"`, `"MAX"` or `"AVERAGE"` | The measure says `aggregate` |
 | `unit` | The unit of measure, as the label a reader would recognize | The column, or its type, has a `unit` |
 | `unit_from` | The column that holds the unit of each row, such as `"currency_key"`. Add up or compare only rows with the same one | The column has `unit: {from: …}`; then it has no `unit` |
+| `means_from` | The columns that say, together, what this one holds in each row, such as `["name"]`: always a list. Add up or compare only rows with the same ones | The column has `means: {from: …}` |
 | `minimum_value` | The lowest value the column may hold, a number | A number column, or its type, has a `minimum` |
 | `maximum_value` | The highest value the column may hold, a number | A number column, or its type, has a `maximum` |
 | `codes` | The module's enum class holding the column's codes, by name, such as `"TransportMode"` | The column's type is a code list |
@@ -172,6 +173,14 @@ mode = shipment.c["mode"]
 mode.info["codes_mean"]  # "https://example.org/acme/def/transport-mode"
 mart.TRANSPORT_MODE_MEANS["SEA"]
 # "https://example.org/acme/def/sea-transport"
+```
+
+Codes that have a [unit](concepts.md#when-the-meaning-differs-per-row) come with a
+dictionary too. The column with the numbers says which column has the codes:
+
+```python
+told = fit.c["value"].info["means_from"]  # ["parameter"]
+mart.FIT_PARAMETER_UNITS["GAIN"]  # "mK/V"
 ```
 
 The names and definitions of the terms are in [the comment](#the-comment) and in

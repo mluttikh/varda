@@ -69,6 +69,8 @@ NOTICE = (
 
 #: The statuses of a term that need no word: it may be used.
 SERVED = frozenset({"approved", ""})
+#: What the manifest says of a unit, at a column and at a code.
+UNIT = ("unit", "unit_code", "unit_is", "quantity_kind")
 
 #: How much of a description a list of tables has.
 SHORT = 200
@@ -383,15 +385,15 @@ class Answers:
         """Describe one column."""
         plain = (
             *("name", "title", "type", "required", "role", "description"),
-            *("unit", "unit_code", "unit_is", "quantity_kind"),
-            *("unit_from", "additivity", "not_summed_over"),
+            *UNIT,
+            *("means_from", "unit_from", "additivity", "not_summed_over"),
             "aggregate",
             *("joins", "on", "unbound"),
         )
         out = {key: said.get(key) for key in plain}
         out["also_called"] = column.aliases and list(column.aliases)
         summed = column.additivity not in {None, Additivity.ADDITIVE}
-        if summed or column.unit_from is not None:
+        if column.is_measure and (summed or analysis.alike(column)):
             out["summing"] = words.sums(column)[2]
         out["version_as_of"] = analysis.as_of_words(column)
         out.update(self._meaning(said))
@@ -439,6 +441,7 @@ class Answers:
                 "means": self._ref(iri) if iri else None,
                 "title": said.get("title"),
                 "description": said.get("description"),
+                **{key: said.get(key) for key in UNIT},
                 "also_called": [n for n in names if n not in own],
                 "kind_of": [by_iri[w] for w in wider if w in by_iri],
             }

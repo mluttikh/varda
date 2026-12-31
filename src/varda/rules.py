@@ -51,6 +51,7 @@ if TYPE_CHECKING:
         Enumeration,
         Hierarchy,
         Model,
+        PermissibleValue,
         Ref,
         Table,
     )
@@ -1264,17 +1265,24 @@ def v712(model: Model) -> Iterator[Finding]:
     reader learns whether the numbers are euros or dollars. Varda can't know
     every unit there is, so it only names the words that are never one.
     """
+    for element in _with_units(model):
+        word = (element.unit or "").strip().casefold()
+        instead = KINDS_OF_QUANTITY.get(re.split(r"[\s_]+", word)[-1])
+        if instead is None:
+            continue
+        yield Finding(
+            element,
+            f"{element.unit} is what the numbers measure, not their unit; "
+            f"write the unit, such as {instead}",
+        )
+
+
+def _with_units(model: Model) -> Iterator[Column | PermissibleValue]:
+    """List what has a unit: a column, and a code that says what one is in."""
     for table in model.tables:
-        for column in table.columns:
-            word = (column.unit or "").strip().casefold()
-            instead = KINDS_OF_QUANTITY.get(re.split(r"[\s_]+", word)[-1])
-            if instead is None:
-                continue
-            yield Finding(
-                column,
-                f"{column.unit} is what the numbers measure, not their unit; "
-                f"write the unit, such as {instead}",
-            )
+        yield from (c for c in table.columns if c.unit_of_measure)
+    for enum in model.enums:
+        yield from (v for v in enum.values if v.unit_of_measure)
 
 
 @RULES.rule("V713", "error", "A unit's code and terms can be read")
@@ -1288,28 +1296,27 @@ def v713(model: Model) -> Iterator[Finding]:
     to lead somewhere, as ``unit:KiloGM`` does. Whether UCUM has the code, or
     QUDT the term, Varda doesn't know.
     """
-    for table in model.tables:
-        for column in table.columns:
-            unit = column.unit_of_measure
-            if unit is None:
-                continue
-            code = unit.ucum_code
-            if code is not None and UCUM.fullmatch(code) is None:
+    for element in _with_units(model):
+        unit = element.unit_of_measure
+        if unit is None:
+            continue
+        code = unit.ucum_code
+        if code is not None and UCUM.fullmatch(code) is None:
+            yield Finding(
+                element,
+                f"{code} is no UCUM code: those have no spaces and only "
+                "plain letters, such as urad, m3/h and {each}",
+            )
+        terms = [("has_quantity_kind", unit.has_quantity_kind)]
+        terms += [("exact_mappings", term) for term in unit.exact_mappings]
+        for part, term in terms:
+            if term is not None and model.expand(term) is None:
                 yield Finding(
-                    column,
-                    f"{code} is no UCUM code: those have no spaces and only "
-                    "plain letters, such as urad, m3/h and {each}",
+                    element,
+                    f"{part} of its unit is {term}, which is no term; "
+                    "write one such as quantitykind:Mass or unit:KiloGM, "
+                    "with a prefix varda.yaml knows",
                 )
-            terms = [("has_quantity_kind", unit.has_quantity_kind)]
-            terms += [("exact_mappings", term) for term in unit.exact_mappings]
-            for part, term in terms:
-                if term is not None and model.expand(term) is None:
-                    yield Finding(
-                        column,
-                        f"{part} of its unit is {term}, which is no term; "
-                        "write one such as quantitykind:Mass or unit:KiloGM, "
-                        "with a prefix varda.yaml knows",
-                    )
 
 
 # -------------------------------------------------------------------------

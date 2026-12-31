@@ -198,6 +198,7 @@ COLUMN_INFO = (
     "semi_additive_aggregate",
     "unit",
     "unit_from",
+    "means_from",
     "minimum_value",
     "maximum_value",
     "codes",
@@ -262,6 +263,9 @@ def _column_info(column: Column, run: _Run) -> list[tuple[str, object]]:
         "semi_additive_aggregate": column.semi_additive_aggregate,
         "unit": column.unit,
         "unit_from": analysis.physical(column.unit_from),
+        "means_from": [
+            analysis.physical(ref) for ref in column.means_from if ref.name
+        ],
         "minimum_value": _plain(analysis.bounds(column)[0]),
         "maximum_value": _plain(analysis.bounds(column)[1]),
         "codes": run.classes.get(enum.name) if enum else None,
@@ -906,6 +910,11 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
         [f"{analysis.physical_name(e.name).upper()}_MEANS" for e in meant],
         taken,
     )
+    measured = [e for e in lists if any(v.unit for v in e.values)]
+    units = _bind(
+        [f"{analysis.physical_name(e.name).upper()}_UNITS" for e in measured],
+        taken,
+    )
     run = _Run(
         model=model,
         rule=rule,
@@ -937,6 +946,10 @@ def generate(  # noqa: PLR0913 — one keyword per option, all optional
     blocks += [
         _code_meanings(model, e, run.classes[e.name], v)
         for e, v in zip(meant, meanings, strict=True)
+    ]
+    blocks += [
+        _code_units(e, run.classes[e.name], v)
+        for e, v in zip(measured, units, strict=True)
     ]
     blocks += [
         _enum_type(types[e.name], run.typed[e.name], c)
@@ -1102,6 +1115,17 @@ def _code_meanings(
             head = f"    {cls}.{names[value.text]}: "
             iri = _string(_iri(model, value.meaning), len(head), 4)
             lines.append(f"{head}{iri},")
+    return "\n".join([*lines, "}"])
+
+
+def _code_units(enum: Enumeration, cls: str, variable: str) -> str:
+    """Render what a number is in for each code, for the codes that say it."""
+    names = {code: name for name, code in _members(enum.codes)}
+    lines = [f"{variable}: dict[str, str] = {{"]
+    for value in enum.values:
+        if value.unit:
+            head = f"    {cls}.{names[value.text]}: "
+            lines.append(f"{head}{_string(value.unit, len(head), 4)},")
     return "\n".join([*lines, "}"])
 
 

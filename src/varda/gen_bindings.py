@@ -43,7 +43,15 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from .ext import Context
-    from .snapshot import Column, Enumeration, Mappings, Model, Table
+    from .snapshot import (
+        Column,
+        Enumeration,
+        Mappings,
+        Model,
+        PermissibleValue,
+        Ref,
+        Table,
+    )
 
 FORMAT = "binding-manifest/1"
 #: What each field is in RDF, as a JSON-LD context that termloom publishes
@@ -309,13 +317,15 @@ def _column(
             if column.unit_from
             else None
         ),
+        "means_from": [
+            _physical(column.table, r.name) for r in column.means_from
+        ],
         "additivity": (
             column.additivity.value.lower() if column.additivity else None
         ),
         "not_summed_over": [
             _physical(column.table, r.name)
-            for r in (*column.semi_additive_keys, column.unit_from)
-            if r is not None
+            for r in (*column.semi_additive_keys, *_alike(column))
         ],
         "aggregate": (
             column.semi_additive_aggregate.value.lower()
@@ -326,7 +336,14 @@ def _column(
     }
 
 
-def _unit(model: Model, column: Column) -> dict[str, str | None]:
+def _alike(column: Column) -> tuple[Ref[Column], ...]:
+    """List what a measure is not summed over because of what it holds."""
+    return analysis.alike(column) if column.is_measure else ()
+
+
+def _unit(
+    model: Model, column: Column | PermissibleValue
+) -> dict[str, str | None]:
     """Give a unit's code and terms: a label is for people, not to join on."""
     unit = column.unit_of_measure
     if unit is None:
@@ -367,6 +384,8 @@ def _code_list(model: Model, enum: Enumeration) -> dict[str, Any]:
                 "means": _iri(model, v.meaning),
                 "title": v.title,
                 "description": v.description or None,
+                "unit": v.unit,
+                **_unit(model, v),
             }
             for v in enum.values
         ],

@@ -541,6 +541,14 @@ def _meaning() -> dict[str, Any]:
                 }
                 for g, said in grades.items()
             },
+            "from": {
+                "description": "The dimensions or columns that say what it "
+                "is in each row, such as the name of a parameter.",
+                "anyOf": [
+                    {"type": "string"},
+                    {"type": "array", "items": {"type": "string"}},
+                ],
+            },
             "wanted": {
                 "type": "string",
                 "description": "The vocabulary has no term for it yet: say "

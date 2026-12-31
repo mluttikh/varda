@@ -990,6 +990,7 @@ def _asked(column: Column) -> bool:
         column.role not in bind.MACHINERY
         and column.table.unbound is None
         and column.unbound is None
+        and not column.means_from
         and not bind.column_bound(column)
     )
 

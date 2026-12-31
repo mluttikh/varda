@@ -911,6 +911,9 @@ can be compared by it; a number says it is used in several roles.</p>
             out.append(text)
         if out:
             return "<br>".join(out)
+        told = getattr(element, "means_from", ())
+        if told:
+            return f"Differs per row: see {_e(words.named(told))}"
         reason = element.unbound
         if reason is None:
             return ""
@@ -1320,14 +1323,21 @@ can be compared by it; a number says it is used in several roles.</p>
             listed = ", ".join(f"<code>{s}</code>" for s in shown)
             return f"<td>{listed}</td>" if read else ""
 
+        measured = any(v.unit for v in enum.values)
+
+        def unit(value: PermissibleValue) -> str:
+            return f"<td>{_e(value.unit or '')}</td>" if measured else ""
+
         rows = _join(
             f"<tr><td><code>{_e(v.text)}</code></td>"
             f"<td>{_e(v.title or v.description or '')}</td>"
             f"{source(v)}"
+            f"{unit(v)}"
             f"<td>{self._code_meaning(v.meaning)}</td></tr>"
             for v in enum.values
         )
         head = "<th>Source value</th>" if read else ""
+        head += "<th>Unit</th>" if measured else ""
         used = [
             (t, c)
             for t in self.model.tables
@@ -1606,6 +1616,7 @@ code holds what each one means.</p></div></header>
                     "references": c.references.name if c.references else None,
                     "unit": c.unit,
                     "unit_from": c.unit_from.name if c.unit_from else None,
+                    "means_from": [r.name for r in c.means_from],
                     "means": words.meanings(self.model, c),
                     "fields": self._own_data(c),
                 }

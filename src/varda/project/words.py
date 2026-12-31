@@ -13,7 +13,7 @@ from . import fields
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from varda.snapshot import Model
+    from varda.snapshot import Model, Ref
 
 _SPLIT = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
@@ -163,13 +163,23 @@ def unit_column(column: Column) -> str:
 def unit(column: Column) -> str:
     """Say what a number is in: "EUR", or "in the row's currency"."""
     per_row = unit_column(column)
-    return f"in the row's {per_row}" if per_row else column.unit or ""
+    if per_row:
+        return f"in the row's {per_row}"
+    codes = analysis.unit_codes(column)
+    if codes is not None:
+        return f"in the unit of its {within(codes)}"
+    return column.unit or ""
+
+
+def named(refs: Iterable[Ref[Column]]) -> str:
+    """Name some columns as people call them: "name and mode"."""
+    return listed([within(r.target) if r.target else r.name for r in refs])
 
 
 def sums(column: Column) -> tuple[str, str, str]:
     """Say over what a measure sums: how it looks, the term, and what it is."""
     look, term, said = _sums(column)
-    per_row = unit_column(column)
+    per_row = named(analysis.alike(column))
     if not per_row:
         return look, term, said
     if column.additivity == Additivity.ADDITIVE:

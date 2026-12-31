@@ -69,7 +69,7 @@ table files*, has the reasoning.
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**34,326 lines of source**: 23,850 of code, 5,036 of docstrings, 1,436 of
+**34,675 lines of source**: 23,850 of code, 5,036 of docstrings, 1,436 of
 comment, 3,791 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -77,7 +77,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 1,736 tests in
-25,012 lines.
+25,345 lines.
 
 ### The five seams
 
@@ -291,6 +291,17 @@ and not made; `docs/design.md` has the numbers. Code lists are now sorted by nam
 module and among the `CREATE TYPE`s. They came in the order of the tables that use them,
 so a new table could move another team's.
 *`tests/test_package_example.py`*
+
+**0.12 — a value whose name is in another column.** In a mart of fitted parameters
+`value` held an offset in one row and a gain in the next, and nothing said so.
+`means: {from: name}` names the columns that do, one or several: an order and a mode
+together. `Column.means_from` has them. A code can have a `unit:`
+(`PermissibleValue.unit_of_measure`), which is then the measure's, so nothing asks for
+one there. Everything that describes the measure says to compare only rows with the
+same name; `bindings.json` has it in `means_from` and `not_summed_over`, and the module
+has a dictionary such as `FIT_PARAMETER_UNITS`. A value whose name may be empty claims,
+as a `Requires`, that it has one. `docs/design.md` has why the value points at the name.
+*`tests/test_means_from.py`*
 
 **0.12 — a code's description is passed on.** `description:` at a code was accepted,
 and went no further than the website, for a code without a title. `bindings.json`

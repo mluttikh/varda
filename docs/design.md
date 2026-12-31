@@ -480,6 +480,23 @@ The unit rules out adding up across currencies, so `additivity` is only about th
 other dimensions. Varda says it wherever the measure is described and leaves the
 conversion to the load: a rate is data.
 
+## Why a value points at its name
+
+In a table with a name and a value, the name says what the value is. So the value
+has `means: {from: name}`: the same form as a unit that differs per row, and one
+field for the question what a column means.
+
+- **It points from the value to the name.** DDI-CDI, a standard for research data,
+  has the same link the other way round. But a reader gets stuck at the value.
+- **The value doesn't get the terms of the codes.** A code means a term, and a column
+  means a property. The outputs lead to the name instead.
+- **The unit is at the code**, because it goes with the name. Two places that say it
+  is an error.
+- **Combinations of two columns are not described one by one.** If order 2 with mode 1
+  has a name of its own, that is a member of a dimension, and belongs in its rows.
+- **The name need not be in the grain.** A table with a number for each value has a
+  grain without it, so nothing asks for that.
+
 ## Why a size is part of the type
 
 `text(20)` and `decimal(18,2)` are types with their size, and Varda asks for the

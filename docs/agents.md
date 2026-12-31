@@ -58,6 +58,8 @@ What `get_table` says of a table:
   relationship has
 - each measure's unit, whether it may be **summed**, over what not, and what to
   take instead; or the column that holds the unit of each row
+- for a value whose [meaning differs per row](concepts.md#when-the-meaning-differs-per-row),
+  the columns that say what it is, and the unit of each code
 - the unit's [UCUM code and QUDT term](concepts.md#a-unit-that-programs-can-read),
   if it has them, so that an assistant can convert with it
 - each **code**, what it stands for, its description, and which other code it is

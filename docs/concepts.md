@@ -319,6 +319,54 @@ currency may be empty, `sql/expectations.sql` has a query that finds those rows.
 An amount whose currency is not known still needs a row to point at, such as an
 *unknown* member of the dimension ([`V408`](reference/rules.md#v408)).
 
+### When the meaning differs per row
+
+Some tables have a column with a name and one with a value: a fit gives an offset,
+a gain and twenty other parameters, each in a row of its own. The value alone says
+nothing. Name the column that says what it is:
+
+```yaml
+degenerate_dimensions:
+  fit_number: integer
+  parameter: FitParameter
+measures:
+  value:
+    type: double
+    means: {from: parameter}
+    additivity: non_additive
+```
+
+The code list has the names, and the unit of each:
+
+```yaml
+codes: FitParameter
+description: What the fit of a sensor gives.
+values:
+  OFFSET: {title: Offset, unit: mK, description: Signal at zero input.}
+  GAIN: {title: Gain, unit: mK/V, description: Change of the signal per volt.}
+```
+
+The website, the comments in the database, `bindings.json` and the MCP server then
+say at the value to look at the parameter, and to add up or compare only rows with
+the same one. The measure needs no `unit`, because the codes have it. If one code
+has a unit, `varda check` asks for that of the others. Write `1` for a number
+without one.
+
+| What says what it is | Write |
+|---|---|
+| Two columns together, such as an order and a mode | `means: {from: [order, mode]}` |
+| A plain number, such as the order of a coefficient | `means: {from: order}`, and say in the `description` of `order` how to read it. Its unit is in a column of its own: `unit: {from: unit}` |
+| A dimension with a row for each parameter. Kimball calls it a *measure type dimension* | `means: {from: parameter}`, the name of the link. If the unit is there too, `unit: {from: parameter}` |
+
+`from` takes dimensions and degenerate dimensions of the same table, and on a
+dimension its other attributes. Varda describes this; it doesn't stop a query that
+does it wrong.
+
+**With a few names that don't change, make a measure of each instead.** `offset_mk` and
+`gain_mk_per_v` in one row each have their own type, unit and additivity, and are easy to
+compare. Kimball advises a value per row only for hundreds of possible measures, of
+which a row would have a handful.
+
 ### An amount that is counted twice
 
 `additive` says that a sum is right, and Varda can't know whether it is. The usual

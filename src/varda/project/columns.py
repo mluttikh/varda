@@ -173,9 +173,16 @@ def _named(data: Mapping[str, Any], what: _Name) -> Iterator[Path]:
     for part in (own, "measures"):
         found = data.get(part)
         for name, held in found.items() if isinstance(found, Mapping) else ():
-            unit = held.get("unit") if isinstance(held, Mapping) else None
-            if fields.unit_from(unit) == what.old:
-                yield (part, str(name), "unit", "from")
+            if isinstance(held, Mapping):
+                yield from _per_row(held, (part, str(name)), what.old)
+
+
+def _per_row(held: Mapping[str, Any], at: Path, name: str) -> Iterator[Path]:
+    """Where a column says what tells its meaning or its unit in each row."""
+    for key in ("unit", "means"):
+        said = held.get(key)
+        if isinstance(said, Mapping):
+            yield from _listed(said.get("from"), (*at, key, "from"), name)
 
 
 def _listed(value: Any, path: Path, name: str) -> Iterator[Path]:
