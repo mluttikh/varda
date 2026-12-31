@@ -344,8 +344,15 @@ codes:
   physical_name:
     title: Physical name
     type: text
-    help: "What its type is called in the database, for a type that exists already. Only used with enums: native."
+    help: "What its type is called in the database, for a type that exists already. Only used where the codes are stored as a type."
     read: table-files.md#name-the-type-of-a-code-list
+  storage:
+    title: Storage
+    help: "How a column holds the codes, where this list differs from enums: under options:, such as in a database that has both."
+    read: table-files.md#store-one-code-list-in-another-way
+    choices:
+      text: {title: Text, help: "Text, with a CHECK that lists the codes."}
+      enum: {title: Enum type, help: "A type of its own, in PostgreSQL and DuckDB. Another database has no such type, so it stores text."}
 
 value:
   title: {title: Name, type: text, essential: true}

@@ -843,6 +843,15 @@ A type whose name a table already has stops generation, because PostgreSQL
 gives every table a type of its own name. Two lists with one type name stop it
 too. A `physical_name:` solves both.
 
+**A list can go its own way, with `storage:`.** A database that people made by
+hand often has both, and then neither mode describes it: `varda compare` reported
+the text columns under `native` and the types under `check`. That `compare` takes
+one for the other was the alternative. But the two differ: a type refuses an
+unknown code, sorts in the order of the list, and takes a migration to change. It
+is a fact about the list and not about the run, so it is in the file of the list.
+And not at a column: a list that is text in one table and a type in another is
+two, until somebody has a reason for one.
+
 It is a flag rather than a generator's setting, for the reason
 `--surrogate-keys` is. The DDL and the module must agree on it, and so
 must `binding_assertions.sql`, which compares the codes the DDL stores.
