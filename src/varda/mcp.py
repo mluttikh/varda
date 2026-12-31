@@ -438,6 +438,7 @@ class Answers:
                 "code": said.get("code"),
                 "means": self._ref(iri) if iri else None,
                 "title": said.get("title"),
+                "description": said.get("description"),
                 "also_called": [n for n in names if n not in own],
                 "kind_of": [by_iri[w] for w in wider if w in by_iri],
             }

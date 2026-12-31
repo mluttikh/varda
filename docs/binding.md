@@ -518,9 +518,9 @@ column holds and means, under its name in the database:
 ```
 
 It also lists the digests the meanings were checked against, each code list with
-the term of each code, and under `wanted` every table and column that asks for a
-term, with the text of the request. In termloom's Review room, *Start a term…*
-takes that text as the first draft of the definition.
+the term, title and description of each code, and under `wanted` every table and
+column that asks for a term, with the text of the request. In termloom's Review
+room, *Start a term…* takes that text as the first draft of the definition.
 
 IRIs are written in full. The file holds no data values, only codes. Its format
 is `binding-manifest/1`, which termloom reads to show, on each term's page,

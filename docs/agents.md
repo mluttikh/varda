@@ -60,8 +60,8 @@ What `get_table` says of a table:
   take instead; or the column that holds the unit of each row
 - the unit's [UCUM code and QUDT term](concepts.md#a-unit-that-programs-can-read),
   if it has them, so that an assistant can convert with it
-- each **code**, what it stands for, and which other code it is a kind of: a
-  Euro pallet is a pallet
+- each **code**, what it stands for, its description, and which other code it is
+  a kind of: a Euro pallet is a pallet
 - the ways to roll it up, its example rows, and its page on your website
 - the vocabulary's **usage rules** for the terms involved, such as *Count
   shipments, not parcels, for shipment volume*
