@@ -106,7 +106,7 @@ dev = [
 docs = [
     # Pinned to one version, as termloom pins it: before 1.0 any of them may
     # change what a page looks like. The two sites move together.
-    "zensical==0.1.5",
+    "zensical==0.1.8",
 ]
 
 [project.urls]
