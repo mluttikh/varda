@@ -30,8 +30,11 @@ It reads the project's files, again when they change, and nothing else: no
 database, so never a row of data, and no network. It writes nothing.
 
 The protocol is JSON-RPC 2.0, one message a line, and a server with tools
-only needs four methods of it, so it is written out here rather than taken
-from a library.
+only needs five methods of it, so it is written out here rather than taken
+from a library. It comes in two generations. Up to 2025-11-25 an assistant
+says ``initialize`` first. Since 2026-07-28 there is no such start: each
+request names its version and ``server/discover`` says what there is. Both
+are answered, and a request shows by itself which of the two it is.
 """
 
 from __future__ import annotations
@@ -55,8 +58,15 @@ if TYPE_CHECKING:
     from .ext import Extension, Report
     from .snapshot import Column, Model, Table
 
-#: The versions of the protocol this speaks, the newest last.
+#: The versions that start with ``initialize``, the newest last.
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
+#: The versions that each request names for itself, the newest last.
+STATELESS = ("2026-07-28",)
+#: What the protocol puts before its own names in ``_meta``.
+OWN = "io.modelcontextprotocol/"
+#: How long an assistant may keep what it was told of the server and its
+#: tools, in milliseconds. The title of the project can change meanwhile.
+KEEP = 300_000
 
 #: What the texts are, in the words `termloom mcp` uses for its own.
 NOTICE = (
@@ -726,7 +736,11 @@ def handle(server: Server, message: Any) -> dict[str, Any] | None:
         return None
     params = message.get("params")
     params = params if isinstance(params, dict) else {}
+    meta = params.get("_meta")
+    meta = meta if isinstance(meta, dict) else {}
     method = message.get("method")
+    if method == "server/discover" or f"{OWN}protocolVersion" in meta:
+        return _stateless(server, message, params, meta)
     if method == "initialize":
         result = _introduced(server, str(params.get("protocolVersion", "")))
     elif method == "ping":
@@ -740,31 +754,85 @@ def handle(server: Server, message: Any) -> dict[str, Any] | None:
     return {"jsonrpc": "2.0", "id": message["id"], "result": result}
 
 
+def _stateless(
+    server: Server,
+    message: dict[str, Any],
+    params: dict[str, Any],
+    meta: dict[str, Any],
+) -> dict[str, Any]:
+    """Answer a request that says itself which version it speaks."""
+    at, method = message["id"], message.get("method")
+    for name, kind in (("protocolVersion", str), ("clientCapabilities", dict)):
+        if not isinstance(meta.get(OWN + name), kind):
+            said = f"Invalid params: _meta needs {OWN}{name}"
+            return _failed(at, -32602, said)
+    asked = meta[f"{OWN}protocolVersion"]
+    if asked not in STATELESS:
+        failed = _failed(at, -32022, "Unsupported protocol version")
+        failed["error"]["data"] = {
+            "supported": list(STATELESS),
+            "requested": asked,
+        }
+        return failed
+    kept = {"ttlMs": KEEP, "cacheScope": "private"}
+    if method == "server/discover":
+        result = {
+            "supportedVersions": list(STATELESS),
+            "capabilities": {"tools": {}},
+            "instructions": _instructions(_title(server)),
+            **kept,
+        }
+    elif method == "tools/list":
+        result = {"tools": TOOLS, **kept}
+    elif method == "tools/call":
+        result = _called(server, params)
+    else:
+        return _failed(at, -32601, f"Unknown method: {method}")
+    result["resultType"] = "complete"
+    result["_meta"] = {f"{OWN}serverInfo": _itself(_title(server))}
+    return {"jsonrpc": "2.0", "id": at, "result": result}
+
+
 def _introduced(server: Server, asked: str) -> dict[str, Any]:
-    """Say who this is, and what it is for."""
-    try:
-        model = server.answers().model
-        title = model.title or model.name
-    except Exception:  # noqa: BLE001 — a tool call says what is wrong
-        title = server.root.name
+    """Say who this is, and what it is for, to who says ``initialize``."""
+    title = _title(server)
     return {
         "protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[-1],
         "capabilities": {"tools": {"listChanged": False}},
-        "serverInfo": {
-            "name": "varda",
-            "title": f"{title} (varda)",
-            "version": __version__,
-        },
-        "instructions": (
-            f"The tables of {title}: what a row of each is, what its columns "
-            "and codes mean, how the tables join, and what may be summed. "
-            "Before you write SQL, find the tables with list_tables, by the "
-            "words the user used, and read each one you use with get_table. "
-            "Follow its additivity, history and usage rules, and say so when "
-            "a question can't be answered without breaking one. The server "
-            f"knows the model and not the data. {NOTICE}"
-        ),
+        "serverInfo": _itself(title),
+        "instructions": _instructions(title),
     }
+
+
+def _title(server: Server) -> str:
+    """Name the project, also one that can't be read."""
+    try:
+        model = server.answers().model
+        return model.title or model.name
+    except Exception:  # noqa: BLE001 — a tool call says what is wrong
+        return server.root.name
+
+
+def _itself(title: str) -> dict[str, str]:
+    """Say which program this is, and of what project."""
+    return {
+        "name": "varda",
+        "title": f"{title} (varda)",
+        "version": __version__,
+    }
+
+
+def _instructions(title: str) -> str:
+    """Say what the tools are for, and when to use which."""
+    return (
+        f"The tables of {title}: what a row of each is, what its columns "
+        "and codes mean, how the tables join, and what may be summed. "
+        "Before you write SQL, find the tables with list_tables, by the "
+        "words the user used, and read each one you use with get_table. "
+        "Follow its additivity, history and usage rules, and say so when "
+        "a question can't be answered without breaking one. The server "
+        f"knows the model and not the data. {NOTICE}"
+    )
 
 
 def _called(server: Server, params: dict[str, Any]) -> dict[str, Any]:

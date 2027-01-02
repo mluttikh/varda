@@ -1,0 +1,16 @@
+fact: Invoice
+physical_name: F_INV
+description: >-
+  An invoice that we sent. In a question about how many customers we have or
+  send invoices to, leave out the customer group Own use. But in a question
+  about amounts, count all invoices.
+fact_type: transaction
+grain: one row per invoice
+grain_columns: [invoice_number]
+dimensions:
+  sent_on: {to: Date, physical_name: DT_SK}
+  customer: {to: Customer, physical_name: CUST_SK, as_of: sent_on}
+degenerate_dimensions:
+  invoice_number: {type: text(12), physical_name: INV_NO}
+measures:
+  total: {type: "decimal(12,2)", physical_name: TOT_AMT, unit: EUR, additivity: additive, description: What the customer has to pay. All its lines together.}

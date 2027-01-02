@@ -1,0 +1,3 @@
+codes: LineComponent
+description: What a line of an invoice is for.
+values: {"10": Energy delivered, "20": Grid fee, "30": Energy tax, "40": Discount}

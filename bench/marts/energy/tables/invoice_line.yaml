@@ -1,0 +1,16 @@
+fact: InvoiceLine
+physical_name: F_INV_LN
+description: What an invoice is made up of.
+fact_type: transaction
+grain: one row per line of an invoice
+grain_columns: [invoice_number, line_number]
+dimensions:
+  sent_on: {to: Date, physical_name: DT_SK}
+  customer: {to: Customer, physical_name: CUST_SK, as_of: sent_on}
+  connection: {to: Connection, physical_name: CONN_SK}
+degenerate_dimensions:
+  invoice_number: {type: text(12), physical_name: INV_NO}
+  line_number: {type: integer, physical_name: LN_NO}
+  component: {type: LineComponent, physical_name: CMP_CD, required: true}
+measures:
+  amount: {type: "decimal(12,2)", physical_name: AMT, unit: EUR, additivity: additive, description: The amount of this line. A discount is below zero.}

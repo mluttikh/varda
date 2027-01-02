@@ -65,12 +65,12 @@ table files*, has the reasoning.
 | `pin.py` | ~390 | `varda bind pull`: fetching a digest from a file, a URL or a release, pinning it, and saying what changed between two. |
 | `fix.py` | ~83 | `varda bind fix`: which terms were renamed or replaced. |
 | `suggest.py` | ~920 | `varda bind suggest`: proposing a term for what has none, each with its reason. |
-| `mcp.py` | ~810 | `varda mcp`: the tables for AI assistants, over the Model Context Protocol. The three tools (`Answers`), the files read again when they change (`Server`), and the protocol. |
+| `mcp.py` | ~900 | `varda mcp`: the tables for AI assistants, over the Model Context Protocol. The three tools (`Answers`), the files read again when they change (`Server`), and the protocol. |
 | `cli.py` | ~880 | The commands, each a call into `api` (or `bind`, or `project`) and the printing around it. |
 | `project/` | ~14800 | Table files: reading and checking them (`source`, `fields`, `reader`, `checks`), writing a change into a file and leaving its other lines alone (`merge`), new names and taking away (`changes`, `columns`), what differs from the last commit (`pending`, `git`), following the vocabulary (`binding`), the dimensions one project shares with another (`shared`), who GitHub asks for a review (`codeowners`), starting a project and renewing its workflows (`making`, `start/`), or from the tables there are (`importer`, which reads them through `from_sqlalchemy` or `from_duckdb` into the few facts of `found`, and varda's own comments through `commented`), comparing a database with the model (`compared`), what is around the tables (`doctor`), what an editor completes from (`schema`), what a choice does to the table's own rows (`tryout`), the documentation site (`site`, `words`), the form in the browser (`editor`, `questions`, `server`, `static/`), the same form on a website (`web`, `browser`), and the vocabulary's editor beside it (`beside`). |
 | `linkml/` | ~1600 | `varda convert`: a LinkML model of 0.4 or earlier and its `varda.toml`, read into a snapshot (`read`, `settings`) and written as table files (`write`). Needs the `linkml` extra. |
 
-**35,289 lines of source**: 23,850 of code, 5,036 of docstrings, 1,436 of
+**35,357 lines of source**: 23,850 of code, 5,036 of docstrings, 1,436 of
 comment, 3,791 blank. The prose share is deliberate and is house style —
 this is a package other people extend, and the reasoning behind a
 constraint is worth more to them than the constraint itself.
@@ -78,7 +78,7 @@ constraint is worth more to them than the constraint itself.
 Plus `project/core.yaml`, which declares every field a table file can have, in
 the language a project's own `fields/` uses. The form, the JSON Schema, the
 checks and the reference page are all made from it. And 1,736 tests in
-26,015 lines.
+26,114 lines.
 
 ### The five seams
 

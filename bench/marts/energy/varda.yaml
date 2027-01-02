@@ -1,0 +1,7 @@
+name: energy
+title: Energy supplier
+description: >-
+  A made-up supplier of electricity, gas and heat, with the short names that
+  many older warehouses have. For the questions of bench/ only.
+iri: https://example.org/energy
+options: {dialect: duckdb}

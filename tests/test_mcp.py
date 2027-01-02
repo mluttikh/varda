@@ -18,6 +18,7 @@ from varda import api, gen_bindings, mcp
 
 HERE = pathlib.Path(__file__).parent
 SCHEMA = HERE / "fixtures" / "binding-manifest-1.schema.json"
+PROTOCOL = HERE / "fixtures" / "mcp-2026-07-28.schema.json"
 EXAMPLES = HERE.parent / "examples"
 ACME = "https://example.org/acme/def/"
 
@@ -99,6 +100,103 @@ def test_a_version_it_does_not_know_gets_its_newest(
     said = rpc(logistics, message("initialize", protocolVersion="1999-01-01"))
 
     assert said[0]["result"]["protocolVersion"] == mcp.PROTOCOLS[-1]
+
+
+def stateless(method: str, at: Any = 1, **params: Any) -> dict[str, Any]:
+    """Write a request of the protocol since 2026-07-28."""
+    meta = {
+        f"{mcp.OWN}protocolVersion": "2026-07-28",
+        f"{mcp.OWN}clientInfo": {"name": "test", "version": "1"},
+        f"{mcp.OWN}clientCapabilities": {},
+    }
+    return message(method, at, **{"_meta": meta, **params})
+
+
+def test_it_can_be_discovered(logistics: mcp.Server) -> None:
+    said = rpc(logistics, stateless("server/discover"))[0]["result"]
+    old = rpc(logistics, message("initialize"))[0]["result"]
+
+    assert said["supportedVersions"] == ["2026-07-28"]
+    assert said["capabilities"] == {"tools": {}}
+    assert said["instructions"] == old["instructions"]
+    assert said["_meta"][f"{mcp.OWN}serverInfo"] == old["serverInfo"]
+
+
+@pytest.mark.parametrize(
+    ("asked", "definition"),
+    [
+        (stateless("server/discover"), "DiscoverResult"),
+        (stateless("tools/list"), "ListToolsResult"),
+        (
+            stateless(
+                "tools/call",
+                name="get_table",
+                arguments={"table": "dim_party"},
+            ),
+            "CallToolResult",
+        ),
+        (stateless("tools/call", name="drop_table"), "CallToolResult"),
+    ],
+)
+def test_an_answer_is_as_the_protocol_has_it(
+    logistics: mcp.Server, asked: dict[str, Any], definition: str
+) -> None:
+    """The schema is the protocol's own, cut down to what a server says."""
+    schema = json.loads(PROTOCOL.read_text(encoding="utf-8"))
+    schema["$ref"] = f"#/$defs/{definition}"
+
+    said = rpc(logistics, asked)[0]["result"]
+
+    jsonschema.validate(said, schema)
+    assert said["resultType"] == "complete"
+
+
+def test_both_generations_get_the_same_answers(logistics: mcp.Server) -> None:
+    given = {"name": "get_table", "arguments": {"table": "dim_party"}}
+    old, new, tools, listed = rpc(
+        logistics,
+        message("tools/call", **given),
+        stateless("tools/call", **given),
+        message("tools/list"),
+        stateless("tools/list"),
+    )
+
+    assert new["result"]["content"] == old["result"]["content"]
+    assert listed["result"]["tools"] == tools["result"]["tools"]
+    assert "resultType" not in old["result"]
+
+
+@pytest.mark.parametrize(
+    ("meta", "code"),
+    [
+        ({}, -32602),
+        ({"protocolVersion": "2026-07-28"}, -32602),
+        ({"protocolVersion": 7, "clientCapabilities": {}}, -32602),
+        ({"protocolVersion": "1999-01-01", "clientCapabilities": {}}, -32022),
+        # This one starts with `initialize`, so no request may name it.
+        ({"protocolVersion": "2025-11-25", "clientCapabilities": {}}, -32022),
+    ],
+)
+def test_a_request_has_to_say_what_it_speaks(
+    logistics: mcp.Server, meta: dict[str, Any], code: int
+) -> None:
+    named = {mcp.OWN + name: value for name, value in meta.items()}
+    asked = message("server/discover", _meta=named)
+
+    error = rpc(logistics, asked)[0]["error"]
+
+    assert error["code"] == code
+    if code == -32022:
+        assert error["data"] == {
+            "supported": ["2026-07-28"],
+            "requested": meta["protocolVersion"],
+        }
+
+
+def test_what_the_protocol_took_out_is_gone(logistics: mcp.Server) -> None:
+    said = rpc(logistics, stateless("ping"), stateless("initialize", 2))
+
+    assert [a["error"]["code"] for a in said] == [-32601, -32601]
 
 
 def test_it_lists_its_tools(logistics: mcp.Server) -> None:

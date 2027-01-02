@@ -584,8 +584,11 @@ the data, and an assistant that has one doesn't need varda's.
 An answer about a project with mistakes comes with a warning rather than not at
 all. Somebody is often halfway a change, and the other tables are fine.
 
-The protocol is written out in the module, about a hundred lines, because the
-library for it would be the second dependency of a package that has one.
+The protocol is written out in the module, about two hundred lines, because the
+library for it would be the second dependency of a package that has one. It has
+two generations. Until 2025-11-25 an assistant starts with `initialize`, and since
+2026-07-28 each request says itself which version it speaks. Assistants change at
+their own pace, so the server answers both.
 
 ## Why there is a dialect, and why its default is named
 

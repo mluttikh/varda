@@ -1,0 +1,18 @@
+fact: ContractMonth
+physical_name: F_CNTR_MTH
+description: Each running contract as it stood at the end of a month.
+fact_type: periodic_snapshot
+grain: one row per contract per month
+grain_columns: [month_end, contract_number]
+dimensions:
+  month_end: {to: Date, physical_name: DT_SK, description: The last day of the month.}
+  customer: {to: Customer, physical_name: CUST_SK, as_of: month_end}
+  connection: {to: Connection, physical_name: CONN_SK}
+  product: {to: Product, physical_name: PROD_SK}
+degenerate_dimensions:
+  contract_number: {type: text(12), physical_name: CNTR_NO}
+measures:
+  expected_annual_use:
+    {type: "decimal(12,0)", physical_name: EXP_QTY, unit: kWh, additivity: semi_additive, not_additive_over: month_end, aggregate: last, description: What the connection is expected to use in the next twelve months.}
+  open_balance:
+    {type: "decimal(12,2)", physical_name: BAL_AMT, unit: EUR, additivity: semi_additive, not_additive_over: month_end, aggregate: last, description: What the customer still owed on this contract.}

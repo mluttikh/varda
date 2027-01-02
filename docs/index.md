@@ -88,7 +88,8 @@ code lists from it, and says what a new release changes. See
 
 **Answers for AI assistants.** `varda mcp` serves the tables to an assistant
 that writes SQL: the grain, the joins, what each code stands for, and whether a
-measure may be summed. See [Give AI assistants the tables](agents.md).
+measure may be summed. See [Give AI assistants the tables](agents.md), and
+[where varda fits](semantic-layer.md) beside a semantic layer or an ontology.
 
 ## Sixty-one rules
 

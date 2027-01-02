@@ -35,6 +35,7 @@ nav = [
   { "Concepts" = [
     { "The building blocks" = "building-blocks.md" },
     { "Concepts" = "concepts.md" },
+    { "Semantic layer, ontology, context layer" = "semantic-layer.md" },
     { "Design notes" = "design.md" },
   ] },
   { "Reference" = [

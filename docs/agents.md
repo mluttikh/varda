@@ -95,7 +95,9 @@ A question such as *how many shipments were there?* counts rows, and has no
 measure to read. A rule for that belongs in the `description` of the fact.
 
 Say also when the rule doesn't hold. Otherwise an assistant uses it for a
-question that asks for exactly what the rule leaves out.
+question that asks for exactly what the rule leaves out. And name what is counted:
+a small model took *leave out our own use when you count customers* for a rule about
+counting invoices too.
 
 We measured this in a mart of real public tenders, on 31 December 2026, with
 Claude Haiku 5.5 and `varda mcp`. The rule was which tenders to count in a
@@ -140,10 +142,35 @@ in termloom's documentation.
 
 ## Does it help?
 
-The source has a fixed list of questions to measure that with, in
+Yes, most of all in a database with short names. The source has a fixed list of
+questions to measure that with, in
 [`bench/`](https://github.com/mluttikh/varda/tree/main/bench). A model answers
 each one with and without the tools, and the SQL it writes runs on made-up
 rows.
+
+### With names that say little
+
+A made-up energy supplier has sixteen tables with names such as `F_USG_DLY.BAS_CD`.
+On 2 January 2027 three models answered 25 questions about it, each three times:
+
+| Right answers | Claude Haiku 5.5 | Claude Sonnet 5.6 | Claude Opus 5.6 |
+| --- | --- | --- | --- |
+| The tables, as a database shows them | 64 of 75 (85%) | 64 of 75 (85%) | 64 of 75 (85%) |
+| The same, with `varda mcp` | 71 of 75 (95%) | 75 of 75 (100%) | 75 of 75 (100%) |
+
+- **A stronger model didn't do better without the tools.** What it lacks isn't skill.
+  Nobody can see that code 3 is an estimate, that `W` is heat, or that the
+  company's own buildings are no customers.
+- 4 of Opus's 11 wrong answers had the right numbers and wrote the month as
+  `2025-03-01` instead of `2025-03`. Without those it is 68 of 75.
+- The 4 wrong answers with the tools were all Haiku's, and had one cause: a usage
+  rule about counting customers, which it also used when it counted invoices.
+- An answer cost about twice as much: for Opus 5.6 $0.027 and not $0.015.
+- No model added up an amount twice where a question needs two facts.
+
+It is a mart of our own making, and who wrote the tables wrote the questions.
+
+### With clear names
 
 The first result is from 24 December 2026: Claude Haiku 5.5, a small model, on
 31 questions, each asked three times. It had `list_tables` and `get_table`, as
@@ -164,7 +191,7 @@ Read it as a good sign, and not as proof:
 - 5 of the 12 wrong answers only listed a carrier too many, with 0 shipments.
   Without those it is 6 wrong against 1.
 - The names in the examples are clear ones, and the model avoided most traps by
-  itself. A database with names such as `T_SHP.DIR_CD` was not measured.
+  itself.
 - An answer with the tools took 6 seconds and not 4.5, and cost almost three
   times as much: $0.0012 and not $0.0004.
 

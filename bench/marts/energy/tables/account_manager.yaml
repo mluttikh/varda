@@ -1,0 +1,9 @@
+dimension: AccountManager
+physical_name: D_MGR
+description: Who looks after business customers.
+scd_type: 1
+natural_key: staff_number
+attributes:
+  account_manager_key: {physical_name: MGR_SK}
+  staff_number: {type: text(6), physical_name: STF_NO}
+  manager_name: {type: text(60), physical_name: MGR_NM}

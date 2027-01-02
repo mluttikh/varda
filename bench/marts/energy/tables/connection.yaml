@@ -1,0 +1,11 @@
+dimension: Connection
+physical_name: D_CONN
+description: A point where we deliver, with a meter of its own.
+also_called: [supply point]
+scd_type: 1
+natural_key: ean
+attributes:
+  connection_key: {physical_name: CONN_SK}
+  ean: {type: text(18), physical_name: EAN_NO, description: The number of the connection in the whole market.}
+  commodity: {type: Commodity, physical_name: CMDTY_CD, required: true}
+  district: {type: text(40), physical_name: DIST_NM, description: The part of the grid it is in.}

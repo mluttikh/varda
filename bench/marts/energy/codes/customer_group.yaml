@@ -1,0 +1,7 @@
+codes: CustomerGroup
+description: What kind of customer it is.
+values:
+  R: Household
+  S: Small business
+  L: Large business
+  O: {title: Own use, description: "Our own offices and pumping stations, which get invoices like a customer."}

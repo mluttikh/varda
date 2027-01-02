@@ -1,0 +1,16 @@
+fact: Call
+physical_name: F_CALL
+description: A time that a customer got in touch, by telephone or otherwise.
+also_called: [contact]
+fact_type: transaction
+grain: one row per call
+grain_columns: [call_number]
+dimensions:
+  day: {to: Date, physical_name: DT_SK}
+  customer: {to: Customer, physical_name: CUST_SK, as_of: day}
+  channel: {to: Channel, physical_name: CHAN_SK}
+degenerate_dimensions:
+  call_number: {type: text(12), physical_name: CALL_NO}
+  topic: {type: CallTopic, physical_name: TPC_CD, required: true}
+measures:
+  waited: {type: integer, physical_name: WT, unit: s, additivity: additive, description: How long the customer waited for an answer.}
