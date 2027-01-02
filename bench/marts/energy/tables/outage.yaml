@@ -1,0 +1,14 @@
+fact: Outage
+physical_name: F_OUTG
+description: A time in which a part of the grid had no supply.
+fact_type: transaction
+grain: one row per outage
+grain_columns: [outage_number]
+dimensions:
+  started_on: {to: Date, physical_name: DT_SK}
+  cause: {to: OutageCause, physical_name: CAUS_SK}
+degenerate_dimensions:
+  outage_number: {type: text(10), physical_name: OUTG_NO}
+measures:
+  duration: {type: integer, physical_name: DUR, unit: min, additivity: additive, description: From the first report until everybody had supply again.}
+  repair_cost: {type: "decimal(12,2)", physical_name: CST_AMT, unit: EUR, additivity: additive}

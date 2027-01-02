@@ -1,0 +1,11 @@
+dimension: Product
+physical_name: D_PROD
+description: A contract that we offer.
+scd_type: 1
+natural_key: product_code
+attributes:
+  product_key: {physical_name: PROD_SK}
+  product_code: {type: text(10), physical_name: PROD_CD}
+  product_name: {type: text(60), physical_name: PROD_NM}
+  price_type: {type: PriceType, physical_name: PRC_TP_CD, required: true}
+  is_green: {type: boolean, physical_name: GRN_IND, required: true, description: From renewable sources only.}

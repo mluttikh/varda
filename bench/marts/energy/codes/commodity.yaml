@@ -1,0 +1,3 @@
+codes: Commodity
+description: What a connection delivers.
+values: {E: Electricity, G: Gas, W: District heat}

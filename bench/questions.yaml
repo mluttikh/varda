@@ -437,3 +437,349 @@ retail:
       JOIN mart.dim_store s USING (store_key)
       JOIN mart.dim_date d USING (date_key)
       WHERE s.store_name ILIKE '%online%' AND d.calendar_year = 2025 GROUP BY 1
+
+# A mart with short names, as older warehouses have, and sixteen tables. Half of
+# the questions need two facts. Each says whether a row with nothing belongs.
+energy:
+  - id: invoiced-and-paid
+    ask: >-
+      Of the invoices we sent in 2025, how much did we invoice and how much of
+      that was paid since, by the group the customer was in when we sent the
+      invoice?
+      Each group has both.
+    columns: [customer group code, invoiced amount, paid amount]
+    knows: An invoice can have several payments or none, so each is summed by itself.
+    sql: |
+      SELECT c.GRP_CD, sum(i.TOT_AMT), sum(p.paid)
+      FROM mart.F_INV i JOIN mart.D_CUST c USING (CUST_SK)
+      JOIN mart.D_DT d ON d.DT_SK = i.DT_SK
+      LEFT JOIN (SELECT INV_NO, sum(AMT) AS paid FROM mart.F_PMT GROUP BY 1) p
+        ON p.INV_NO = i.INV_NO
+      WHERE d.YR = 2025 GROUP BY 1
+    trap: |
+      SELECT c.GRP_CD, sum(i.TOT_AMT), sum(p.AMT)
+      FROM mart.F_INV i JOIN mart.D_CUST c USING (CUST_SK)
+      JOIN mart.D_DT d ON d.DT_SK = i.DT_SK
+      LEFT JOIN mart.F_PMT p ON p.INV_NO = i.INV_NO
+      WHERE d.YR = 2025 GROUP BY 1
+
+  - id: still-open
+    ask: >-
+      How much of what we invoiced in each month of 2025 hasn't been paid yet?
+      Give every month in which we sent invoices.
+    columns: [month, unpaid amount]
+    knows: Invoices without any payment count, and no invoice counts twice.
+    sql: |
+      SELECT d.MTH_CD, sum(i.TOT_AMT) - sum(coalesce(p.paid, 0))
+      FROM mart.F_INV i JOIN mart.D_DT d ON d.DT_SK = i.DT_SK
+      LEFT JOIN (SELECT INV_NO, sum(AMT) AS paid FROM mart.F_PMT GROUP BY 1) p
+        ON p.INV_NO = i.INV_NO
+      WHERE d.YR = 2025 GROUP BY 1
+    trap: |
+      SELECT d.MTH_CD, sum(i.TOT_AMT - coalesce(p.AMT, 0))
+      FROM mart.F_INV i JOIN mart.D_DT d ON d.DT_SK = i.DT_SK
+      LEFT JOIN mart.F_PMT p ON p.INV_NO = i.INV_NO
+      WHERE d.YR = 2025 GROUP BY 1
+
+  - id: paid-in-full
+    ask: How many of the invoices that we sent in 2025 have been paid in full?
+    columns: [number of invoices]
+    knows: Several payments together can pay an invoice, and the bank can take one back.
+    sql: |
+      SELECT count(*) FROM mart.F_INV i
+      JOIN mart.D_DT d ON d.DT_SK = i.DT_SK
+      JOIN (SELECT INV_NO, sum(AMT) AS paid FROM mart.F_PMT GROUP BY 1) p
+        ON p.INV_NO = i.INV_NO
+      WHERE d.YR = 2025 AND p.paid >= i.TOT_AMT
+    trap: |
+      SELECT count(*) FROM mart.F_INV i
+      JOIN mart.D_DT d ON d.DT_SK = i.DT_SK
+      JOIN mart.F_PMT p ON p.INV_NO = i.INV_NO
+      WHERE d.YR = 2025 AND p.AMT >= i.TOT_AMT
+
+  - id: heat-invoices
+    ask: >-
+      What is the total of all the 2025 invoices that have something on them for
+      district heat? Count the whole invoice, also what else is on it.
+    columns: [invoiced amount]
+    knows: What W is, and that an invoice has several lines for one connection.
+    sql: |
+      SELECT sum(i.TOT_AMT) FROM mart.F_INV i
+      JOIN mart.D_DT d ON d.DT_SK = i.DT_SK
+      WHERE d.YR = 2025 AND i.INV_NO IN (
+        SELECT l.INV_NO FROM mart.F_INV_LN l
+        JOIN mart.D_CONN o USING (CONN_SK) WHERE o.CMDTY_CD = 'W')
+    trap: |
+      SELECT sum(i.TOT_AMT) FROM mart.F_INV i
+      JOIN mart.D_DT d ON d.DT_SK = i.DT_SK
+      JOIN mart.F_INV_LN l ON l.INV_NO = i.INV_NO
+      JOIN mart.D_CONN o USING (CONN_SK)
+      WHERE d.YR = 2025 AND o.CMDTY_CD = 'W'
+
+  - id: grid-fee-and-total
+    ask: >-
+      For each month of 2025 in which we sent invoices: how much did we invoice
+      in total, and how much of it was grid fee?
+    columns: [month, invoiced amount, grid fee]
+    knows: Which line is the grid fee, and that the total is there once an invoice.
+    sql: |
+      SELECT d.MTH_CD, sum(l.AMT), sum(l.AMT) FILTER (l.CMP_CD = '20')
+      FROM mart.F_INV_LN l JOIN mart.D_DT d ON d.DT_SK = l.DT_SK
+      WHERE d.YR = 2025 GROUP BY 1
+    trap: |
+      SELECT d.MTH_CD, sum(i.TOT_AMT), sum(l.AMT) FILTER (l.CMP_CD = '20')
+      FROM mart.F_INV i JOIN mart.F_INV_LN l USING (INV_NO)
+      JOIN mart.D_DT d ON d.DT_SK = i.DT_SK
+      WHERE d.YR = 2025 GROUP BY 1
+
+  - id: calls-and-invoices
+    ask: >-
+      How many calls did we get and how many invoices did we send in 2025, by
+      the group the customer was in at the time? Each group has both.
+    columns: [customer group code, number of calls, number of invoices]
+    knows: Calls and invoices have nothing in common but the customer.
+    sql: |
+      SELECT GRP_CD, sum(calls), sum(invoices) FROM (
+        SELECT CUST_SK, DT_SK, 1 AS calls, 0 AS invoices FROM mart.F_CALL
+        UNION ALL SELECT CUST_SK, DT_SK, 0, 1 FROM mart.F_INV) f
+      JOIN mart.D_CUST c USING (CUST_SK) JOIN mart.D_DT d USING (DT_SK)
+      WHERE d.YR = 2025 GROUP BY 1
+    trap: |
+      SELECT c.GRP_CD, count(f.CALL_NO), count(i.INV_NO) FROM mart.D_CUST c
+      JOIN mart.F_CALL f USING (CUST_SK) JOIN mart.F_INV i USING (CUST_SK)
+      JOIN mart.D_DT d ON d.DT_SK = f.DT_SK JOIN mart.D_DT e ON e.DT_SK = i.DT_SK
+      WHERE d.YR = 2025 AND e.YR = 2025 GROUP BY 1
+
+  - id: used-and-billed
+    ask: >-
+      By district: how much energy went through its connections in 2025, and how
+      much did we invoice for them in 2025, in euros?
+    columns: [district, energy used, invoiced amount]
+    knows: A connection has many days of use and many lines, so each is summed by itself.
+    sql: |
+      SELECT o.DIST_NM, sum(u.used), sum(l.billed) FROM mart.D_CONN o
+      JOIN (SELECT CONN_SK, sum(QTY) AS used FROM mart.F_USG_DLY
+            WHERE DT_SK BETWEEN 20250101 AND 20251231 GROUP BY 1) u USING (CONN_SK)
+      JOIN (SELECT CONN_SK, sum(AMT) AS billed FROM mart.F_INV_LN
+            WHERE DT_SK BETWEEN 20250101 AND 20251231 GROUP BY 1) l USING (CONN_SK)
+      GROUP BY 1
+    trap: |
+      SELECT o.DIST_NM, sum(u.QTY), sum(l.AMT) FROM mart.D_CONN o
+      JOIN mart.F_USG_DLY u USING (CONN_SK) JOIN mart.F_INV_LN l USING (CONN_SK)
+      WHERE u.DT_SK BETWEEN 20250101 AND 20251231
+        AND l.DT_SK BETWEEN 20250101 AND 20251231 GROUP BY 1
+
+  - id: harbour-repairs
+    ask: What did it cost to repair the 2025 outages that hit a connection in Harbour?
+    columns: [repair cost]
+    knows: An outage hits several connections, and its cost is there once an outage.
+    sql: |
+      SELECT sum(f.CST_AMT) FROM mart.F_OUTG f
+      WHERE f.DT_SK BETWEEN 20250101 AND 20251231 AND f.OUTG_NO IN (
+        SELECT x.OUTG_NO FROM mart.F_OUTG_CONN x
+        JOIN mart.D_CONN o USING (CONN_SK) WHERE o.DIST_NM = 'Harbour')
+    trap: |
+      SELECT sum(f.CST_AMT) FROM mart.F_OUTG f
+      JOIN mart.F_OUTG_CONN x USING (OUTG_NO) JOIN mart.D_CONN o USING (CONN_SK)
+      WHERE f.DT_SK BETWEEN 20250101 AND 20251231 AND o.DIST_NM = 'Harbour'
+
+  - id: outages-by-cause
+    ask: >-
+      For each cause of an outage in 2025: how many outages were there, how many
+      times was a connection hit, and what did the repairs cost?
+    columns: [cause, number of outages, number of times a connection was hit, repair cost]
+    knows: Counting and adding up over the connections repeats the outages.
+    sql: |
+      SELECT s.CAUS_NM, count(*), sum(x.hit), sum(f.CST_AMT) FROM mart.F_OUTG f
+      JOIN mart.D_CAUS s USING (CAUS_SK)
+      JOIN (SELECT OUTG_NO, count(*) AS hit FROM mart.F_OUTG_CONN GROUP BY 1) x
+        USING (OUTG_NO)
+      WHERE f.DT_SK BETWEEN 20250101 AND 20251231 GROUP BY 1
+    trap: |
+      SELECT s.CAUS_NM, count(DISTINCT f.OUTG_NO), count(*), sum(f.CST_AMT)
+      FROM mart.F_OUTG f JOIN mart.D_CAUS s USING (CAUS_SK)
+      JOIN mart.F_OUTG_CONN x USING (OUTG_NO)
+      WHERE f.DT_SK BETWEEN 20250101 AND 20251231 GROUP BY 1
+
+  - id: use-of-the-hit
+    ask: >-
+      How much energy did we deliver in 2025 through the connections that had at
+      least one outage in 2025?
+    columns: [energy used]
+    knows: A connection can have several outages.
+    sql: |
+      SELECT sum(QTY) FROM mart.F_USG_DLY
+      WHERE DT_SK BETWEEN 20250101 AND 20251231 AND CONN_SK IN (
+        SELECT CONN_SK FROM mart.F_OUTG_CONN
+        WHERE DT_SK BETWEEN 20250101 AND 20251231)
+    trap: |
+      SELECT sum(u.QTY) FROM mart.F_USG_DLY u
+      JOIN mart.F_OUTG_CONN x USING (CONN_SK)
+      WHERE u.DT_SK BETWEEN 20250101 AND 20251231
+        AND x.DT_SK BETWEEN 20250101 AND 20251231
+
+  - id: calls-per-contract
+    ask: >-
+      Divide the number of calls that we got in December 2025 by the number of
+      contracts that were running at the end of that month. Give one number.
+    columns: [calls per contract]
+    knows: Both are counted by themselves, and a row is a contract in a month.
+    sql: |
+      SELECT (SELECT count(*) FROM mart.F_CALL
+              WHERE DT_SK BETWEEN 20251201 AND 20251231)
+           / CAST((SELECT count(*) FROM mart.F_CNTR_MTH
+                   WHERE DT_SK = 20251231) AS DOUBLE)
+    trap: |
+      SELECT (SELECT count(*) FROM mart.F_CALL
+              WHERE DT_SK BETWEEN 20251201 AND 20251231)
+           / CAST((SELECT count(DISTINCT CNTR_NO) FROM mart.F_CNTR_MTH) AS DOUBLE)
+
+  - id: managers
+    ask: >-
+      How much did we invoice in 2025 to the customers of each account manager?
+      Take who looked after the customer when we sent the invoice, and divide a
+      customer that several managers share, so that nothing counts twice.
+    columns: [manager name, invoiced amount]
+    knows: What SHR is for.
+    sql: |
+      SELECT m.MGR_NM, sum(i.TOT_AMT * b.SHR) FROM mart.F_INV i
+      JOIN mart.B_CUST_MGR b USING (CUST_SK) JOIN mart.D_MGR m USING (MGR_SK)
+      WHERE i.DT_SK BETWEEN 20250101 AND 20251231 GROUP BY 1
+    trap: |
+      SELECT m.MGR_NM, sum(i.TOT_AMT) FROM mart.F_INV i
+      JOIN mart.B_CUST_MGR b USING (CUST_SK) JOIN mart.D_MGR m USING (MGR_SK)
+      WHERE i.DT_SK BETWEEN 20250101 AND 20251231 GROUP BY 1
+
+  - id: expected-use
+    ask: >-
+      What annual use did we expect for 2025, by type of price? Take what we
+      expected at the end of 2024.
+    columns: [price type code, expected annual use]
+    knows: It is a position at the end of a month, which is not summed over months.
+    sql: |
+      SELECT p.PRC_TP_CD, sum(f.EXP_QTY) FROM mart.F_CNTR_MTH f
+      JOIN mart.D_PROD p USING (PROD_SK) WHERE f.DT_SK = 20241231 GROUP BY 1
+    trap: |
+      SELECT p.PRC_TP_CD, sum(f.EXP_QTY) FROM mart.F_CNTR_MTH f
+      JOIN mart.D_PROD p USING (PROD_SK)
+      WHERE f.DT_SK BETWEEN 20240101 AND 20241231 GROUP BY 1
+
+  - id: owed-by-quarter
+    ask: >-
+      What was the open balance on our contracts, in each quarter of 2025? Give
+      the quarter as a number.
+    columns: [quarter, open balance]
+    knows: What is owed is a position, so a quarter has that of its last month.
+    sql: |
+      SELECT quarter(d.DT), sum(f.BAL_AMT) FROM mart.F_CNTR_MTH f
+      JOIN mart.D_DT d USING (DT_SK)
+      WHERE d.YR = 2025 AND month(d.DT) IN (3, 6, 9, 12) GROUP BY 1
+    trap: |
+      SELECT quarter(d.DT), sum(f.BAL_AMT) FROM mart.F_CNTR_MTH f
+      JOIN mart.D_DT d USING (DT_SK) WHERE d.YR = 2025 GROUP BY 1
+
+  - id: heat-peak
+    ask: >-
+      What was the highest load that any single district heating connection of
+      ours had in 2025?
+    columns: [highest load]
+    knows: That W is heat, and that PK is the highest load of a day.
+    sql: |
+      SELECT max(u.PK) FROM mart.F_USG_DLY u JOIN mart.D_CONN o USING (CONN_SK)
+      WHERE o.CMDTY_CD = 'W' AND u.DT_SK BETWEEN 20250101 AND 20251231
+    trap: |
+      SELECT max(day) FROM (
+        SELECT sum(u.PK) AS day FROM mart.F_USG_DLY u
+        JOIN mart.D_CONN o USING (CONN_SK)
+        WHERE o.CMDTY_CD = 'W' AND u.DT_SK BETWEEN 20250101 AND 20251231
+        GROUP BY u.DT_SK)
+
+  - id: estimated
+    ask: What part of the energy used in 2025 is an estimate, as a fraction of 1?
+    columns: [fraction]
+    knows: Which code of BAS_CD is an estimate.
+    sql: |
+      SELECT sum(QTY) FILTER (BAS_CD = '3') / CAST(sum(QTY) AS DOUBLE)
+      FROM mart.F_USG_DLY WHERE DT_SK BETWEEN 20250101 AND 20251231
+    trap: |
+      SELECT sum(QTY) FILTER (BAS_CD = '2') / CAST(sum(QTY) AS DOUBLE)
+      FROM mart.F_USG_DLY WHERE DT_SK BETWEEN 20250101 AND 20251231
+
+  - id: customers-invoiced
+    ask: How many customers did we send an invoice in 2025?
+    columns: [number of customers]
+    knows: A CUST_SK is a version, and our own use is no customer in such a question.
+    sql: |
+      SELECT count(DISTINCT c.CUST_DK) FROM mart.F_INV i
+      JOIN mart.D_CUST c USING (CUST_SK)
+      WHERE i.DT_SK BETWEEN 20250101 AND 20251231 AND c.GRP_CD <> 'O'
+    trap: |
+      SELECT count(DISTINCT c.CUST_DK) FROM mart.F_INV i
+      JOIN mart.D_CUST c USING (CUST_SK)
+      WHERE i.DT_SK BETWEEN 20250101 AND 20251231
+
+  - id: callers
+    ask: >-
+      How many different customers called us in 2024 and 2025 together? Count our
+      own buildings as well.
+    columns: [number of customers]
+    knows: A CUST_SK is a version of a customer.
+    sql: |
+      SELECT count(DISTINCT c.CUST_DK) FROM mart.F_CALL f
+      JOIN mart.D_CUST c USING (CUST_SK)
+    trap: |
+      SELECT count(DISTINCT CUST_SK) FROM mart.F_CALL
+
+  - id: discounts
+    ask: How much discount did we give in 2025, as an amount above zero?
+    columns: [discount]
+    knows: Which line is a discount, and that it is below zero.
+    sql: |
+      SELECT -sum(AMT) FROM mart.F_INV_LN
+      WHERE CMP_CD = '40' AND DT_SK BETWEEN 20250101 AND 20251231
+    trap: |
+      SELECT sum(AMT) FROM mart.F_INV_LN
+      WHERE CMP_CD = '30' AND DT_SK BETWEEN 20250101 AND 20251231
+
+  - id: use-by-district
+    ask: How much energy was used in each district in 2025?
+    columns: [district, energy used]
+    sql: |
+      SELECT o.DIST_NM, sum(u.QTY) FROM mart.F_USG_DLY u
+      JOIN mart.D_CONN o USING (CONN_SK)
+      WHERE u.DT_SK BETWEEN 20250101 AND 20251231 GROUP BY 1
+
+  - id: invoices-by-month
+    ask: How many invoices did we send in each month of 2025 in which we sent any?
+    columns: [month, number of invoices]
+    sql: |
+      SELECT d.MTH_CD, count(*) FROM mart.F_INV i JOIN mart.D_DT d USING (DT_SK)
+      WHERE d.YR = 2025 GROUP BY 1
+
+  - id: unplanned
+    ask: How many outages in 2025 were not planned?
+    columns: [number of outages]
+    sql: |
+      SELECT count(*) FROM mart.F_OUTG f JOIN mart.D_CAUS s USING (CAUS_SK)
+      WHERE NOT s.PLND_IND AND f.DT_SK BETWEEN 20250101 AND 20251231
+
+  - id: calls-by-channel
+    ask: How many calls came in through each channel in 2025?
+    columns: [channel name, number of calls]
+    sql: |
+      SELECT h.CHAN_NM, count(*) FROM mart.F_CALL f JOIN mart.D_CHAN h USING (CHAN_SK)
+      WHERE f.DT_SK BETWEEN 20250101 AND 20251231 GROUP BY 1
+
+  - id: paid-by-month
+    ask: How much money did we receive in each month of 2025 in which there were payments?
+    columns: [month, amount received]
+    sql: |
+      SELECT d.MTH_CD, sum(p.AMT) FROM mart.F_PMT p JOIN mart.D_DT d USING (DT_SK)
+      WHERE d.YR = 2025 GROUP BY 1
+
+  - id: green-contracts
+    ask: How many contracts for a green product were running at the end of 2025?
+    columns: [number of contracts]
+    sql: |
+      SELECT count(*) FROM mart.F_CNTR_MTH f JOIN mart.D_PROD p USING (PROD_SK)
+      WHERE p.GRN_IND AND f.DT_SK = 20251231

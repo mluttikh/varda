@@ -56,6 +56,7 @@ if TYPE_CHECKING:
 
 HERE = pathlib.Path(__file__).parent
 EXAMPLES = HERE.parent / "examples"
+MARTS = HERE / "marts"
 ARMS = ("schema", "comments", "tools")
 
 #: Dollars for a million tokens: read, written to the cache, read from it,
@@ -123,13 +124,24 @@ def questions() -> list[Question]:
     ]
 
 
+def chosen(projects: Sequence[str] | None) -> list[Question]:
+    """Take the questions about some projects, or all of them."""
+    return [q for q in questions() if not projects or q.project in projects]
+
+
+def folder(project: str) -> pathlib.Path:
+    """Find a project: one made for the questions, or an example."""
+    own = MARTS / project
+    return own if own.is_dir() else EXAMPLES / project
+
+
 class Mart:
-    """One example project: its tables with rows in them, and its tools."""
+    """One project: its tables with rows in them, and its tools."""
 
     def __init__(self, name: str) -> None:
         """Read the project and fill its tables."""
-        model = api.load(EXAMPLES / name)
-        # The example is written for PostgreSQL, and is asked in DuckDB.
+        model = api.load(folder(name))
+        # An example is written for PostgreSQL, and is asked in DuckDB.
         model.registry.options = dataclasses.replace(
             model.registry.options, dialect="duckdb"
         )
@@ -140,7 +152,7 @@ class Mart:
         )
         self.answers = mcp.Answers(model)
         self._said: dict[str, str] = {}
-        server = mcp.Server(EXAMPLES / name)
+        server = mcp.Server(folder(name))
         said = mcp.handle(server, {"id": 1, "method": "initialize"}) or {}
         self.instructions = str(said["result"]["instructions"])
         self._base = duckdb.connect()
@@ -482,7 +494,7 @@ class ClaudeCode:
         out += ["--output-format", "stream-json", "--verbose"]
         out += ["--strict-mcp-config"]
         if arm == "tools":
-            project = str(EXAMPLES / question.project)
+            project = str(folder(question.project))
             server = {
                 "command": sys.executable,
                 "args": ["-m", "varda", "mcp", project],
@@ -584,7 +596,8 @@ class Run:
         self.asks = asks
         self.args = args
         self.out = out
-        self.marts = {q.project: mart_of(q.project) for q in questions()}
+        self.questions = chosen(args.projects)
+        self.marts = {q.project: mart_of(q.project) for q in self.questions}
         self.cost = 0.0
         self.answered = 0
         self.stopped = ""
@@ -596,7 +609,7 @@ class Run:
         every = [
             Case(q, arm, time)
             for time in range(1, self.args.times + 1)
-            for q in questions()
+            for q in self.questions
             for arm in self.args.arms
         ]
         return [case for case in every if case.key not in done]
@@ -714,7 +727,10 @@ WRITES = (600, 4000)
 
 
 def estimate(
-    model: str, arms: Sequence[str], times: int
+    model: str,
+    arms: Sequence[str],
+    times: int,
+    projects: Sequence[str] | None = None,
 ) -> tuple[float, float]:
     """Say what a run costs, at least and at most, without asking anything.
 
@@ -723,8 +739,9 @@ def estimate(
     """
     low = high = 0.0
     fresh, stored, reused, written = PRICES[model]
-    marts = {q.project: mart_of(q.project) for q in questions()}
-    for q, arm in itertools.product(questions(), arms):
+    asked = chosen(projects)
+    marts = {q.project: mart_of(q.project) for q in asked}
+    for q, arm in itertools.product(asked, arms):
         mart = marts[q.project]
         steps = rehearsal(mart, q, arm)
         common = request(mart, arm, model, "medium")
@@ -759,6 +776,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--model", choices=PRICES, action="append")
     parser.add_argument("--arms", nargs="+", choices=ARMS, default=ARMS)
+    parser.add_argument(
+        "--projects",
+        nargs="+",
+        choices=sorted({q.project for q in questions()}),
+        help="only the questions about these (default: all)",
+    )
     parser.add_argument("--times", type=int, default=3)
     parser.add_argument("--effort", default="medium")
     parser.add_argument("--jobs", type=int, default=4)
@@ -789,10 +812,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     say = sys.stdout.write
     models = args.model or list(PRICES)
     if not args.run:
-        n = len(questions()) * len(args.arms) * args.times
+        n = len(chosen(args.projects)) * len(args.arms) * args.times
         say(f"{n} answers a model. Nothing was asked; --run does.\n")
         for model in models:
-            low, high = estimate(model, args.arms, args.times)
+            low, high = estimate(model, args.arms, args.times, args.projects)
             say(f"{model}: between ${low:.2f} and ${high:.2f}\n")
         return 0
     if len(models) != 1 or not args.model:
@@ -812,7 +835,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     out = args.out / f"{args.model}-{args.effort}{where}.jsonl"
     run = Run(asks, args, out)
     failed = run.all()
-    say(f"{report(read(out))}\n\n{paid.format(run.cost)}\n")
+    ids = {q.id for q in run.questions}
+    rows = [row for row in read(out) if row["id"] in ids]
+    say(f"{report(rows)}\n\n{paid.format(run.cost)}\n")
     for how, count in failed.items():
         say(f"{count} times: {how}\n")
     return 1 if failed else 0

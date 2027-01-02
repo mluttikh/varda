@@ -1,0 +1,13 @@
+fact: OutageConnection
+physical_name: F_OUTG_CONN
+description: Which connections an outage hit.
+fact_type: transaction
+grain: one row per outage per connection
+grain_columns: [outage_number, connection]
+dimensions:
+  started_on: {to: Date, physical_name: DT_SK}
+  connection: {to: Connection, physical_name: CONN_SK}
+degenerate_dimensions:
+  outage_number: {type: text(10), physical_name: OUTG_NO}
+measures:
+  without_supply: {type: integer, physical_name: DUR, unit: min, additivity: additive, description: How long this connection had no supply.}

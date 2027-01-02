@@ -1,0 +1,13 @@
+dimension: Date
+physical_name: D_DT
+description: The calendar, one row per day.
+scd_type: 0
+natural_key: day
+attributes:
+  date_key: {physical_name: DT_SK, description: "Surrogate key, as YYYYMMDD."}
+  day: {type: date, physical_name: DT, description: The day itself.}
+  year: {type: integer, physical_name: YR}
+  month: {type: text(7), physical_name: MTH_CD, description: "The month with its year, such as 2025-03."}
+  is_weekend: {type: boolean, physical_name: WKND_IND, required: true}
+hierarchies:
+  calendar: {path: year > month > day, strict: true}

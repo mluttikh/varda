@@ -1,0 +1,10 @@
+dimension: OutageCause
+physical_name: D_CAUS
+description: Why the supply failed.
+scd_type: 1
+natural_key: cause_code
+attributes:
+  outage_cause_key: {physical_name: CAUS_SK}
+  cause_code: {type: text(4), physical_name: CAUS_CD}
+  cause_name: {type: text(40), physical_name: CAUS_NM}
+  is_planned: {type: boolean, physical_name: PLND_IND, required: true, description: Announced beforehand for work on the grid.}

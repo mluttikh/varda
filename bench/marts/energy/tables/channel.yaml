@@ -1,0 +1,9 @@
+dimension: Channel
+physical_name: D_CHAN
+description: The way a customer reaches us.
+scd_type: 1
+natural_key: channel_code
+attributes:
+  channel_key: {physical_name: CHAN_SK}
+  channel_code: {type: text(4), physical_name: CHAN_CD}
+  channel_name: {type: text(30), physical_name: CHAN_NM}

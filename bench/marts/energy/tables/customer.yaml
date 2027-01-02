@@ -1,0 +1,15 @@
+dimension: Customer
+physical_name: D_CUST
+description: Who has a contract with us, with a row for each version.
+scd_type: 2
+natural_key: customer_number
+durable_key: true
+attributes:
+  customer_key: {physical_name: CUST_SK}
+  customer_durable_key: {physical_name: CUST_DK, description: The same for every version of a customer.}
+  customer_number: {type: text(10), physical_name: CUST_NO}
+  customer_name: {type: text(80), physical_name: CUST_NM}
+  customer_group: {type: CustomerGroup, physical_name: GRP_CD, required: true}
+  valid_from: {physical_name: VLD_FR}
+  valid_to: {physical_name: VLD_TO}
+  is_current: {physical_name: CUR_IND}

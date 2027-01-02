@@ -1,0 +1,16 @@
+fact: Payment
+physical_name: F_PMT
+description: >-
+  Money received for an invoice. A customer may pay in parts, and a payment
+  that the bank takes back is a row of its own, below zero.
+fact_type: transaction
+grain: one row per payment
+grain_columns: [payment_number]
+dimensions:
+  received_on: {to: Date, physical_name: DT_SK}
+  customer: {to: Customer, physical_name: CUST_SK, as_of: received_on}
+degenerate_dimensions:
+  payment_number: {type: text(12), physical_name: PMT_NO}
+  invoice_number: {type: text(12), physical_name: INV_NO, required: true, description: The invoice it is for.}
+measures:
+  paid: {type: "decimal(12,2)", physical_name: AMT, unit: EUR, additivity: additive}

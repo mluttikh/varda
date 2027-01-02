@@ -1,0 +1,15 @@
+bridge: CustomerManager
+physical_name: B_CUST_MGR
+description: Which account managers look after a customer, as some share one.
+grain: one row per version of a customer per account manager
+grain_columns: [customer, manager]
+dimensions:
+  customer: {to: Customer, physical_name: CUST_SK}
+  manager: {to: AccountManager, physical_name: MGR_SK}
+measures:
+  share:
+    type: decimal(5,4)
+    physical_name: SHR
+    unit: ratio
+    additivity: non_additive
+    description: The part of the customer that counts for this manager. The parts of one customer add up to 1.

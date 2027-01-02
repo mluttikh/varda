@@ -41,7 +41,7 @@ ALL = pytest.mark.parametrize("question", QUESTIONS, ids=lambda q: q.id)
 
 @pytest.fixture(scope="module")
 def marts() -> dict[str, Any]:
-    return {name: ask.mart_of(name) for name in ("logistics", "retail")}
+    return {name: ask.mart_of(name) for name in {q.project for q in QUESTIONS}}
 
 
 @ALL
@@ -204,6 +204,7 @@ def run(tmp_path: pathlib.Path) -> Callable[..., Any]:
             "effort": "medium",
             "jobs": 2,
             "budget": 100.0,
+            "projects": None,
         }
         space = argparse.Namespace(**{**args, **given})
         asks = models

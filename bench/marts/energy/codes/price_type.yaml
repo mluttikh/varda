@@ -1,0 +1,3 @@
+codes: PriceType
+description: How the price of a contract moves.
+values: {F: Fixed for the term, V: Changes each quarter, D: Follows the market by the hour}

@@ -1,0 +1,17 @@
+fact: DailyUsage
+physical_name: F_USG_DLY
+description: What went through each connection in a day.
+fact_type: periodic_snapshot
+grain: one row per connection per day
+grain_columns: [day, connection]
+dimensions:
+  day: {to: Date, physical_name: DT_SK}
+  connection: {to: Connection, physical_name: CONN_SK}
+  customer: {to: Customer, physical_name: CUST_SK, as_of: day}
+degenerate_dimensions:
+  reading_basis: {type: ReadingBasis, physical_name: BAS_CD, required: true}
+measures:
+  used:
+    {type: "decimal(12,3)", physical_name: QTY, unit: kWh, additivity: additive, description: "Energy used in the day, gas included at its heating value."}
+  peak:
+    {type: "decimal(9,3)", physical_name: PK, unit: kW, additivity: non_additive, description: The highest load of the day. Across days or connections only the highest has a meaning.}
