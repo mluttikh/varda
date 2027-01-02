@@ -13,13 +13,13 @@ export const BRANCH_PREFIX = "edit/";
 
 /** GitHub's page for a new fine-grained token, with name, description, owner, lifetime and the three
  *  permissions the editor needs already filled in (GitHub's template URLs); the person picks the
- *  repository and clicks Generate. */
-export function tokenUrl(gh, title) {
+ *  repository and clicks Generate. An editor that also decides on suggestions asks for `issues: "write"`. */
+export function tokenUrl(gh, title, { issues = "read" } = {}) {
   const owner = gh.repo.split("/")[0];
   const q = new URLSearchParams({
     name: `${title || "Vocabulary"} editor`.slice(0, 40),
     description: `For the editor of ${gh.repo}: save drafts and submit them for review.`,
-    target_name: owner, expires_in: "90", contents: "write", pull_requests: "write", issues: "read",
+    target_name: owner, expires_in: "90", contents: "write", pull_requests: "write", issues,
   });
   return `${gh.webUrl}/settings/personal-access-tokens/new?${q}`;
 }

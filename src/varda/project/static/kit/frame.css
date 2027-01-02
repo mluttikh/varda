@@ -134,6 +134,15 @@ html:not(.js) .js-only {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.results mark {
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.results a:is(:hover, .active) mark {
+  background: none;
+  text-decoration: underline;
+}
 .results .r-note {
   padding: 8px 10px;
   font-size: var(--text-sm);
